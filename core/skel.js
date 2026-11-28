@@ -104,8 +104,9 @@
       return { type: "annotation", source: "local://annotations", tab: "annotations", annotations: by[t],
                annotationColor: COLOR[t] || COLOR[0], name: "Skeleton: " + (NAME[t] || "other") };
     });
-    if (sk.root && WANTP[sk.root]) L = L.concat(pointLayers(sk, res, WANTP[sk.root]));      // 2026-11-28
-    return L;
+    /* the branch and end points, always with the skeleton (Søren, 2026-11-28: "just have both branchpoints and
+       endpoints marked in the Skeleton and then drop the two other links") */
+    return L.concat(pointLayers(sk, res, "both"));
   }
   function threeLines(sk, THREE, maxN) {
     var segs = segments(sk, maxN || 20000), P = sk.pos;
@@ -204,10 +205,9 @@
   }
   var WANTP = {};
   function selectName(root) {
-    var sk = cached(root), w = WANTP[String(root)];
-    if (!sk || !w) return "";
-    var q = points(sk);
-    return w === "end" ? "End points (" + q.end.length + ")" : "Branch points (" + q.branch.length + ")";
+    var sk = cached(root);
+    if (!sk || !WANT[String(root)]) return "";
+    return "Branch points (" + points(sk).branch.length + ")";      // its list open in the side panel
   }
   /* the notebook's counts for every published skeleton, when they are on the site */
   var STATS_BASE = "data/skelstats/minnie65/", SMETA = null, SMETA_P = null, SHARD = {}, SHARD_P = {};
@@ -235,9 +235,8 @@
     return '<span style="color:' + PT_COLOR.branch + '">●</span> <b>' + c.b + ' branch points</b> · '
       + '<span style="color:' + PT_COLOR.end + '">●</span> <b>' + c.e + ' end points</b> · ' + c.p + ' primary neurite' + (c.p === 1 ? '' : 's')
       + (parts.length ? ' <span class="nsub">(branch/end: ' + parts.join(", ") + (c.kind === "dendrite" ? "; axon not included" : "") + ')</span>' : '')
-      + ' — ' + lk("branch", "branch points ↗", "Neuroglancer with the skeleton and every branch point, listed from the soma outwards: click one in the list to go there")
-      + ' ' + lk("end", "end points ↗", "Neuroglancer with the skeleton and every end point, listed from the soma outwards: click one in the list to go there")
-      + ' <span class="nsub" title="Counted on the MICrONS v1300 skeleton. A twig shorter than ' + MIN_TIP_UM + ' µm (tip to its branch point) is not counted, nor the branch it makes, as TourGuide’s “Ignore short paths”. The numbers depend on the skeleton: compare cells counted the same way.">ⓘ</span>';
+
+      + ' <span class="nsub" title="Counted on the MICrONS v1300 skeleton. A twig shorter than ' + MIN_TIP_UM + ' µm (tip to its branch point) is not counted, nor the branch it makes, as TourGuide’s “Ignore short paths”. The numbers depend on the skeleton: compare cells counted the same way. The Skeleton link marks them all, listed from the soma outwards in Neuroglancer\u2019s side panel: click one to go there.">ⓘ</span>';
   }
   /* µJump's cell panel: one row and a button. The skeleton is read only when the button is pressed, and
      from then on every Neuroglancer link for that cell carries it (buildState asks wanted()). */
@@ -268,7 +267,7 @@
     var label = sk === null ? '<b>Skeleton</b>'
       : '<a href="#" class="skelview idf-back" data-root="' + root + '" style="margin:0;font-size:inherit;font-weight:700" '
       + 'title="Opens Neuroglancer with the cell\u2019s skeleton drawn over it (read from MICrONS\u2019 public files): '
-      + 'red axon, blue basal dendrites, purple apical dendrite">Skeleton \u2197</a>';
+      + 'red axon, blue basal dendrites, purple apical dendrite; yellow branch points and orange end points, listed in the side panel">Skeleton \u2197</a>';
     /* the axon initial segment, when core/ais.js has one for this cell: marked here, drawn in the same Neuroglancer */
     var nid = (typeof CUR_NUCID !== "undefined" && CUR_NUCID) ? String(CUR_NUCID) : "";
     var ais = nid && window.UJ.ais ? UJ.ais.cached(nid) : null, aisTxt = "";

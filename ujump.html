@@ -678,6 +678,7 @@ function ujVrPointsSay(el, msg, bad){
 <script>UJ.ais.configure({ base: "data/ais/minnie65/" });</script>
 <!-- SKELETONS, 2026-11-04 -- core/skel.js reads MICrONS' public v1300 SWC files (no sign-in). -->
 <script src="core/skel.js"></script>
+<script src="core/versions.js"></script>
 <script src="core/tree.js"></script>
 <script src="core/report.js"></script>
 <script src="core/stepthrough.js"></script>
@@ -1630,7 +1631,7 @@ window.__ujumpActivateTab=UJ.stepthrough.activateTab;
 <label style="margin-top:12px">Viewer</label>
 <select id="viewer"><option value="https://ngl.microns-explorer.org/">MICrONS Neuroglancer (has Share button)</option><option value="https://spelunker.cave-explorer.org/">Spelunker / CAVE explorer</option><option value="https://neuroglancer-demo.appspot.com/">Google Neuroglancer (no login)</option><option value="https://neuroglancer.neuvue.io/">neuvue (MICrONS)</option></select>
 <div style="margin-top:14px"><label>Layers</label>
-<div class="toggles"><label><input type="checkbox" id="em" checked> EM imagery</label><label><input type="checkbox" id="seg" checked> Segmentation (flat v1300)</label><label><input type="checkbox" id="nuc" checked> Nuclei</label></div>
+<div class="toggles"><label><input type="checkbox" id="em" checked> EM imagery</label><label><input type="checkbox" id="seg" checked> Segmentation (flat v1300)</label><label title="Adds the live segmentation as of the newest MICrONS release (v1926) to every Neuroglancer link, with each cell's newest root id; the open v1300 layer stays, hidden. Needs a free CAVE sign-in. Remembered in this browser."><input type="checkbox" id="seg1926"> Live segmentation, newest release (CAVE sign-in)</label><label><input type="checkbox" id="nuc" checked> Nuclei</label></div>
 <p class="hint">On identify, the cell (root ID) and its nucleus are loaded automatically, so both segmentation layers switch on even if unchecked.</p></div>
 <label style="margin-top:12px">Use my own Neuroglancer link as the base (optional)</label>
 <textarea id="base" placeholder="Paste a working Neuroglancer URL or JSON state; position and the selected cell/nucleus segments are overwritten."></textarea></details>
@@ -5904,7 +5905,9 @@ function neuroglancerLinkForPos(pos){
   let state;
   try{state=buildState(pos);}catch(_){return null;}
   const viewerEl=document.getElementById("viewer");
-  const base=viewerEl?viewerEl.value:"https://ngl.microns-explorer.org/";
+  let base=viewerEl?viewerEl.value:"https://ngl.microns-explorer.org/";
+  /* a live (CAVE) layer cannot sign in from Google's Neuroglancer: such a state opens in Spelunker (2026-11-28) */
+  try{ if(window.UJ&&UJ.versions&&state.layers&&state.layers.some(function(l){return l.source===UJ.versions.LIVE_SRC;}))base=UJ.versions.viewerFor(base); }catch(_e){}
   return base+"#!"+encodeURIComponent(JSON.stringify(state));
 }
 /* ".jump"/".njump" buttons (wired per-render-function, see e.g. showNucleus()) mean "search
@@ -6424,7 +6427,7 @@ function showNucleus(pos){
     if(locOnlyBtnFar)locOnlyBtnFar.addEventListener("click",()=>openLocationOnlyReport(pos));
   }
   try{loadRecActPanel("recActPanel",root,nid,own?own.type:(ti.cls?longName(ti.name):"Cell"));}catch(_e){}
-  window.CUR_POS=pos;loadCommunityReports(nid,pos);if(window.UJ&&UJ.ais)UJ.ais.panel(nid);if(window.UJ&&UJ.skel)UJ.skel.panel(root);loadRootIdPanel(nid);loadIdentityVotesPanel(nid,[ti&&ti.name,(own&&own.fine)]);loadClassificationHistory(nid);
+  window.CUR_POS=pos;loadCommunityReports(nid,pos);if(window.UJ&&UJ.ais)UJ.ais.panel(nid);if(window.UJ&&UJ.skel)UJ.skel.panel(root);if(window.UJ&&UJ.versions)UJ.versions.panel(nid);loadRootIdPanel(nid);loadIdentityVotesPanel(nid,[ti&&ti.name,(own&&own.fine)]);loadClassificationHistory(nid);
   /* cellType/nucleusId (2026-08-09, "every time a user looks at the connectivity, the data
      should be added to the graph") -- same own-verified > MICrONS-prediction > "Unclassified"
      precedence save_computed_volume already uses for its own cellType, so a cell's connectivity
@@ -6528,6 +6531,8 @@ function buildState(pos){
      -- which is how the arrow beside the cell's name came to be the only link without it. */
   try{ organOverlayInto(_st, pos); }catch(_e){}
   /* the branch/end point list open in Neuroglancer's side panel, when that link was used (core/skel.js, 2026-11-28) */
+  /* the newest MICrONS release's live segmentation, when asked for (core/versions.js, 2026-11-28) */
+  try{ if(window.UJ&&UJ.versions)UJ.versions.ngInto(_st); }catch(_e){}
   try{ var _sel=(window.UJ&&UJ.skel&&UJ.skel.selectName&&CUR_ROOT)?UJ.skel.selectName(CUR_ROOT):""; if(_sel&&layers.some(function(l){return l.name===_sel;}))_st.selectedLayer={layer:_sel,visible:true,tab:"annotations"}; }catch(_e){}
   return _st;
 }
