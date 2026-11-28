@@ -643,12 +643,13 @@
     <div class="ctl" style="margin:0 0 6px">
       <button id="raSpk" class="on" title="Action potentials INFERRED from the calcium recording (a guess, not measured): each one is drawn as a white band leaving the soma, slowed down enormously so it can be seen; the green glow is the recorded calcium">Inferred spikes</button>
       <button id="raCellPl" title="A plot above each imaged neuron: its GUESSED membrane potential (from the inferred spikes) and its RECORDED calcium, over the last 5 s">Per-cell plots</button>
+      <button id="raEye" class="on" title="The mouse's pupil and running while it watched this moment of the movie: the pupil (from the eye camera) and the treadmill, averaged over every repeat of the clip in every scan. A wide pupil and running are signs of arousal; the pupil also narrows when the screen is bright.">Pupil &amp; running</button>
     </div>
     <div class="ctl" style="margin:0">
       <button id="raNb" title="Bring in the 3 imaged neurons nearest the picked cell (nucleus to nucleus)">+ Recorded neighbours</button>
-      <button id="raCsv" title="Download who the imaged cells are (session, scan, unit, oracle score, tuning) and their mean traces for every clip">⬇ Recorded CSV</button>
+      <button id="raCsv" title="Download who the imaged cells are (session, scan, unit, oracle score, tuning) and their mean traces for every clip (and the mouse's mean pupil and running, where the bake has them)">⬇ Recorded CSV</button>
     </div>
-    <div style="font-size:11.5px;color:var(--mut);margin:6px 0 0">Mean of 10 repeats per clip · excitatory neurons only (GCaMP6s) · DANDI:000402, MICrONS Consortium, CC-BY-4.0 · r = oracle score (how alike the repeats were)</div>
+    <div style="font-size:11.5px;color:var(--mut);margin:6px 0 0">Mean of 10 repeats per clip · excitatory neurons only (GCaMP6s) · DANDI:000402, MICrONS Consortium, CC-BY-4.0 · r = oracle score (how alike the repeats were) · pupil &amp; running: the same NWB files (eye camera, treadmill)</div>
   </div>
   <div class="ctl">
     <button id="nvBtn" title="The TriSAM vessels move: a heartbeat, breathing, ~0.1 Hz vasomotion, and dilation driven by the cells' activity — starting at the 1st-order capillary near an active cell, conducted to its penetrating arteriole and the pial arteriole above, with a passive widening of nearby venules. A MODEL on Søren's traced vessel network, not a measurement.">Vascular regulation &amp; blood flow</button>
@@ -6547,7 +6548,8 @@ const RA = { on: false, meta: null, metaP: null, index: null, shards: {}, base: 
              scale: "shared", plot: true, screen: false, side: "behind", hud: null, plotSpr: null, plotCv: null, scr: null, video: null,
              tex: null, cap: null, capKey: "", place: "", tlKey: null, tlScreen: false, loading: false, attachedSig: "", lit: false, err: "",
              mode: "map", dim: true, wantPlay: false, warnedSig: "",
-             spikes: true, cellPlots: false, vs: 1500 };
+             spikes: true, cellPlots: false, vs: 1500,
+             eye: true, beh: null, behP: null, behErr: "", behMap: null, eyeCv: null, eyeSpr: null, eyeKey: "" };
 window.__RA = RA;      // for renderList, which can run before this line has
 AP_UNI.raCol = { value: new THREE.Color(0.35, 1.0, 0.35) };
 AP_UNI.raVs = { value: 1500 };      // µm per movie-second the drawn spike travels (a real one: ~500 µm per MILLIsecond)
@@ -6765,7 +6767,7 @@ function raTlAt(t){
 function raOutside(){ return !!(typeof TL !== "undefined" && (TL.open || (typeof SCENE !== "undefined" && SCENE.pending)) && !RA.tlKey && raTlKeys().length); }
 function raTlKeys(){ return typeof TL !== "undefined" ? TL.keys.fx.filter(k => k.kind === "rec") : []; }
 function raFrame(dt){
-  if (!RA.on){ if (RA.lit){ raApplyGlow(false); RA.lit = false; } raScreenFrame(); return; }
+  if (!RA.on){ if (RA.lit){ raApplyGlow(false); RA.lit = false; } raScreenFrame(); raEyeHide(); return; }
   if (RA.attachedSig !== raSig()) raAttach();
   if (!RA.meta){ raScreenFrame(); return; }
   if (RA.attachedSig === raSig() && CELLS.length && CELLS.every(c => c.mesh || c.err || c.nucMesh)){
@@ -6787,14 +6789,14 @@ function raFrame(dt){
   const dark = raOutside();
   raApplyGlow(!dark); RA.lit = true;
   raScreenFrame();
-  if (dark){ if (RA.hud) RA.hud.visible = false; if (RA.plotSpr) RA.plotSpr.visible = false; return; }
+  if (dark){ if (RA.hud) RA.hud.visible = false; if (RA.plotSpr) RA.plotSpr.visible = false; raEyeHide(); return; }
   const now = performance.now();
   /* in a film with its cards off, the recording's plot goes with its card (2026-10-25, Søren: "the plot of recording
      activity is blinking in the bottom of the screen, even though it is not supposed to show" -- it was redrawn, and so
      shown, every 150 ms, and hidden again the next frame with its hidden card) */
   const filmOff = typeof TL !== "undefined" && (TL.playing || (REC.on && TL.rec)) && !TL.cards;
-  if (filmOff){ if (RA.plotSpr) RA.plotSpr.visible = false; }
-  else if (!RA._hudAt || now - RA._hudAt > 150){ RA._hudAt = now; raHud(); if (RA.plot) raPlotDraw(); else if (RA.plotSpr) RA.plotSpr.visible = false; }
+  if (filmOff){ if (RA.plotSpr) RA.plotSpr.visible = false; raEyeHide(); }
+  else if (!RA._hudAt || now - RA._hudAt > 150){ RA._hudAt = now; raHud(); if (RA.plot) raPlotDraw(); else if (RA.plotSpr) RA.plotSpr.visible = false; raEyeDraw(); }
 }
 /* ── the clock card and the plot, under whatever cards are already there ── */
 function raHud(){
@@ -6960,6 +6962,141 @@ function raDrawCellPlot(c){
   g.fillStyle = "#6e7681"; g.font = "14px system-ui, sans-serif"; g.fillText("dashed green: the guessed spikes put back through the indicator", L, H - 12);
   P.tex.needsUpdate = true;
 }
+/* ── PUPIL & RUNNING (2026-11-28, Søren: "show a pupil size animation somewhere next to the video ...
+   if the mouse is running or there are signs that the mouse is aroused, that would be good to show").
+   behavior.json (microns_behavior_bake.ipynb) beside meta.json: for every clip, on the same 0.1 s grid as
+   the responses, the pupil (each scan scaled 0..1 of its own range), its 25-75 % band, the share of repeats
+   in which the mouse ran (> run_cm_s) and the mean speed -- the mean over every repeat in every scan, like
+   the green traces. Missing file: the button says so, nothing else changes. */
+async function raBeh(){
+  if (RA.beh || RA.behErr) return RA.beh;
+  if (!RA.behP) RA.behP = (async () => {
+    try {
+      const r = await fetch(RA.base + "behavior.json");
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const b = await r.json();
+      /* its clips in the order of meta.json's, by hash */
+      RA.behMap = RA.meta.clips.map(c => b.clips.indexOf(c.hash));
+      if (RA.behMap.every(i => i < 0)) throw new Error("none of its clips are this bake's");
+      RA.beh = b;
+    } catch (e){
+      RA.behErr = String(e.message || e);
+      const el = document.getElementById("raEye");
+      if (el){ el.disabled = true; el.classList.remove("on"); el.title = "No pupil or running data in this bake yet (behavior.json: " + RA.behErr + "). Make it with microns_behavior_bake.ipynb."; }
+    }
+    return RA.beh;
+  })();
+  return RA.behP;
+}
+/* a value of one clip's list on the grid at s seconds from the clip start; null where there is no data */
+function raBehAt(list, s){
+  if (!list) return null;
+  const G = RA.beh.grid, x = (s - G.from) / G.step, i = Math.max(0, Math.min(G.n - 2, Math.floor(x))), f = Math.max(0, Math.min(1, x - i));
+  const a = list[i], b = list[i + 1];
+  if (a == null && b == null) return null;
+  if (a == null) return b; if (b == null) return a;
+  return a * (1 - f) + b * f;
+}
+function raEyeNow(){
+  if (!RA.beh || !RA.meta) return null;
+  const { k, s } = raClipAt(RA.t), j = RA.behMap[k]; if (j == null || j < 0) return { k, none: true };
+  const M = RA.beh.mean;
+  return { k, s, n: M.n[j], p: raBehAt(M.pupil[j], s), lo: raBehAt(M.lo[j], s), hi: raBehAt(M.hi[j], s),
+           run: raBehAt(M.run[j], s), v: raBehAt(M.speed[j], s), trace: M.pupil[j], runTrace: M.run[j] };
+}
+function raEyeHide(){ if (RA.eyeSpr) RA.eyeSpr.visible = false; }
+function raEyeDraw(){
+  if (!RA.on || !RA.eye || !RA.meta){ raEyeHide(); return; }
+  if (!RA.beh){ raEyeHide(); if (!RA.behErr) raBeh(); return; }
+  const E = raEyeNow(); if (!E){ raEyeHide(); return; }
+  const key = [E.k, E.s != null ? E.s.toFixed(1) : "", E.none].join("|");
+  if (RA.eyeSpr && RA.eyeKey === key){ RA.eyeSpr.visible = true; return; }
+  RA.eyeKey = key;
+  const W = 640, H = 400;
+  if (!RA.eyeCv){ RA.eyeCv = document.createElement("canvas"); RA.eyeCv.width = W; RA.eyeCv.height = H; }
+  const g = RA.eyeCv.getContext("2d");
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = "rgba(10,14,18,0.92)"; g.beginPath(); g.roundRect(3, 3, W - 6, H - 6, 22); g.fill();
+  g.strokeStyle = "#e3b341"; g.lineWidth = 4; g.stroke();
+  g.fillStyle = "#e6edf3"; g.font = "600 26px system-ui, sans-serif"; g.fillText("The mouse, at this moment", 22, 40);
+  /* the eye: an almond, the iris, the pupil scaled between its narrowest and widest in this scan */
+  const cx = 150, cy = 175, ew = 120, eh = 78;
+  g.save(); g.beginPath(); g.moveTo(cx - ew, cy); g.quadraticCurveTo(cx, cy - 2 * eh, cx + ew, cy); g.quadraticCurveTo(cx, cy + 2 * eh, cx - ew, cy); g.closePath();
+  g.fillStyle = "#d9d4c7"; g.fill(); g.clip();
+  const ir = 74;
+  g.fillStyle = "#5a3a22"; g.beginPath(); g.arc(cx, cy, ir, 0, 2 * Math.PI); g.fill();
+  const asp = RA.beh.aspect || 0.85, rOf = q => ir * (0.22 + 0.72 * Math.max(0, Math.min(1, q)));
+  if (E.p != null){
+    if (E.lo != null && E.hi != null){
+      g.strokeStyle = "rgba(255,255,255,0.28)"; g.lineWidth = 2; g.setLineDash([5, 5]);
+      [E.lo, E.hi].forEach(q => { g.beginPath(); g.ellipse(cx, cy, rOf(q), rOf(q) * asp, 0, 0, 2 * Math.PI); g.stroke(); });
+      g.setLineDash([]);
+    }
+    g.fillStyle = "#050505"; g.beginPath(); g.ellipse(cx, cy, rOf(E.p), rOf(E.p) * asp, 0, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = "rgba(255,255,255,0.85)"; g.beginPath(); g.arc(cx + rOf(E.p) * 0.35, cy - rOf(E.p) * asp * 0.4, 7, 0, 2 * Math.PI); g.fill();
+  }
+  g.restore();
+  g.strokeStyle = "#8b949e"; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - ew, cy); g.quadraticCurveTo(cx, cy - 2 * eh, cx + ew, cy); g.quadraticCurveTo(cx, cy + 2 * eh, cx - ew, cy); g.stroke();
+  /* the words */
+  const tx = 300; g.font = "21px system-ui, sans-serif";
+  if (E.none){ g.fillStyle = "#8b949e"; g.fillText("No pupil data for this clip.", tx, 100); }
+  else {
+    g.fillStyle = "#e6edf3"; g.font = "600 23px system-ui, sans-serif";
+    g.fillText(E.p == null ? "Pupil: eye not tracked" : "Pupil: " + Math.round(E.p * 100) + " % of its range", tx, 92);
+    g.font = "18px system-ui, sans-serif"; g.fillStyle = "#8b949e";
+    g.fillText("mean of " + E.n + " repeats · ring: middle half", tx, 118);
+    g.fillText("narrowest → widest seen in each scan", tx, 141);
+    /* the pupil over this clip, with now */
+    const L = tx, Rr = W - 26, T = 160, B = 222, Gr = RA.beh.grid, X = t => L + (Rr - L) * (t - Gr.from) / (Gr.to - Gr.from);
+    g.strokeStyle = "#30363d"; g.lineWidth = 1; g.strokeRect(L, T, Rr - L, B - T);
+    g.fillStyle = "rgba(155,225,93,0.08)"; g.fillRect(X(0), T, X(RA.meta.clips[E.k].duration) - X(0), B - T);
+    g.strokeStyle = "#e3b341"; g.lineWidth = 2.5; g.beginPath(); let on = false;
+    E.trace.forEach((q, i) => { const x = X(Gr.from + i * Gr.step), y = B - (B - T) * (q == null ? 0 : q);
+      if (q == null){ on = false; return; } on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; });
+    g.stroke();
+    const xn = X(Math.max(Gr.from, Math.min(Gr.to, E.s))); g.strokeStyle = "#7dffa6"; g.lineWidth = 2; g.beginPath(); g.moveTo(xn, T); g.lineTo(xn, B); g.stroke();
+    /* running */
+    const run = E.run == null ? null : Math.max(0, Math.min(1, E.run));
+    g.fillStyle = "#e6edf3"; g.font = "600 23px system-ui, sans-serif";
+    g.fillText(run == null ? "Running: no treadmill data" : (run >= 0.5 ? "🏃 " : "") + "Running in " + Math.round(run * 100) + " % of repeats", 22, 296);
+    g.fillStyle = "#21262d"; g.fillRect(22, 312, W - 44, 22);
+    if (run != null){ g.fillStyle = run >= 0.5 ? "#f0883e" : "#d29922"; g.fillRect(22, 312, (W - 44) * run, 22); }
+    g.font = "18px system-ui, sans-serif"; g.fillStyle = "#8b949e";
+    g.fillText((E.v != null ? "mean speed " + E.v.toFixed(1) + " cm/s · " : "") + "running = faster than " + RA.beh.run_cm_s + " cm/s", 22, 358);
+  }
+  g.font = "15px system-ui, sans-serif"; g.fillStyle = "#6e7681";
+  g.fillText("Wide pupil + running = aroused. The pupil also narrows when the screen is bright.", 22, H - 16);
+  if (!RA.eyeSpr){
+    const tex = new THREE.CanvasTexture(RA.eyeCv); tex.colorSpace = THREE.SRGBColorSpace;
+    RA.eyeSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    RA.eyeSpr.renderOrder = 30; scene.add(RA.eyeSpr);
+  }
+  RA.eyeSpr.material.map.needsUpdate = true; RA.eyeSpr.visible = true;
+}
+/* beside the movie screen when it shows (on its outer side), else under the plot */
+function raEyePlace(){
+  const e = RA.eyeSpr; if (!e) return;
+  if (!e.visible) return;
+  if (!RA.hud || !RA.hud.visible){ e.visible = false; return; }
+  const asp = 640 / 400;
+  if (RA.scr && RA.scr.visible){
+    const w = RA.scr.scale.x, h = w * 288 / 512, eh = h * 0.62, ew = eh * asp;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(RA.scr.quaternion).setY(0).normalize();
+    const sgn = RA.side === "left" ? -1 : 1;
+    e.scale.set(ew, eh, 1);
+    e.position.copy(RA.scr.position).addScaledVector(right, sgn * (w / 2 + ew / 2 + 0.04 * w));
+  } else {
+    const base = RA.plotSpr && RA.plotSpr.visible ? RA.plotSpr : RA.hud, eh = 0.075;
+    e.scale.set(eh * asp, eh, 1);
+    e.position.copy(base.position).add(new THREE.Vector3(0, -base.scale.y / 2 - 0.008 - eh / 2, 0));
+  }
+}
+function setRaEye(v){
+  if (v && RA.behErr) v = false;
+  RA.eye = !!v; const el = document.getElementById("raEye"); if (el) el.classList.toggle("on", RA.eye);
+  if (!RA.eye) raEyeHide(); else { RA.eyeKey = ""; if (RA.on && RA.meta) raBeh(); }
+  if (typeof MENU !== "undefined") MENU.dirty = true;
+}
 /* ── the movie screen ── */
 function raScreenEnsure(){
   if (RA.scr || !RA.meta || !(RA.meta.movie || RA.meta.movie_webm)) return !!RA.scr;
@@ -7050,6 +7187,7 @@ async function setRa(v, quiet){
   RA.metaBusy = true;
   try { await raMeta(); } catch (e){ RA.metaBusy = false; ctxNote.textContent = "Recorded activity could not be read: " + (e.message || e); return; }
   try { await raAttach(); } finally { RA.metaBusy = false; }
+  raBeh();     // pupil & running, if the bake has them (2026-11-28)
   if (!quiet && !RA.tlKey && raCells().length){ RA.playing = true; raPlayBtn(); simRecommend("rec"); }
   if (typeof MENU !== "undefined") MENU.dirty = true;
 }
@@ -7099,6 +7237,14 @@ function raCsv(){
   C.forEach((cl, k) => { for (let i = 0; i < G.n; i++) rows.push([k + 1, q(cl.movie), (G.from + i * G.step).toFixed(1)].concat(cs.map(c => raEntry(c).z[k * G.n + i].toFixed(2)))); });
   rows.push([]); rows.push([q("GUESSED, not recorded: spike times inferred from the mean calcium trace (rate = " + RA_INF.gain + " x (dz/dt + z/" + RA_INF.tau + " s - " + RA_INF.d0 + "), accumulated); movie time in seconds")]);
   cs.forEach(c => rows.push([q(shortName(c)), q("inferred spikes")].concat(Array.from(raInfer(raEntry(c)).spk).map(t => t.toFixed(2)))));
+  if (RA.beh){
+    const M = RA.beh.mean, f = (x, d) => x == null ? "" : (+x).toFixed(d);
+    rows.push([]); rows.push([q("The mouse while it watched: mean over " + M.n.reduce((a, b) => a + b, 0) + " clip repeats in " + RA.beh.scans.length + " scans. "
+      + "Pupil: " + RA.beh.pupil + ". Running: " + RA.beh.running + ". " + RA.beh.source)]);
+    rows.push(["clip", "movie", "time_s", "pupil_mean", "pupil_p25", "pupil_p75", "share_running", "speed_cm_s", "n_repeats"]);
+    C.forEach((cl, k) => { const j = RA.behMap[k]; if (j == null || j < 0) return; const Gb = RA.beh.grid;
+      for (let i = 0; i < Gb.n; i++) rows.push([k + 1, q(cl.movie), (Gb.from + i * Gb.step).toFixed(1), f(M.pupil[j][i], 3), f(M.lo[j][i], 3), f(M.hi[j][i], 3), f(M.run[j][i], 3), f(M.speed[j][i], 2), M.n[j]]); });
+  }
   csvDownload(rows, "vr-recorded-");
   ctxNote.textContent = "Saved the recorded responses of " + cs.length + " cell" + (cs.length === 1 ? "" : "s") + ": who they are (session, scan, unit, oracle score, tuning), then each clip's mean trace every 0.1 s.";
 }
@@ -7106,13 +7252,14 @@ function raCsv(){
    movie "running in the background" reopened with the movie stuck on its first frame -- the scene
    switched Recorded activity on but never pressed Play). */
 function raUi(){ return { on: RA.on, clip: RA.clip, speed: RA.speed, scale: RA.scale, plot: RA.plot, screen: RA.screen, side: RA.side, mode: RA.mode, dim: RA.dim,
-                          playing: !!RA.playing, t: +RA.t.toFixed(2), spikes: RA.spikes, cellPlots: RA.cellPlots }; }
+                          playing: !!RA.playing, t: +RA.t.toFixed(2), spikes: RA.spikes, cellPlots: RA.cellPlots, eye: RA.eye }; }
 function raApplyUi(u){
   if (!u) return;
   if (u.speed) raSetting("speed", u.speed); if (u.scale) raSetting("scale", u.scale); if (u.side) raSetting("side", u.side); if (u.mode) raSetting("mode", u.mode);
   if (u.dim != null){ RA.dim = !!u.dim; document.getElementById("raDim").classList.toggle("on", RA.dim); }
   if (u.spikes != null) setRaSpikes(u.spikes);
   if (u.cellPlots != null) setRaCellPlots(u.cellPlots);
+  if (u.eye != null) setRaEye(u.eye);
   if (u.clip != null) RA.clip = String(u.clip);
   if (u.t != null) RA.t = +u.t || 0;
   /* Old scenes have no "playing": a scene saved with Recorded activity on plays, as it did then. */
@@ -7133,6 +7280,7 @@ document.getElementById("raMode").addEventListener("change", e => raSetting("mod
 function setRaSpikes(v){ RA.spikes = !!v; document.getElementById("raSpk").classList.toggle("on", RA.spikes); if (typeof MENU !== "undefined") MENU.dirty = true; }
 function setRaCellPlots(v){ RA.cellPlots = !!v; document.getElementById("raCellPl").classList.toggle("on", RA.cellPlots); syncPlots(true); if (typeof MENU !== "undefined") MENU.dirty = true; }
 document.getElementById("raSpk").addEventListener("click", () => setRaSpikes(!RA.spikes));
+document.getElementById("raEye").addEventListener("click", () => setRaEye(!RA.eye));
 document.getElementById("raCellPl").addEventListener("click", () => setRaCellPlots(!RA.cellPlots));
 document.getElementById("raDim").addEventListener("click", () => { RA.dim = !RA.dim; document.getElementById("raDim").classList.toggle("on", RA.dim); if (typeof MENU !== "undefined") MENU.dirty = true; });
 /* &ra=1 in the link (µJump's identity card, or Filter and show with "Was it imaged?"): Recorded
@@ -25280,7 +25428,7 @@ renderer.setAnimationLoop(() => {
   const sdt = simStep(TL.frozen ? 0 : dt);                  // brain time this frame (section 29)
   stimFrame(dt, sdt);                                       // a freeze effect holds every clock
   caFrame(sdt);
-  raFrame(sdt); raPlace();                                  // the recorded activity (section 21)
+  raFrame(sdt); raPlace(); raEyePlace();                    // the recorded activity (section 21)
   xrMark("frame: vessels and models");
   try { nvFrame(); nvPlace(); } catch (e){ console.warn("[vr] vessels:", e); }
   try { slFrame(sdt); } catch (e){ console.warn("[vr] sleep:", e); }
