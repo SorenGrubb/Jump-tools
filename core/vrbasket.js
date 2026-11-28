@@ -223,6 +223,7 @@ UJ.vrbasket = (function(){
     pill.title = "Cells you have collected for the VR viewer";
     pill.addEventListener("click", function(){
       tray.style.display = tray.style.display === "block" ? "none" : "block";
+      if (tray.style.display === "block") paintCur();
     });
     tray = document.createElement("div"); tray.id = "vrb-tray";
     tray.addEventListener("click", function(ev){
@@ -233,6 +234,7 @@ UJ.vrbasket = (function(){
       else if (b.dataset.rm){ remove(b.dataset.rm, b.dataset.ds); }
       else if (b.dataset.act === "open"){ window.open(linkFor(), "_blank"); }
       else if (b.dataset.act === "traced"){ window.open(tracedLink(), "_blank"); }
+      else if (b.dataset.act === "cur"){ var cb = currentBtn(); if (cb && !cardIn(cb)) cb.click(); paintCur(); }
       else if (b.dataset.act === "copy"){
         var l = linkFor();
         (navigator.clipboard ? navigator.clipboard.writeText(l) : Promise.reject())
@@ -317,6 +319,7 @@ UJ.vrbasket = (function(){
     var h = "<h4>VR collection</h4>" +
             "<div class='vrb-acts top'><button class='vrb-go' data-act='open'>Open VR viewer</button>" +
             "<button data-act='copy'>Copy headset link</button><button data-act='clear'>Clear</button>" +
+            "<button data-act='cur' id='vrb-cur' style='display:none'>+ Current cell</button>" +
             (TRACED_TOO[ds()] ? "<button data-act='traced' title='Every cell traced in this dataset, in the viewer'>Traced cells</button>" : "") + "</div>";
     h += groupsHtml(list);
     if (list.length > SOFT_MAX)
@@ -328,6 +331,33 @@ UJ.vrbasket = (function(){
              "press <b>💾 Save scene</b>, and open the scene's link in the headset.</div>" : "");
     tray.innerHTML = h;
     syncButtons();
+  }
+  /* ── THE CELL ON THE IDENTITY CARD (2026-11-28, Søren: "It could be good if the VR collection had a
+     button to add the current cell in the cell identity card to the VR collection"). The card's own
+     "+ VR" is pressed for it, so the entry is the same as from the card: label, nucleus id, extra root
+     ids. Found in #nucpanel: the .vrb-btn beside its mesh download, or a card's own "+ VR" (χJump). */
+  function visible(el){ return !!(el && el.offsetParent !== null && el.style.display !== "none"); }
+  function currentBtn(){
+    var card = document.getElementById("nucpanel"); if (!card) return null;
+    var bs = card.querySelectorAll("button"), alt = null;
+    for (var i = 0; i < bs.length; i++){
+      var b = bs[i]; if (!visible(b)) continue;
+      if (b.classList.contains("vrb-btn")){ var r = b.getAttribute("data-root"); if (r && r !== "0") return b; continue; }
+      if (!alt && /^(\+ VR|\u2713 In VR)$/.test((b.textContent || "").trim())) alt = b;
+    }
+    return alt;
+  }
+  function cardIn(b){ return b.classList.contains("vrb-btn") ? has(b.getAttribute("data-root")) : /In VR/.test(b.textContent || ""); }
+  function paintCur(){
+    var el = document.getElementById("vrb-cur"); if (!el) return;
+    var b = currentBtn();
+    if (!b){ el.style.display = "none"; return; }
+    el.style.display = "";
+    var lab = labelNear(b), inB = cardIn(b);
+    el.disabled = inB;
+    el.textContent = inB ? "\u2713 Current cell added" : "+ Current cell";
+    el.title = (inB ? "Already in the collection: " : "Add the cell on the identity card: ") + lab
+      + (b.getAttribute("data-root") ? " (" + b.getAttribute("data-root") + ")" : "");
   }
 
   /* ── the buttons ────────────────────────────────────────────────────────── */
@@ -357,6 +387,7 @@ UJ.vrbasket = (function(){
       }
       paint(b);
     });
+    paintCur();
   }
   function decorate(dl){
     if (dl.__vrb) return;
