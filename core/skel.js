@@ -100,10 +100,12 @@
       var s = segs[i], t = s[2];
       (by[t] = by[t] || []).push({ type: "line", id: "k" + i, pointA: vox(s[0]), pointB: vox(s[1]) });
     }
-    return Object.keys(by).map(function (t) {
+    var L = Object.keys(by).map(function (t) {
       return { type: "annotation", source: "local://annotations", tab: "annotations", annotations: by[t],
                annotationColor: COLOR[t] || COLOR[0], name: "Skeleton: " + (NAME[t] || "other") };
     });
+    if (sk.root && WANTP[sk.root]) L = L.concat(pointLayers(sk, res, WANTP[sk.root]));      // 2026-11-28
+    return L;
   }
   function threeLines(sk, THREE, maxN) {
     var segs = segments(sk, maxN || 20000), P = sk.pos;
@@ -123,6 +125,119 @@
   function describe(sk) {
     var cnt = {}; for (var k = 0; k < sk.n; k++) cnt[sk.type[k]] = 1;
     return sk.kind === "proofread" ? "proofread, axon included" : "dendrites only (the axon is not proofread, so MICrONS leaves it out)";
+  }
+  /* ── BRANCH POINTS AND END POINTS (2026-11-28) ─────────────────────────────────────────────
+     Søren: MICrONS' TourGuide "generates endpoint and branchpoint links ... it would be nice to have
+     that also in the Jump tools. But also the number of branchpoints and endpoints for each neuron".
+     Counted on the same public v1300 skeleton the Skeleton link draws:
+       branch point  a node (not the soma) with two or more children
+       end point     a tip (a node with no children)
+       primary       a neurite leaving the soma
+     A twig shorter than MIN_TIP_UM from its tip back to its branch point (or the soma) is not counted,
+     nor is the branch it makes -- TourGuide's "Ignore short paths (<5 µm)"; one pass, as there.
+     minnie65_branch_points.ipynb counts every published skeleton with the same rule (same code, in
+     Python); its files are read here when present, so the counts show without reading the skeleton. */
+  var MIN_TIP_UM = 5;
+  function points(sk, minTip) {
+    minTip = minTip == null ? MIN_TIP_UM : minTip;
+    if (sk._pts && sk._pts.minTip === minTip) return sk._pts;
+    var n = sk.n, P = sk.pos, par = sk.par, T = sk.type, ch = [], k, j;
+    for (k = 0; k < n; k++) ch.push([]);
+    for (k = 0; k < n; k++) if (par[k] >= 0) ch[par[k]].push(k);
+    var path = new Float64Array(n), seen = new Uint8Array(n), order = [];
+    for (k = 0; k < n; k++) if (par[k] < 0) {
+      var st = [k];
+      while (st.length) { var v = st.pop(); if (seen[v]) continue; seen[v] = 1; order.push(v); for (j = 0; j < ch[v].length; j++) st.push(ch[v][j]); }
+    }
+    var by = {};
+    [2, 3, 4, 0].forEach(function (t) { by[t] = { b: 0, e: 0, len: 0 }; });
+    for (var o = 0; o < order.length; o++) {
+      var b = order[o], p = par[b]; if (p < 0) continue;
+      var d = Math.hypot(P[b * 3] - P[p * 3], P[b * 3 + 1] - P[p * 3 + 1], P[b * 3 + 2] - P[p * 3 + 2]);
+      path[b] = path[p] + d;
+      if (T[b] !== 1) by[T[b] in by ? T[b] : 0].len += d;
+    }
+    function rootish(v) { return par[v] < 0 || T[v] === 1; }
+    var drop = new Int32Array(n), tips = [], short = 0;
+    for (k = 0; k < n; k++) {
+      if (ch[k].length || rootish(k)) continue;
+      var u = par[k];
+      while (u >= 0 && ch[u].length === 1 && !rootish(u)) u = par[u];
+      if (u >= 0 && path[k] - path[u] < minTip) { drop[u]++; short++; } else tips.push(k);
+    }
+    var branch = [], primary = 0;
+    for (k = 0; k < n; k++) {
+      var left = ch[k].length - drop[k];
+      if (rootish(k)) { if (par[k] < 0) primary += left; continue; }
+      if (left >= 2) branch.push(k);
+      else if (ch[k].length && left === 0) tips.push(k);       // every twig on it was short: it is the tip now
+    }
+    var byPath = function (a, c) { return path[a] - path[c]; };
+    branch.sort(byPath); tips.sort(byPath);
+    branch.forEach(function (v) { by[T[v] in by ? T[v] : 0].b++; });
+    tips.forEach(function (v) { by[T[v] in by ? T[v] : 0].e++; });
+    sk._pts = { minTip: minTip, branch: branch, end: tips, primary: primary, short: short, by: by, path: path };
+    return sk._pts;
+  }
+  /* the counts as one compact record, the same shape as the notebook's files */
+  function countsOf(sk) {
+    var q = points(sk), r = function (x) { return Math.round(x); };
+    return { kind: sk.kind, b: q.branch.length, e: q.end.length, p: q.primary, s: q.short,
+             ax: [q.by[2].b, q.by[2].e, r(q.by[2].len)], bd: [q.by[3].b, q.by[3].e, r(q.by[3].len)],
+             ad: [q.by[4].b, q.by[4].e, r(q.by[4].len)], ot: [q.by[0].b, q.by[0].e, r(q.by[0].len)] };
+  }
+  var PT_COLOR = { branch: "#ffd54f", end: "#ff7043" };
+  function pointLayers(sk, res, which) {
+    res = res || [4, 4, 40];
+    var q = points(sk), P = sk.pos, out = [];
+    function vox(i) { return [Math.round(P[i * 3] * 1000 / res[0]), Math.round(P[i * 3 + 1] * 1000 / res[1]), Math.round(P[i * 3 + 2] * 1000 / res[2])]; }
+    [["branch", q.branch, "Branch points"], ["end", q.end, "End points"]].forEach(function (x) {
+      if (which !== "both" && which !== x[0]) return;
+      out.push({ type: "annotation", source: "local://annotations", tab: "annotations", annotationColor: PT_COLOR[x[0]],
+                 name: x[2] + " (" + x[1].length + ")",
+                 annotations: x[1].map(function (v, i) {
+                   return { type: "point", id: x[0][0] + i, point: vox(v),
+                            description: (i + 1) + ". " + (NAME[sk.type[v]] || "other") + ", " + q.path[v].toFixed(0) + " µm from the soma along the cell" };
+                 }) });
+    });
+    return out;
+  }
+  var WANTP = {};
+  function selectName(root) {
+    var sk = cached(root), w = WANTP[String(root)];
+    if (!sk || !w) return "";
+    var q = points(sk);
+    return w === "end" ? "End points (" + q.end.length + ")" : "Branch points (" + q.branch.length + ")";
+  }
+  /* the notebook's counts for every published skeleton, when they are on the site */
+  var STATS_BASE = "data/skelstats/minnie65/", SMETA = null, SMETA_P = null, SHARD = {}, SHARD_P = {};
+  function statShard(root) { return Number(String(root).slice(-6)) % 64; }
+  function statsMeta() {
+    if (!SMETA_P) SMETA_P = fetch(STATS_BASE + "meta.json").then(function (r) { return r.ok ? r.json() : null; }, function () { return null; })
+      .then(function (m) { SMETA = m || false; return SMETA; });
+    return SMETA_P;
+  }
+  function stats(root) {
+    root = String(root || "");
+    return statsMeta().then(function (m) {
+      if (!m) return null;
+      var s = statShard(root);
+      if (!SHARD_P[s]) SHARD_P[s] = fetch(STATS_BASE + "ss_" + (s < 10 ? "0" : "") + s + ".json").then(function (r) { return r.ok ? r.json() : {}; }, function () { return {}; })
+        .then(function (j) { SHARD[s] = j; return j; });
+      return SHARD_P[s].then(function (j) { return j[root] || null; });
+    });
+  }
+  function statsCached(root) { var s = statShard(root); return SHARD[s] ? (SHARD[s][String(root)] || null) : undefined; }
+  function countsText(c, root) {
+    var parts = [], nm = { ad: "apical", bd: "basal", ax: "axon" };
+    ["bd", "ad", "ax"].forEach(function (k) { var x = c[k]; if (x && (x[0] || x[1])) parts.push(nm[k] + " " + x[0] + "/" + x[1]); });
+    var lk = function (w, t, tip) { return '<a href="#" class="skelpts" data-root="' + root + '" data-which="' + w + '" title="' + tip + '">' + t + '</a>'; };
+    return '<span style="color:' + PT_COLOR.branch + '">●</span> <b>' + c.b + ' branch points</b> · '
+      + '<span style="color:' + PT_COLOR.end + '">●</span> <b>' + c.e + ' end points</b> · ' + c.p + ' primary neurite' + (c.p === 1 ? '' : 's')
+      + (parts.length ? ' <span class="nsub">(branch/end: ' + parts.join(", ") + (c.kind === "dendrite" ? "; axon not included" : "") + ')</span>' : '')
+      + ' — ' + lk("branch", "branch points ↗", "Neuroglancer with the skeleton and every branch point, listed from the soma outwards: click one in the list to go there")
+      + ' ' + lk("end", "end points ↗", "Neuroglancer with the skeleton and every end point, listed from the soma outwards: click one in the list to go there")
+      + ' <span class="nsub" title="Counted on the MICrONS v1300 skeleton. A twig shorter than ' + MIN_TIP_UM + ' µm (tip to its branch point) is not counted, nor the branch it makes, as TourGuide’s “Ignore short paths”. The numbers depend on the skeleton: compare cells counted the same way.">ⓘ</span>';
   }
   /* µJump's cell panel: one row and a button. The skeleton is read only when the button is pressed, and
      from then on every Neuroglancer link for that cell carries it (buildState asks wanted()). */
@@ -183,7 +298,16 @@
         + asM.map(function (c) { return link(c, c.neuron, false); }).join("; ");
     }
     if (!aisTxt && nid && window.UJ.ais && UJ.ais.status) { var st = UJ.ais.status(nid); if (st) aisTxt = '<br><span style="color:' + (UJ.ais.COLOR || "#ff9f1a") + '">\u25cf</span> ' + st; }
-    host.innerHTML = label + ' <span class="nsub">(MICrONS v1300' + (sk ? ", " + describe(sk) : sk === null ? ": none published for this root id" : "") + ')</span>' + warn + aisTxt + mgTxt;
+    /* branch and end points (2026-11-28): from the skeleton once read, else from the notebook's files */
+    var ptsTxt = "", sc = statsCached(root);
+    if (sk) ptsTxt = '<br>' + countsText(countsOf(sk), root);
+    else if (sc) ptsTxt = '<br>' + countsText(sc, root);
+    else if (sk === undefined) {
+      ptsTxt = '<br><a href="#" class="skelcount idf-back" data-root="' + root + '" style="margin:0;font-size:inherit" '
+        + 'title="Reads the cell\u2019s skeleton (MICrONS v1300) and counts its branch points and end points">Count branch points and end points</a>';
+      if (sc === undefined) stats(root).then(function (c) { if (c && LAST === root) panel(root); });
+    }
+    host.innerHTML = label + ' <span class="nsub">(MICrONS v1300' + (sk ? ", " + describe(sk) : sk === null ? ": none published for this root id" : "") + ')</span>' + warn + ptsTxt + aisTxt + mgTxt;
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest(".skelview");
@@ -195,6 +319,27 @@
     get(root).then(function (sk) {
       if (!sk) { if (w) w.close(); panel(root); return; }
       WANT[root] = true; panel(root);
+      var url = neuroglancerLinkForPos(window.CUR_POS);
+      if (w && url) w.location = url; else if (url) window.open(url, "_blank");
+    });
+  });
+  /* branch/end points: count them, or open Neuroglancer with them listed (2026-11-28) */
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest(".skelcount, .skelpts");
+    if (!a) return;
+    e.preventDefault();
+    var root = a.dataset.root;
+    if (a.classList.contains("skelcount")) {
+      a.textContent = "Counting (reading the skeleton\u2026)";
+      get(root).then(function () { panel(root); });
+      return;
+    }
+    if (typeof neuroglancerLinkForPos !== "function" || a.dataset.busy) return;
+    a.dataset.busy = "1";
+    var w = window.open("", "_blank");
+    get(root).then(function (sk) {
+      if (!sk) { if (w) w.close(); panel(root); return; }
+      WANT[root] = true; WANTP[root] = a.dataset.which; panel(root);
       var url = neuroglancerLinkForPos(window.CUR_POS);
       if (w && url) w.location = url; else if (url) window.open(url, "_blank");
     });
@@ -213,5 +358,6 @@
     for (var i = 0; i < NID.length; i++) if (String(NID[i]) === want) { jumpToNucleusIndex(i); return; }
   });
   window.UJ.skel = { get: get, wanted: wanted, panel: panel, refresh: refresh, cached: cached, segments: segments, ngLayers: ngLayers, threeLines: threeLines,
-                     describe: describe, COLOR: COLOR, NAME: NAME, _parse: parse };
+                     describe: describe, COLOR: COLOR, NAME: NAME, _parse: parse,
+                     points: points, countsOf: countsOf, pointLayers: pointLayers, selectName: selectName, stats: stats, MIN_TIP_UM: MIN_TIP_UM };
 })();
