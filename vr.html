@@ -10068,12 +10068,15 @@ async function setCellMap(v){
   }
   if (VR_DS !== "microns"){ ctxNote.textContent = "The cell map is made for MICrONS (minnie65) only."; CM.on = false; document.getElementById("cmBtn").classList.remove("on"); if (row) row.style.display = "none"; return; }
   ctxNote.textContent = "Cell map: reading the neurons…";
+  CM.loading = true;
   try {
     await cmLoad();
+    CM.loading = false;
     if (!CM.obj){ const n = cmBuild(); ctxNote.textContent = "Cell map: " + n + " neurons (" + (CM.D.meta.cells === "column" ? "the MICrONS column" : "typed neurons") + "), drawn as their skeletons, coloured by type. ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."; }
     if (!CM.on) return;
     CM.obj.visible = true; cmSetT(CM.t); cmPlayLabel();
   } catch (e){
+    CM.loading = false;
     ctxNote.textContent = "No cell map on this site yet (" + CM.err + "). Run minnie65_cellmap.ipynb in Colab and unzip it into data/cellmap/minnie65/.";
     CM.on = false; document.getElementById("cmBtn").classList.remove("on"); if (row) row.style.display = "none";
   }
@@ -18121,11 +18124,12 @@ function tlEffects(){
     if (k.kind === "freeze" && TL.playing) frz = true;
   }
   if (TL.open) tlApplyPeelAt(TL.t);
+  if (TL.open) tlApplyCmAt(TL.t);
   if (TL.open) tlStateFx(TL.t);
   raTlAt(TL.t);
   /* A block still being read holds the clock, so the movie does not run on without it -- and so
      do the recordings while they are read. */
-  TL.frozen = frz || !!(TL.playing && tlTitleAt(TL.t)) || !!(TL.playing && BLOCK.loading) || !!(TL.playing && RA.tlKey && (!RA.meta || RA.loading));
+  TL.frozen = frz || !!(TL.playing && tlTitleAt(TL.t)) || !!(TL.playing && BLOCK.loading) || !!(TL.playing && CM.loading) || !!(TL.playing && RA.tlKey && (!RA.meta || RA.loading));
   if (hl){
     CELLS.forEach((c, i) => {
       if (!c.mesh) return;
@@ -18486,7 +18490,7 @@ function tlEditor(){
            every <input id="tlKe" type="number" min="0.05" step="0.05" value="${k.every || 0.5}"> s`;
   }
   if (k.lane === "fx"){
-    h += ` <select id="tlKkind">${[["highlight", "highlight a cell"], ["freeze", "freeze the spikes"], ["follow", "follow the spike"], ["electrodes", "set the electrodes"], ["synapses", "hide / show synapses"], ["peel", "peel the tissue block"], ["rec", "recorded activity (the mouse watches)"], ["csd", "spreading depolarization"], ["sleep", "sleep"], ["clock", "set the clock"], ["focus", "focus (depth of field)"], ["ride", "ride a red cell"]].map(([v, l]) => `<option value="${v}"${k.kind === v ? " selected" : ""}>${l}</option>`).join("")}</select>`;
+    h += ` <select id="tlKkind">${[["highlight", "highlight a cell"], ["freeze", "freeze the spikes"], ["follow", "follow the spike"], ["electrodes", "set the electrodes"], ["synapses", "hide / show synapses"], ["peel", "peel the tissue block"], ["cellmap", "cell map: morph to the map"], ["rec", "recorded activity (the mouse watches)"], ["csd", "spreading depolarization"], ["sleep", "sleep"], ["clock", "set the clock"], ["focus", "focus (depth of field)"], ["ride", "ride a red cell"]].map(([v, l]) => `<option value="${v}"${k.kind === v ? " selected" : ""}>${l}</option>`).join("")}</select>`;
     if (k.kind === "focus"){
       const fo = (sel, none) => (none ? `<option value=""${sel == null || sel === "" ? " selected" : ""}>${none}</option>` : "") + CELLS.map((c, i) => c.mesh || c.nucMesh ? `<option value="${i}"${String(i) === String(sel) ? " selected" : ""}>${esc(shortName(c))}</option>` : "").join("");
       h += ` on <select id="tlKfcell">${fo(k.cell)}</select> then rack to <select id="tlKfcell2">${fo(k.cell2, "— stay —")}</select>
@@ -18518,6 +18522,12 @@ function tlEditor(){
              <label><input type="checkbox" id="tlKpseg"${k.seg !== false ? " checked" : ""}> other cells</label>
              <button id="tlKpblk" title="Give this effect the box built in the Tools tab">Use the Tools block</button>
              <span class="tlHint">${k.blk ? esc(blkDesc(k.blk)) : "no block yet — build one under Tools → Tissue block"}</span>`;
+    }
+    if (k.kind === "cellmap"){
+      h += ` <input id="tlKm0" type="number" min="0" max="100" step="10" value="${k.m0 || 0}"> % → <input id="tlKm1" type="number" min="0" max="100" step="10" value="${k.m1 != null ? k.m1 : 100}"> % of the way to the map
+             <select id="tlKmk">${[[0.07, "tiny"], [0.14, "small"], [0.25, "medium"], [0.45, "large"]].map(([v, l]) => `<option value="${v}"${(k.k || 0.14) === v ? " selected" : ""}>on the map: ${l}</option>`).join("")}</select>
+             <select id="tlKmpl"><option value="beside"${k.place !== "inplace" ? " selected" : ""}>beside the column</option><option value="inplace"${k.place === "inplace" ? " selected" : ""}>where the column is</option></select>
+             <span class="tlHint">0 → 100 moves the column's neurons onto the map (the deepest last); 100 → 0 brings them back</span>`;
     }
     if (k.kind === "electrodes") h += ` <button id="tlKelset">Set to the electrodes placed now (${(k.el || []).length})</button> <span class="tlHint">place them with 📍 in the Activity tab</span>`;
   }
@@ -18564,6 +18574,7 @@ function tlEditor(){
   if (k.lane === "fx"){
     $e("tlKkind").onchange = e => { k.kind = e.target.value; if (k.kind === "electrodes" && !k.el) k.el = tlCaptureElectrodes();
       if (k.kind === "rec"){ if (k.clip == null) k.clip = "all"; if (k.screen == null) k.screen = true; tlRecFit(k); if (!RA.on) setRa(true, true); }
+      if (k.kind === "cellmap"){ if (k.m0 == null) k.m0 = 0; if (k.m1 == null) k.m1 = 100; if (!k.k) k.k = CM.k; if (!k.place) k.place = CM.place; if (!(k.dur > 3)) k.dur = 8; if (!CM.on) setCellMap(true); }
       if (k.kind === "peel"){ if (!k.blk && BLOCK.spec) k.blk = JSON.parse(JSON.stringify(BLOCK.spec)); if (k.p0 == null) k.p0 = 0; if (k.p1 == null) k.p1 = 100;
         if (!k.axis) k.axis = BLOCK.axis; if (k.seg == null) k.seg = BLOCK.showSeg; if (!(k.dur > 0) || k.dur === 3) k.dur = 6; }
       if (k.kind === "csd"){ if (!k.dir) k.dir = CSD.dir || "x-"; if (!(k.dur > 3)) k.dur = 25; }
@@ -18586,6 +18597,10 @@ function tlEditor(){
     if ($e("tlKp0")) $e("tlKp0").onchange = e => { k.p0 = Math.max(0, Math.min(100, +e.target.value || 0)); tlSave(); tlDraw(); };
     if ($e("tlKp1")) $e("tlKp1").onchange = e => { k.p1 = Math.max(0, Math.min(100, +e.target.value)); tlSave(); tlDraw(); };
     if ($e("tlKpseg")) $e("tlKpseg").onchange = e => { k.seg = e.target.checked; tlSave(); };
+    if ($e("tlKm0")) $e("tlKm0").onchange = e => { k.m0 = Math.max(0, Math.min(100, +e.target.value || 0)); tlSave(); tlDraw(); };
+    if ($e("tlKm1")) $e("tlKm1").onchange = e => { k.m1 = Math.max(0, Math.min(100, +e.target.value)); tlSave(); tlDraw(); };
+    if ($e("tlKmk")) $e("tlKmk").onchange = e => { k.k = +e.target.value; tlSave(); };
+    if ($e("tlKmpl")) $e("tlKmpl").onchange = e => { k.place = e.target.value; tlSave(); tlDraw(); };
     if ($e("tlKcdir")) $e("tlKcdir").onchange = e => { k.dir = e.target.value; tlSave(); tlDraw(); };
     if ($e("tlKslst")) $e("tlKslst").onchange = e => { k.st = e.target.value; tlSave(); tlDraw(); };
     if ($e("tlKclk")) $e("tlKclk").onchange = e => { k.v = +e.target.value; tlSave(); tlDraw(); };
@@ -18646,6 +18661,7 @@ function tlDraw(){
         const lab = { highlight: "✦ " + (CELLS[k.cell] ? shortName(CELLS[k.cell]) : "cell"), freeze: "⏸ freeze spikes", follow: "➜ follow the spike", electrodes: "📍 electrodes (" + ((k.el || []).length) + ")", synapses: k.show ? "● show synapses" : "○ hide synapses",
                       rec: "🎬 recorded: " + (k.clip == null || k.clip === "all" ? "all clips" : RA.meta && RA.meta.clips[k.clip] ? RA.meta.clips[k.clip].movie.slice(0, 24) : "clip " + (+k.clip + 1)),
                       peel: "▤ peel " + (k.axis === "top" ? "top " : "front ") + (k.p0 || 0) + "→" + (k.p1 != null ? k.p1 : 100) + " %" + (k.blk ? "" : " (no block)"),
+                      cellmap: "⇄ cell map " + (k.m0 || 0) + "→" + (k.m1 != null ? k.m1 : 100) + " %",
                       csd: "⚡ spreading depolarization from " + String(k.dir || "x-").replace("-", "−"), sleep: "☾ " + ({ nrem: "NREM", rem: "REM", awake: "awake", cycle: "sleep cycle" })[k.st || "nrem"],
                       clock: "⏱ " + simFmt(k.v || 1),
                       focus: "◎ focus " + (CELLS[k.cell] ? shortName(CELLS[k.cell]) : "") + (k.cell2 != null && CELLS[k.cell2] ? " → " + shortName(CELLS[k.cell2]) : "") }[k.kind] || k.kind;
@@ -26188,6 +26204,26 @@ function tlApplyPeelAt(t){
   if (k.blk && blkKey(k.blk) !== BLOCK.key){ if (!BLOCK.loading && BLOCK.failedKey !== blkKey(k.blk)) buildBlock(k.blk); return; }
   BLOCK.on = true; BLOCK.axis = k.axis || "front"; BLOCK.showSeg = k.seg !== false; BLOCK.peel = p; blkApply();
 }
+/* ── the timeline: a "cell map" effect (2026-11-29, Søren: "can the cell map and morphing be showed in the recording
+   timeline?") -- the share of the way to the map, interpolated over the effect, held before and after it. The map is
+   switched on (and read) the first time an effect needs it; the clock waits for it like it waits for a tissue block. */
+function tlCmKeys(){ return TL.keys.fx.filter(k => k.kind === "cellmap").sort((a, b) => a.t - b.t); }
+function tlApplyCmAt(t){
+  const ks = tlCmKeys(); if (!ks.length) return;
+  let k = ks[0], m = (k.m0 || 0) / 100;
+  for (const x of ks){
+    if (t < x.t) break;
+    k = x;
+    const u = x.dur > 0 ? Math.min(1, (t - x.t) / x.dur) : 1;
+    m = ((x.m0 || 0) + ((x.m1 != null ? x.m1 : 100) - (x.m0 || 0)) * u) / 100;   // each neuron eases on its own
+  }
+  if (!CM.on){ if (!CM.loading && !CM.err) setCellMap(true); return; }
+  if (!CM.obj) return;
+  CM.dir = 0;
+  if (k.place && k.place !== CM.place){ CM.place = k.place; const el = document.getElementById("cmPlace"); if (el) el.value = k.place; cmRebuild(); }
+  if (k.k && k.k !== CM.k){ CM.k = k.k; if (CM.mat) CM.mat.uniforms.uK.value = CM.k; const el = document.getElementById("cmK"); if (el) el.value = String(CM.k); }
+  if (Math.abs(m - CM.t) > 1e-4) cmSetT(m);
+}
 /* Before a recording starts: the first block it needs, read now rather than in the middle of a take. */
 
 async function sceneAutoplay(){
@@ -26258,7 +26294,7 @@ async function tlPrepBlock(){
 function tlWaitWhy(){
   const w = [];
   if (NV.recolBusy || NV._attaching) w.push("the vessel colours");
-  if (BLOCK.loading) w.push("the tissue block"); if (VASC.tlBusy) w.push("the vessels"); if (STK.tlBusy) w.push("the blood flow");
+  if (BLOCK.loading) w.push("the tissue block"); if (CM.loading) w.push("the cell map"); if (VASC.tlBusy) w.push("the vessels"); if (STK.tlBusy) w.push("the blood flow");
   if (TL.prepBusy) w.push("the film's preparation"); if (raVidWait()) w.push("the movie screen"); if (typeof LOD !== "undefined" && (LOD.busy || LOD.queue.length)) w.push((LOD.busy + LOD.queue.length) + " cell(s) at another detail");
   return w.join(", ") || "something";
 }
@@ -26898,7 +26934,7 @@ document.getElementById("imgShift").addEventListener("click", () => imgSetting("
 document.getElementById("imgRebase").addEventListener("click", () => imgSetting("rebase"));
 imgUi();
 
-window.__vr = { tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
+window.__vr = { tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
 if (SCENE_ID) openScene(SCENE_ID);
 else if (CELLS.length) loadAll().then(() => { if (CELLS.some(c => c.traceUsed && c.traceUsed.length)) setTraced(true); });
 /* &traced=1, or an empty collection in a dataset whose cells are tracings: bring in the traced cells
