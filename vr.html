@@ -643,7 +643,7 @@
     <div class="ctl" style="margin:0 0 6px">
       <button id="raSpk" class="on" title="Action potentials INFERRED from the calcium recording (a guess, not measured): each one is drawn as a white band leaving the soma, slowed down enormously so it can be seen; the green glow is the recorded calcium">Inferred spikes</button>
       <button id="raCellPl" title="A plot above each imaged neuron: its GUESSED membrane potential (from the inferred spikes) and its RECORDED calcium, over the last 5 s">Per-cell plots</button>
-      <button id="raEye" class="on" title="The mouse's pupil and running while it watched this moment of the movie: the pupil (from the eye camera) and the treadmill, averaged over every repeat of the clip in every scan. A wide pupil and running are signs of arousal; the pupil also narrows when the screen is bright.">Pupil &amp; running</button>
+      <button id="raEye" class="on" title="The mouse's pupil, eye movements and running while it watched this moment of the movie: the pupil and its position (from the eye camera) and the treadmill, averaged over every repeat of the clip in every scan. A wide pupil and running are signs of arousal; the pupil also narrows when the screen is bright.">Pupil &amp; running</button>
     </div>
     <div class="ctl" style="margin:0 0 6px">
       <select id="raTrial" title="The mean of the repeats (the default), or ONE showing of the clips: what the neurons of that scan did then, and the mouse's pupil and running at the same moments. One repeat is noisier than the mean -- that is what a single trial looks like."><option value="">Mean of the repeats</option></select>
@@ -7095,7 +7095,9 @@ function raBehTrial(k){
   const key = T.s + "_" + T.sc + "_" + j + "_" + T.r; RA.behTr = RA.behTr || {};
   if (!RA.behTr[key]){
     const dec = (b64, sc2) => { const b = atob(b64), a = new Array(b.length); for (let i = 0; i < b.length; i++){ const v = b.charCodeAt(i); a[i] = v === 255 ? null : v / sc2; } return a; };
-    RA.behTr[key] = { p: dec(rep.p, 250), v: dec(rep.v, 5), n: sc.clips[j].length };
+    const ec = RA.beh.eye_code || 50, decE = b64 => { const b = atob(b64), a = new Array(b.length); for (let i = 0; i < b.length; i++){ const v = b.charCodeAt(i); a[i] = v === 255 ? null : (v - 127) / ec; } return a; };
+    RA.behTr[key] = { p: dec(rep.p, 250), v: dec(rep.v, 5), n: sc.clips[j].length,
+                      x: rep.x ? decE(rep.x) : null, y: rep.y ? decE(rep.y) : null, sc: rep.s ? dec(rep.s, 1) : null };
   }
   return RA.behTr[key];
 }
@@ -7106,12 +7108,17 @@ function raEyeNow(){
     const B = raBehTrial(k);
     if (!B || B.missing) return { k, s, none: true, why: "No pupil data for ses " + RA.trial.s + " scan " + RA.trial.sc + "." };
     const v = raBehAt(B.v, s);
-    return { k, s, single: true, n: B.n, p: raBehAt(B.p, s), lo: null, hi: null, run: v == null ? null : (v > RA.beh.run_cm_s ? 1 : 0), v, trace: B.p };
+    return { k, s, single: true, n: B.n, p: raBehAt(B.p, s), lo: null, hi: null, run: v == null ? null : (v > RA.beh.run_cm_s ? 1 : 0), v, trace: B.p,
+             ex: B.x ? raBehAt(B.x, s) : null, ey: B.y ? raBehAt(B.y, s) : null, sc: B.sc ? raBehNear(B.sc, s) : null, exT: B.x, eyT: B.y, scT: B.sc };
   }
-  const M = RA.beh.mean;
+  const M = RA.beh.mean, hasE = !!(M.eyex && M.eyex[j]);
   return { k, s, n: M.n[j], p: raBehAt(M.pupil[j], s), lo: raBehAt(M.lo[j], s), hi: raBehAt(M.hi[j], s),
-           run: raBehAt(M.run[j], s), v: raBehAt(M.speed[j], s), trace: M.pupil[j], runTrace: M.run[j] };
+           run: raBehAt(M.run[j], s), v: raBehAt(M.speed[j], s), trace: M.pupil[j], runTrace: M.run[j],
+           ex: hasE ? raBehAt(M.eyex[j], s) : null, ey: hasE ? raBehAt(M.eyey[j], s) : null, sc: hasE ? raBehNear(M.sacc[j], s) : null,
+           exT: hasE ? M.eyex[j] : null, eyT: hasE ? M.eyey[j] : null, scT: hasE ? M.sacc[j] : null };
 }
+/* the value in the 0.1 s bin at s (no blending: a saccade is in a bin or it is not) */
+function raBehNear(list, s){ const G = RA.beh.grid, i = Math.round((s - G.from) / G.step); return list && i >= 0 && i < list.length ? list[i] : null; }
 function raEyeHide(){ if (RA.eyeSpr) RA.eyeSpr.visible = false; }
 function raEyeDraw(){
   if (!RA.on || !RA.eye || !RA.meta){ raEyeHide(); return; }
@@ -7120,7 +7127,7 @@ function raEyeDraw(){
   const key = [E.k, E.s != null ? E.s.toFixed(1) : "", E.none, raWhat()].join("|");
   if (RA.eyeSpr && RA.eyeKey === key){ RA.eyeSpr.visible = true; return; }
   RA.eyeKey = key;
-  const W = 640, H = 400;
+  const W = 640, H = 420;
   if (!RA.eyeCv){ RA.eyeCv = document.createElement("canvas"); RA.eyeCv.width = W; RA.eyeCv.height = H; }
   const g = RA.eyeCv.getContext("2d");
   g.clearRect(0, 0, W, H);
@@ -7131,6 +7138,12 @@ function raEyeDraw(){
   const cx = 150, cy = 175, ew = 120, eh = 78;
   g.save(); g.beginPath(); g.moveTo(cx - ew, cy); g.quadraticCurveTo(cx, cy - 2 * eh, cx + ew, cy); g.quadraticCurveTo(cx, cy + 2 * eh, cx - ew, cy); g.closePath();
   g.fillStyle = "#d9d4c7"; g.fill(); g.clip();
+  /* EYE POSITION (2026-11-29, Søren, from the MICrONS foundation-model figure: "It looks like they did record eye
+     position"): the iris is moved by where the pupil centre sat in the eye camera's picture, relative to its usual
+     place in that scan (40 px here per pupil radius there). The camera's directions, not the monitor's: it was never
+     calibrated to the screen, so this shows how the eye moved, not where it looked. */
+  const ox = E.ex != null ? Math.max(-42, Math.min(42, E.ex * 40)) : 0, oy = E.ey != null ? Math.max(-30, Math.min(30, E.ey * 40)) : 0;
+  g.translate(ox, oy);
   const ir = 74;
   g.fillStyle = "#5a3a22"; g.beginPath(); g.arc(cx, cy, ir, 0, 2 * Math.PI); g.fill();
   const asp = RA.beh.aspect || 0.85, rOf = q => ir * (0.22 + 0.72 * Math.max(0, Math.min(1, q)));
@@ -7163,6 +7176,23 @@ function raEyeDraw(){
       if (q == null){ on = false; return; } on ? g.lineTo(x, y) : g.moveTo(x, y); on = true; });
     g.stroke();
     const xn = X(Math.max(Gr.from, Math.min(Gr.to, E.s))); g.strokeStyle = "#7dffa6"; g.lineWidth = 2; g.beginPath(); g.moveTo(xn, T); g.lineTo(xn, B); g.stroke();
+    /* the eye's position over the clip: x cyan, y pink (±1 pupil radius), saccades as yellow ticks */
+    if (E.exT){
+      const T2 = 228, B2 = 266, mid = (T2 + B2) / 2, Ys = v => mid - Math.max(-1, Math.min(1, v)) * (B2 - T2) / 2;
+      g.strokeStyle = "#30363d"; g.lineWidth = 1; g.strokeRect(L, T2, Rr - L, B2 - T2);
+      [[E.exT, "#56d4dd"], [E.eyT, "#f778ba"]].forEach(([arr, col]) => { if (!arr) return;
+        g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); let o2 = false;
+        arr.forEach((q, i) => { if (q == null){ o2 = false; return; } const x = X(Gr.from + i * Gr.step), y = Ys(q); o2 ? g.lineTo(x, y) : g.moveTo(x, y); o2 = true; });
+        g.stroke(); });
+      if (E.scT){ g.fillStyle = "#faee50"; E.scT.forEach((q, i) => { if (q != null && q >= (E.single ? 0.5 : 0.15)){ g.fillRect(X(Gr.from + i * Gr.step) - 1, T2, 2.5, 6 + 12 * Math.min(1, q)); } }); }
+      g.strokeStyle = "#7dffa6"; g.lineWidth = 2; g.beginPath(); g.moveTo(xn, T2); g.lineTo(xn, B2); g.stroke();
+    }
+    g.font = "17px system-ui, sans-serif"; g.fillStyle = "#56d4dd";
+    const er = E.ex != null && E.ey != null ? Math.hypot(E.ex, E.ey) : null;
+    const sacNow = E.sc != null && E.sc >= (E.single ? 0.5 : 0.15);
+    g.fillText(!E.exT ? "Eye position: not in this bake" : er == null ? "Eye: not tracked now"
+      : "Eye: " + (er < 0.15 ? "at its usual place" : er.toFixed(1) + " pupil radii off its usual place")
+        + (sacNow ? (E.single ? " · ⚡ saccade" : " · ⚡ saccade in " + Math.round(E.sc * 100) + " %") : ""), 22, 272);
     /* running */
     const run = E.run == null ? null : Math.max(0, Math.min(1, E.run));
     g.fillStyle = "#e6edf3"; g.font = "600 23px system-ui, sans-serif";
@@ -7173,7 +7203,8 @@ function raEyeDraw(){
     g.fillText((E.v != null ? (E.single ? "speed " : "mean speed ") + E.v.toFixed(1) + " cm/s · " : "") + (E.single ? "bar: 0–30 cm/s · " : "") + "running = faster than " + RA.beh.run_cm_s + " cm/s", 22, 358);
   }
   g.font = "15px system-ui, sans-serif"; g.fillStyle = "#6e7681";
-  g.fillText("Wide pupil + running = aroused. The pupil also narrows when the screen is bright.", 22, H - 16);
+  g.fillText("Wide pupil + running = aroused. The pupil also narrows when the screen is bright.", 22, H - 34);
+  g.fillText("Eye: camera view (x cyan, y pink, | saccade): how it moved, not where it looked.", 22, H - 14);
   if (!RA.eyeSpr){
     const tex = new THREE.CanvasTexture(RA.eyeCv); tex.colorSpace = THREE.SRGBColorSpace;
     RA.eyeSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
@@ -7186,7 +7217,7 @@ function raEyePlace(){
   const e = RA.eyeSpr; if (!e) return;
   if (!e.visible) return;
   if (!RA.hud || !RA.hud.visible){ e.visible = false; return; }
-  const asp = 640 / 400;
+  const asp = 640 / 420;
   if (RA.scr && RA.scr.visible){
     const w = RA.scr.scale.x, h = w * 288 / 512, eh = h * 0.62, ew = eh * asp;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(RA.scr.quaternion).setY(0).normalize();
@@ -7348,10 +7379,11 @@ function raCsv(){
   if (RA.beh){
     const M = RA.beh.mean, f = (x, d) => x == null ? "" : (+x).toFixed(d);
     rows.push([]); rows.push([q("The mouse while it watched: mean over " + M.n.reduce((a, b) => a + b, 0) + " clip repeats in " + RA.beh.scans.length + " scans. "
-      + "Pupil: " + RA.beh.pupil + ". Running: " + RA.beh.running + ". " + RA.beh.source)]);
-    rows.push(["clip", "movie", "time_s", "pupil_mean", "pupil_p25", "pupil_p75", "share_running", "speed_cm_s", "n_repeats"]);
-    C.forEach((cl, k) => { const j = RA.behMap[k]; if (j == null || j < 0) return; const Gb = RA.beh.grid;
-      for (let i = 0; i < Gb.n; i++) rows.push([k + 1, q(cl.movie), (Gb.from + i * Gb.step).toFixed(1), f(M.pupil[j][i], 3), f(M.lo[j][i], 3), f(M.hi[j][i], 3), f(M.run[j][i], 3), f(M.speed[j][i], 2), M.n[j]]); });
+      + "Pupil: " + RA.beh.pupil + ". Running: " + RA.beh.running + ". " + (RA.beh.eye ? "Eye: " + RA.beh.eye + " " : "") + RA.beh.source)]);
+    rows.push(["clip", "movie", "time_s", "pupil_mean", "pupil_p25", "pupil_p75", "share_running", "speed_cm_s", "n_repeats", "eye_x_pupil_radii", "eye_y_pupil_radii", "share_saccade"]);
+    C.forEach((cl, k) => { const j = RA.behMap[k]; if (j == null || j < 0) return; const Gb = RA.beh.grid, hasE = !!(M.eyex && M.eyex[j]);
+      for (let i = 0; i < Gb.n; i++) rows.push([k + 1, q(cl.movie), (Gb.from + i * Gb.step).toFixed(1), f(M.pupil[j][i], 3), f(M.lo[j][i], 3), f(M.hi[j][i], 3), f(M.run[j][i], 3), f(M.speed[j][i], 2), M.n[j],
+                                                hasE ? f(M.eyex[j][i], 3) : "", hasE ? f(M.eyey[j][i], 3) : "", hasE ? f(M.sacc[j][i], 3) : ""]); });
   }
   csvDownload(rows, "vr-recorded-");
   ctxNote.textContent = "Saved the recorded responses of " + cs.length + " cell" + (cs.length === 1 ? "" : "s") + ": who they are (session, scan, unit, oracle score, tuning), then each clip's mean trace every 0.1 s.";
