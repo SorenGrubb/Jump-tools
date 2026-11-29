@@ -645,11 +645,16 @@
       <button id="raCellPl" title="A plot above each imaged neuron: its GUESSED membrane potential (from the inferred spikes) and its RECORDED calcium, over the last 5 s">Per-cell plots</button>
       <button id="raEye" class="on" title="The mouse's pupil and running while it watched this moment of the movie: the pupil (from the eye camera) and the treadmill, averaged over every repeat of the clip in every scan. A wide pupil and running are signs of arousal; the pupil also narrows when the screen is bright.">Pupil &amp; running</button>
     </div>
+    <div class="ctl" style="margin:0 0 6px">
+      <select id="raTrial" title="The mean of the repeats (the default), or ONE showing of the clips: what the neurons of that scan did then, and the mouse's pupil and running at the same moments. One repeat is noisier than the mean -- that is what a single trial looks like."><option value="">Mean of the repeats</option></select>
+      <select id="raRep" style="display:none" title="Which showing, in the order the mouse saw them"></select>
+      <button id="raRepNext" style="display:none" title="The next showing">Next ▸</button>
+    </div>
     <div class="ctl" style="margin:0">
       <button id="raNb" title="Bring in the 3 imaged neurons nearest the picked cell (nucleus to nucleus)">+ Recorded neighbours</button>
       <button id="raCsv" title="Download who the imaged cells are (session, scan, unit, oracle score, tuning) and their mean traces for every clip (and the mouse's mean pupil and running, where the bake has them)">⬇ Recorded CSV</button>
     </div>
-    <div style="font-size:11.5px;color:var(--mut);margin:6px 0 0">Mean of 10 repeats per clip · excitatory neurons only (GCaMP6s) · DANDI:000402, MICrONS Consortium, CC-BY-4.0 · r = oracle score (how alike the repeats were) · pupil &amp; running: the same NWB files (eye camera, treadmill)</div>
+    <div style="font-size:11.5px;color:var(--mut);margin:6px 0 0">Mean of 10 repeats per clip, or one showing · excitatory neurons only (GCaMP6s) · DANDI:000402, MICrONS Consortium, CC-BY-4.0 · r = oracle score (how alike the repeats were) · pupil &amp; running: the same NWB files (eye camera, treadmill)</div>
   </div>
   <div class="ctl">
     <button id="nvBtn" title="The TriSAM vessels move: a heartbeat, breathing, ~0.1 Hz vasomotion, and dilation driven by the cells' activity — starting at the 1st-order capillary near an active cell, conducted to its penetrating arteriole and the pial arteriole above, with a passive widening of nearby venules. A MODEL on Søren's traced vessel network, not a measurement.">Vascular regulation &amp; blood flow</button>
@@ -6549,7 +6554,8 @@ const RA = { on: false, meta: null, metaP: null, index: null, shards: {}, base: 
              tex: null, cap: null, capKey: "", place: "", tlKey: null, tlScreen: false, loading: false, attachedSig: "", lit: false, err: "",
              mode: "map", dim: true, wantPlay: false, warnedSig: "",
              spikes: true, cellPlots: false, vs: 1500,
-             eye: true, beh: null, behP: null, behErr: "", behMap: null, eyeCv: null, eyeSpr: null, eyeKey: "" };
+             eye: true, beh: null, behP: null, behErr: "", behMap: null, eyeCv: null, eyeSpr: null, eyeKey: "",
+             trial: null, trShards: {} };
 window.__RA = RA;      // for renderList, which can run before this line has
 AP_UNI.raCol = { value: new THREE.Color(0.35, 1.0, 0.35) };
 AP_UNI.raVs = { value: 1500 };      // µm per movie-second the drawn spike travels (a real one: ~500 µm per MILLIsecond)
@@ -6596,18 +6602,102 @@ async function raAttach(){
          coregistration is still the same cell, and its nucleus id says so */
       let rk = String(c.root), sh = await raShard(rk), L = sh[rk];
       if (!(L && L.length) && c.nuc && RA.nucs && RA.nucs[String(c.nuc)]){ rk = RA.nucs[String(c.nuc)]; sh = await raShard(rk); L = sh[rk]; }
-      c.ra = L && L.length ? { list: L.map(raDecode) } : null;
+      c.ra = L && L.length ? { list: L.map(raDecode), rk } : null;
       if (c.ra){ c.ra.use = 0; c.ra.list.forEach((e, i) => { if ((e.os || 0) > (c.ra.list[c.ra.use].os || 0)) c.ra.use = i; }); }
       c.raRoot = String(c.root);
     }));
     RA.attachedSig = sig; RA.err = "";
+    raTrialOptions(); if (RA.trial) await raTrialsLoad();
     if (RA.on) raNote();
   } catch (e){
     RA.err = String(e.message || e); console.warn("[vr] recorded activity", e);
     if (RA.on) ctxNote.textContent = "Recorded activity could not be read: " + RA.err;
   } finally { RA.attaching = null; RA.loading = false; renderList(); if (typeof MENU !== "undefined") MENU.dirty = true; }
 }
-function raEntry(c){ return c && c.ra ? c.ra.list[c.ra.use] : null; }
+function raEntry(c){ if (!c || !c.ra) return null; return RA.trial ? raTrialEntry(c) : c.ra.list[c.ra.use]; }
+/* ── ONE REPEAT (plan B, 2026-11-29, Søren: "Let's do A first, then B") ─────────────────────────────
+   The mean of 10 repeats hides how much a neuron's answer varies from one showing to the next, and the
+   mouse's state with it. Choosing a scan and a showing plays THAT showing: each neuron of that scan
+   with its own response then (trials/NNN.json, activity bake v3), and the pupil and the treadmill at
+   the same moments (behavior.json, scans[].clips[k][r]). Both bakes number the showings by their start
+   time in the scan, so repeat r is the same minute of the mouse's life in both. Neurons imaged in
+   another scan were not recorded at that moment, and stay dark. */
+function raTrShard(rk){
+  const m = RA.meta; if (!m || !m.trials) return Promise.resolve({});
+  const f = String(Number(BigInt(rk) % BigInt(m.shards))).padStart(3, "0");
+  if (!RA.trShards[f]) RA.trShards[f] = fetch(RA.base + (m.trials.dir || "trials/") + f + ".json").then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return RA.trShards[f];
+}
+async function raTrialsLoad(){
+  await Promise.all(CELLS.map(async c => {
+    if (!c.ra || c.ra.trials) return;
+    const sh = await raTrShard(c.ra.rk); c.ra.trials = sh[c.ra.rk] || [];
+  }));
+}
+function raTrialEntry(c){
+  const T = RA.trial, key = T.s + "_" + T.sc + "_" + T.r;
+  if (!c.ra.trials) return null;                         // still loading
+  c.ra.tc = c.ra.tc || {};
+  if (key in c.ra.tc) return c.ra.tc[key];
+  const base = c.ra.list.find(e => e.s === T.s && e.sc === T.sc);
+  const tr = base && c.ra.trials.find(e => e.s === T.s && e.sc === T.sc && e.u === base.u);
+  if (!tr) return (c.ra.tc[key] = null);
+  const Q = RA.meta.quant, b = atob(tr.q), n = RA.G.n, z = new Float32Array(tr.r.length * n);
+  let off = 0;
+  for (let k = 0; k < tr.r.length; k++){
+    if (T.r < tr.r[k]) for (let i = 0; i < n; i++) z[k * n + i] = Q.offset + Q.step * b.charCodeAt(off + T.r * n + i);
+    off += tr.r[k] * n;
+  }
+  const i0 = Math.max(0, Math.round(-RA.G.from / RA.G.step)), vis = [];
+  for (let k = 0; k < tr.r.length; k++) for (let i = i0; i < n; i++) vis.push(z[k * n + i]);
+  vis.sort((a, b2) => a - b2);
+  return (c.ra.tc[key] = { s: base.s, sc: base.sc, u: base.u, f: base.f, os: base.os, tw: base.tw, z, trial: T.r, reps: tr.r,
+                           lo: vis[Math.floor(vis.length * 0.1)], hi: vis[vis.length - 1] });
+}
+/* "mean of 10 repeats" or "showing 3 of ses 5 scan 3", for every label that says what is drawn */
+function raWhat(){ return RA.trial ? "showing " + (RA.trial.r + 1) + ", ses " + RA.trial.s + " scan " + RA.trial.sc : "mean of 10 repeats"; }
+function raTrialScans(){
+  const by = {};
+  CELLS.forEach(c => { if (c.ra) new Set(c.ra.list.map(e => e.s + "_" + e.sc)).forEach(k => { by[k] = (by[k] || 0) + 1; }); });
+  return Object.keys(by).sort((a, b) => by[b] - by[a]).map(k => ({ key: k, s: +k.split("_")[0], sc: +k.split("_")[1], n: by[k] }));
+}
+function raTrialOptions(){
+  const el = document.getElementById("raTrial"); if (!el) return;
+  const has = !!(RA.meta && RA.meta.trials), L = raTrialScans();
+  el.innerHTML = '<option value="">Mean of the repeats</option>' + (!has
+    ? '<option value="" disabled>One showing: needs the activity bake v3 (microns_activity_bake.ipynb)</option>'
+    : L.map(x => '<option value="' + x.key + '">One showing — ses ' + x.s + ' scan ' + x.sc + ' (' + x.n + ' cell' + (x.n === 1 ? '' : 's') + ')</option>').join(""));
+  el.value = RA.trial ? RA.trial.s + "_" + RA.trial.sc : "";
+  if (el.value === "" && RA.trial) RA.trial = null;
+  raRepOptions();
+}
+function raRepCount(){
+  if (!RA.trial) return 0;
+  let n = 0;
+  CELLS.forEach(c => { (c.ra && c.ra.trials || []).forEach(e => { if (e.s === RA.trial.s && e.sc === RA.trial.sc) n = Math.max(n, Math.min.apply(null, e.r)); }); });
+  return n || 10;
+}
+function raRepOptions(){
+  const el = document.getElementById("raRep"), nx = document.getElementById("raRepNext"); if (!el) return;
+  const on = !!RA.trial; el.style.display = on ? "" : "none"; if (nx) nx.style.display = on ? "" : "none";
+  if (!on) return;
+  const n = raRepCount();
+  el.innerHTML = Array.from({ length: n }, (_, i) => '<option value="' + i + '">showing ' + (i + 1) + ' of ' + n + '</option>').join("");
+  el.value = String(Math.min(RA.trial.r, n - 1));
+}
+async function setRaTrial(key, r){
+  if (!key){ RA.trial = null; }
+  else { const [a, b] = String(key).split("_").map(Number); RA.trial = { s: a, sc: b, r: Math.max(0, +r || 0) }; await raTrialsLoad(); }
+  raRepOptions(); RA.eyeKey = ""; RA.hudKey = ""; RA._hudAt = 0;
+  const el = document.getElementById("raTrial"); if (el) el.value = key || "";
+  if (RA.trial){
+    const here = raCells().length, other = CELLS.filter(c => c.mesh && c.ra && !raEntry(c)).length;
+    ctxNote.textContent = "One showing: ses " + RA.trial.s + " scan " + RA.trial.sc + ", showing " + (RA.trial.r + 1) + " of " + raRepCount()
+      + " — " + here + " neuron" + (here === 1 ? "" : "s") + " recorded then" + (other ? "; " + other + " imaged in another scan stay dark (not recorded at that moment)" : "")
+      + ". One trial is noisier than the mean: that is the trial-to-trial variability the mean hides. The pupil and running panel shows the same showing.";
+  } else if (RA.on) raNote();
+  if (typeof MENU !== "undefined") MENU.dirty = true;
+}
 /* ── INFERRED SPIKES (v67, Søren: "animate it like an AP that spreads from the soma and out, and then
    have the color change like it is now to show the calcium change which was imaged … plots of each
    neurons membrane potential and calcium activity (should be clear that it is not the actual data
@@ -6805,10 +6895,10 @@ function raHud(){
   const txt = "Recorded · clip " + (k + 1) + "/" + RA.meta.clips.length + " · " + Math.max(0, s).toFixed(1) + " s"
     + (RA.tlKey ? " · timeline" : RA.playing ? " · " + simFmt(SIM.eff) : " · paused") + " · " + n + " imaged cell" + (n === 1 ? "" : "s");
   const l2 = C.movie.slice(0, 48) + " (" + C.kind + ")";
-  const key = txt + "|" + l2 + "|" + RA.spikes;
+  const key = txt + "|" + l2 + "|" + RA.spikes + "|" + raWhat();
   if (RA.hud && RA.hudKey === key){ RA.hud.visible = true; return; }
   if (RA.hud){ scene.remove(RA.hud); RA.hud.material.map.dispose(); RA.hud.material.dispose(); }
-  const leg = ["green — RECORDED Ca²⁺, mean of 10 repeats (GCaMP6s, z)"];
+  const leg = ["green — RECORDED Ca²⁺, " + raWhat() + " (GCaMP6s, z)"];
   if (RA.spikes) leg.push("white band — GUESSED spike, inferred from the Ca²⁺, slowed");
   const spr = textSprite([txt, l2].concat(leg), { fit: true, border: "#9be15d", colors: [null, "#c9d1d9", "#7dffa6", "#fff6c8"] });
   const h = 0.02 * (2 + leg.length) * 0.75; spr.scale.set(h * spr.userData.aspect, h, 1);
@@ -6840,7 +6930,7 @@ function raPlotDraw(){
   ymax = Math.ceil(ymax); const ymin = -1;
   g.fillStyle = "rgba(10,14,18,0.92)"; g.fillRect(0, 0, W, H);
   g.strokeStyle = "#9be15d"; g.lineWidth = 3; g.strokeRect(1.5, 1.5, W - 3, H - 3);
-  g.fillStyle = "#e6edf3"; g.font = "600 24px system-ui, sans-serif"; g.fillText("Recorded response, clip " + (k + 1) + " (mean of 10 repeats, z)", 18, 32);
+  g.fillStyle = "#e6edf3"; g.font = "600 24px system-ui, sans-serif"; g.fillText("Recorded response, clip " + (k + 1) + " (" + raWhat() + ", z)", 18, 32);
   const L = 62, R = W - 210, T = 52, B = H - 50, X = t => L + (R - L) * (t - G.from) / (G.to - G.from), Y = v => B - (B - T) * (v - ymin) / (ymax - ymin);
   g.fillStyle = "rgba(155,225,93,0.08)"; g.fillRect(X(0), T, X(C.duration) - X(0), B - T);
   g.font = "16px system-ui, sans-serif"; g.fillStyle = "#6e7681"; g.fillText("clip on screen", X(0) + 6, T + 18);
@@ -6914,7 +7004,7 @@ function raMapDraw(){
   g.font = "14px system-ui, sans-serif"; g.fillStyle = "#8b949e"; g.fillText("z 0", L - 26, B + 30);
   for (let i = 0; i <= 50; i++){ g.fillStyle = raColour(i / 10); g.fillRect(L + 4 + i * 3, B + 18, 3, 14); }
   g.fillStyle = "#8b949e"; g.fillText("5+", L + 160, B + 30);
-  g.fillText("mean of 10 repeats · ● active now (z ≥ 2) · top rows active first", L + 196, B + 30);
+  g.fillText(raWhat() + " · ● active now (z ≥ 2) · top rows active first", L + 196, B + 30);
   if (!RA.plotSpr){
     const tex = new THREE.CanvasTexture(RA.plotCv); tex.colorSpace = THREE.SRGBColorSpace;
     RA.plotSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
@@ -6997,9 +7087,27 @@ function raBehAt(list, s){
   if (a == null) return b; if (b == null) return a;
   return a * (1 - f) + b * f;
 }
+/* one showing's pupil and speed from behavior.json (base64 uint8 per 0.1 s; 255 = no data) */
+function raBehTrial(k){
+  const T = RA.trial, j = RA.behMap[k]; if (!T || j == null || j < 0) return null;
+  const sc = RA.beh.scans.find(x => x.session === T.s && x.scan === T.sc); if (!sc) return { missing: true };
+  const rep = sc.clips[j] && sc.clips[j][T.r]; if (!rep) return { missing: true };
+  const key = T.s + "_" + T.sc + "_" + j + "_" + T.r; RA.behTr = RA.behTr || {};
+  if (!RA.behTr[key]){
+    const dec = (b64, sc2) => { const b = atob(b64), a = new Array(b.length); for (let i = 0; i < b.length; i++){ const v = b.charCodeAt(i); a[i] = v === 255 ? null : v / sc2; } return a; };
+    RA.behTr[key] = { p: dec(rep.p, 250), v: dec(rep.v, 5), n: sc.clips[j].length };
+  }
+  return RA.behTr[key];
+}
 function raEyeNow(){
   if (!RA.beh || !RA.meta) return null;
   const { k, s } = raClipAt(RA.t), j = RA.behMap[k]; if (j == null || j < 0) return { k, none: true };
+  if (RA.trial){
+    const B = raBehTrial(k);
+    if (!B || B.missing) return { k, s, none: true, why: "No pupil data for ses " + RA.trial.s + " scan " + RA.trial.sc + "." };
+    const v = raBehAt(B.v, s);
+    return { k, s, single: true, n: B.n, p: raBehAt(B.p, s), lo: null, hi: null, run: v == null ? null : (v > RA.beh.run_cm_s ? 1 : 0), v, trace: B.p };
+  }
   const M = RA.beh.mean;
   return { k, s, n: M.n[j], p: raBehAt(M.pupil[j], s), lo: raBehAt(M.lo[j], s), hi: raBehAt(M.hi[j], s),
            run: raBehAt(M.run[j], s), v: raBehAt(M.speed[j], s), trace: M.pupil[j], runTrace: M.run[j] };
@@ -7009,7 +7117,7 @@ function raEyeDraw(){
   if (!RA.on || !RA.eye || !RA.meta){ raEyeHide(); return; }
   if (!RA.beh){ raEyeHide(); if (!RA.behErr) raBeh(); return; }
   const E = raEyeNow(); if (!E){ raEyeHide(); return; }
-  const key = [E.k, E.s != null ? E.s.toFixed(1) : "", E.none].join("|");
+  const key = [E.k, E.s != null ? E.s.toFixed(1) : "", E.none, raWhat()].join("|");
   if (RA.eyeSpr && RA.eyeKey === key){ RA.eyeSpr.visible = true; return; }
   RA.eyeKey = key;
   const W = 640, H = 400;
@@ -7039,12 +7147,12 @@ function raEyeDraw(){
   g.strokeStyle = "#8b949e"; g.lineWidth = 3; g.beginPath(); g.moveTo(cx - ew, cy); g.quadraticCurveTo(cx, cy - 2 * eh, cx + ew, cy); g.quadraticCurveTo(cx, cy + 2 * eh, cx - ew, cy); g.stroke();
   /* the words */
   const tx = 300; g.font = "21px system-ui, sans-serif";
-  if (E.none){ g.fillStyle = "#8b949e"; g.fillText("No pupil data for this clip.", tx, 100); }
+  if (E.none){ g.fillStyle = "#8b949e"; g.fillText(E.why || "No pupil data for this clip.", tx, 100); }
   else {
     g.fillStyle = "#e6edf3"; g.font = "600 23px system-ui, sans-serif";
     g.fillText(E.p == null ? "Pupil: eye not tracked" : "Pupil: " + Math.round(E.p * 100) + " % of its range", tx, 92);
     g.font = "18px system-ui, sans-serif"; g.fillStyle = "#8b949e";
-    g.fillText("mean of " + E.n + " repeats · ring: middle half", tx, 118);
+    g.fillText(E.single ? "showing " + (RA.trial.r + 1) + " of " + E.n + ", ses " + RA.trial.s + " scan " + RA.trial.sc : "mean of " + E.n + " repeats · ring: middle half", tx, 118);
     g.fillText("narrowest → widest seen in each scan", tx, 141);
     /* the pupil over this clip, with now */
     const L = tx, Rr = W - 26, T = 160, B = 222, Gr = RA.beh.grid, X = t => L + (Rr - L) * (t - Gr.from) / (Gr.to - Gr.from);
@@ -7058,11 +7166,11 @@ function raEyeDraw(){
     /* running */
     const run = E.run == null ? null : Math.max(0, Math.min(1, E.run));
     g.fillStyle = "#e6edf3"; g.font = "600 23px system-ui, sans-serif";
-    g.fillText(run == null ? "Running: no treadmill data" : (run >= 0.5 ? "🏃 " : "") + "Running in " + Math.round(run * 100) + " % of repeats", 22, 296);
+    g.fillText(run == null ? "Running: no treadmill data" : E.single ? (run ? "🏃 Running" : "Sitting still") : (run >= 0.5 ? "🏃 " : "") + "Running in " + Math.round(run * 100) + " % of repeats", 22, 296);
     g.fillStyle = "#21262d"; g.fillRect(22, 312, W - 44, 22);
-    if (run != null){ g.fillStyle = run >= 0.5 ? "#f0883e" : "#d29922"; g.fillRect(22, 312, (W - 44) * run, 22); }
+    if (run != null){ const fr = E.single ? Math.min(1, (E.v || 0) / 30) : run; g.fillStyle = run >= 0.5 ? "#f0883e" : "#d29922"; g.fillRect(22, 312, (W - 44) * fr, 22); }
     g.font = "18px system-ui, sans-serif"; g.fillStyle = "#8b949e";
-    g.fillText((E.v != null ? "mean speed " + E.v.toFixed(1) + " cm/s · " : "") + "running = faster than " + RA.beh.run_cm_s + " cm/s", 22, 358);
+    g.fillText((E.v != null ? (E.single ? "speed " : "mean speed ") + E.v.toFixed(1) + " cm/s · " : "") + (E.single ? "bar: 0–30 cm/s · " : "") + "running = faster than " + RA.beh.run_cm_s + " cm/s", 22, 358);
   }
   g.font = "15px system-ui, sans-serif"; g.fillStyle = "#6e7681";
   g.fillText("Wide pupil + running = aroused. The pupil also narrows when the screen is bright.", 22, H - 16);
@@ -7232,7 +7340,7 @@ function raCsv(){
   const q = s => '"' + String(s == null ? "" : s).replace(/"/g, '""') + '"', G = RA.G, C = RA.meta.clips;
   const rows = [["cell", "root_id", "session", "scan_idx", "unit_id", "field", "oracle_score", "osi", "dsi", "pref_ori_deg", "pref_dir_deg", "twin_cc_norm"]];
   cs.forEach(c => { const e = raEntry(c), t = e.tw || {}; rows.push([q(shortName(c)), q(c.root), e.s, e.sc, e.u, e.f, e.os, t.osi, t.dsi, t.ori, t.dir, t.cc].map(x => x == null ? "" : x)); });
-  rows.push([]); rows.push([q("Mean of 10 repeats per clip, robust z of raw fluorescence; time from clip start. " + RA.meta.source + ", " + RA.meta.coregistration)]);
+  rows.push([]); rows.push([q((RA.trial ? "ONE showing (" + raWhat() + ")" : "Mean of 10 repeats") + " per clip, robust z of raw fluorescence; time from clip start. " + RA.meta.source + ", " + RA.meta.coregistration)]);
   rows.push(["clip", "movie", "time_s"].concat(cs.map(c => q(shortName(c)))));
   C.forEach((cl, k) => { for (let i = 0; i < G.n; i++) rows.push([k + 1, q(cl.movie), (G.from + i * G.step).toFixed(1)].concat(cs.map(c => raEntry(c).z[k * G.n + i].toFixed(2)))); });
   rows.push([]); rows.push([q("GUESSED, not recorded: spike times inferred from the mean calcium trace (rate = " + RA_INF.gain + " x (dz/dt + z/" + RA_INF.tau + " s - " + RA_INF.d0 + "), accumulated); movie time in seconds")]);
@@ -7252,7 +7360,8 @@ function raCsv(){
    movie "running in the background" reopened with the movie stuck on its first frame -- the scene
    switched Recorded activity on but never pressed Play). */
 function raUi(){ return { on: RA.on, clip: RA.clip, speed: RA.speed, scale: RA.scale, plot: RA.plot, screen: RA.screen, side: RA.side, mode: RA.mode, dim: RA.dim,
-                          playing: !!RA.playing, t: +RA.t.toFixed(2), spikes: RA.spikes, cellPlots: RA.cellPlots, eye: RA.eye }; }
+                          playing: !!RA.playing, t: +RA.t.toFixed(2), spikes: RA.spikes, cellPlots: RA.cellPlots, eye: RA.eye,
+                          trial: RA.trial ? Object.assign({}, RA.trial) : null }; }
 function raApplyUi(u){
   if (!u) return;
   if (u.speed) raSetting("speed", u.speed); if (u.scale) raSetting("scale", u.scale); if (u.side) raSetting("side", u.side); if (u.mode) raSetting("mode", u.mode);
@@ -7260,6 +7369,7 @@ function raApplyUi(u){
   if (u.spikes != null) setRaSpikes(u.spikes);
   if (u.cellPlots != null) setRaCellPlots(u.cellPlots);
   if (u.eye != null) setRaEye(u.eye);
+  if (u.trial !== undefined){ RA.trial = u.trial ? { s: +u.trial.s, sc: +u.trial.sc, r: +u.trial.r || 0 } : null; RA.eyeKey = ""; raTrialOptions(); if (RA.trial) raTrialsLoad(); }
   if (u.clip != null) RA.clip = String(u.clip);
   if (u.t != null) RA.t = +u.t || 0;
   /* Old scenes have no "playing": a scene saved with Recorded activity on plays, as it did then. */
@@ -7281,6 +7391,9 @@ function setRaSpikes(v){ RA.spikes = !!v; document.getElementById("raSpk").class
 function setRaCellPlots(v){ RA.cellPlots = !!v; document.getElementById("raCellPl").classList.toggle("on", RA.cellPlots); syncPlots(true); if (typeof MENU !== "undefined") MENU.dirty = true; }
 document.getElementById("raSpk").addEventListener("click", () => setRaSpikes(!RA.spikes));
 document.getElementById("raEye").addEventListener("click", () => setRaEye(!RA.eye));
+document.getElementById("raTrial").addEventListener("change", e => setRaTrial(e.target.value, 0));
+document.getElementById("raRep").addEventListener("change", e => { if (RA.trial) setRaTrial(RA.trial.s + "_" + RA.trial.sc, +e.target.value); });
+document.getElementById("raRepNext").addEventListener("click", () => { if (RA.trial) setRaTrial(RA.trial.s + "_" + RA.trial.sc, (RA.trial.r + 1) % raRepCount()); });
 document.getElementById("raCellPl").addEventListener("click", () => setRaCellPlots(!RA.cellPlots));
 document.getElementById("raDim").addEventListener("click", () => { RA.dim = !RA.dim; document.getElementById("raDim").classList.toggle("on", RA.dim); if (typeof MENU !== "undefined") MENU.dirty = true; });
 /* &ra=1 in the link (µJump's identity card, or Filter and show with "Was it imaged?"): Recorded
