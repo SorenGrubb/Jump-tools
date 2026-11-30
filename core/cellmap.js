@@ -12,8 +12,14 @@
 window.UJ = window.UJ || {};
 UJ.cellmap = (function(){
   "use strict";
-  var BASE = "data/cellmap/minnie65/", D = null, SH = {}, SH_P = null, SEL = [], PICK = -1, INITED = false;
-  var TYPE_COL = {};
+  /* TWO MAPS (2026-11-30, Søren: "I would really like this to be a feature for all the neurons in the dataset"):
+     the column's 1,331 expert-typed neurons (minnie65_cellmap.ipynb), and every typed neuron of minnie65 with a
+     published skeleton (minnie65_cellmap_all.ipynb, written in columns, its skeletons in tiles of the map so only
+     the tiles in view are read). The choice is remembered in this browser. */
+  var MAPS = [{ id: "all", base: "data/cellmap/minnie65_all/", label: "All neurons" }, { id: "column", base: "data/cellmap/minnie65/", label: "The column (expert types)" }];
+  var SET = "all", BASE = MAPS[0].base, D = null, SH = {}, SH_P = null, SH_T = {}, SEL = [], PICK = -1, INITED = false, AVAIL = {};
+  try { SET = localStorage.getItem("ujump_cellmap_set") || "all"; } catch (_e){}
+  var TYPE_COL = {}, COL_COL = {};
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]; }); }
   function $(id){ return document.getElementById(id); }
   function palette(types){
@@ -21,10 +27,38 @@ UJ.cellmap = (function(){
     types.forEach(function(t, i){ var h = Math.round(360 * i / Math.max(1, types.length)); out[t] = "hsl(" + h + ",70%," + (i % 2 ? 62 : 52) + "%)"; });
     return out;
   }
+  function baseOf(id){ var m = MAPS.filter(function(x){ return x.id === id; })[0]; return m ? m.base : MAPS[0].base; }
+  /* the all-neurons map is written in columns: turned into one object per cell, like the column map's */
+  function cellsOf(meta, j){
+    if (j.cells) return j.cells;
+    var C = j.columns, T = meta.types || [], CT = meta.col_types || [], out = new Array(C.nid.length);
+    for (var i = 0; i < out.length; i++)
+      out[i] = { nid: C.nid[i], root: C.root[i], type: T[C.type[i]], col: CT[C.col[i]] || "", kind: C.kind[i] ? "proofread" : "dendrite",
+                 soma: [C.sx[i], C.sy[i], C.sz[i]], u2: [C.u2x[i], C.u2y[i]], u3: [C.u3x[i], C.u3y[i], C.u3z[i]], b: C.b[i], e: C.e[i], cable: C.cable[i] };
+    return out;
+  }
   function load(){
+    BASE = baseOf(SET); SH = {}; SH_P = null; SH_T = {}; SEL = []; PICK = -1;
     return Promise.all([fetch(BASE + "meta.json").then(function(r){ if (!r.ok) throw new Error("no cell map on this site yet (" + r.status + ")"); return r.json(); }),
                         fetch(BASE + "cells.json").then(function(r){ if (!r.ok) throw new Error("cells.json " + r.status); return r.json(); })])
-      .then(function(a){ D = { meta: a[0], cells: a[1].cells }; TYPE_COL = palette(a[0].types || []); return D; });
+      .then(function(a){ D = { meta: a[0], cells: cellsOf(a[0], a[1]) }; TYPE_COL = palette(a[0].types || []); COL_COL = palette((a[0].col_types || []).filter(Boolean)); return D; });
+  }
+  /* skeletons: the column map's 16 files at once; the all-neurons map's tiles, only those in view */
+  function tileOf(c){
+    var S = D.meta.shapes, r = S.range, n = S.tiles;
+    var ix = Math.min(n - 1, Math.max(0, Math.floor((c.u2[0] - r[0]) / Math.max(1e-9, r[1] - r[0]) * n)));
+    var iy = Math.min(n - 1, Math.max(0, Math.floor((c.u2[1] - r[2]) / Math.max(1e-9, r[3] - r[2]) * n)));
+    return "t" + ix + "_" + iy;
+  }
+  function shapesFor(list){
+    if (!(D.meta.shapes && D.meta.shapes.tiles)) return shapes();
+    var want = {};
+    list.forEach(function(i){ want[tileOf(D.cells[i])] = 1; });
+    return Promise.all(Object.keys(want).map(function(t){
+      if (!SH_T[t]) SH_T[t] = fetch(BASE + (D.meta.shapes.dir || "shapes/") + t + ".json").then(function(r){ return r.ok ? r.json() : {}; }, function(){ return {}; })
+        .then(function(o){ Object.assign(SH, o); return o; });
+      return SH_T[t];
+    })).then(function(){ return SH; });
   }
   function shapes(){
     if (!SH_P) SH_P = Promise.all(Array.from({ length: (D.meta.shapes && D.meta.shapes.files) || 16 }, function(_, i){
@@ -47,33 +81,38 @@ UJ.cellmap = (function(){
     depth:  { label: "Soma depth (µm)", f: function(c){ return c.soma[1]; } },
     cable:  { label: "Dendritic cable (µm)", f: function(c){ return c.cable; } },
     branch: { label: "Dendritic branch points", f: function(c){ return c.b; } },
-    imaged: { label: "Imaged (recorded activity)", cat: true }
+    imaged: { label: "Imaged (recorded activity)", cat: true },
+    column: { label: "In the column (its expert types)", cat: true }
   };
   function catOf(c, mode){
     if (mode === "imaged"){
       var e = window.UJ && UJ.recact && UJ.recact.get ? UJ.recact.get(c.root) : null;
       return e ? "imaged" : "not imaged";
     }
+    if (mode === "column") return c.col || "not in the column";
     return c.type;
   }
   function traces(mode){
     var C = D.cells, tr = [];
-    var hov = function(c){ return "<b>" + esc(c.type) + "</b><br>nucleus " + c.nid + "<br>root " + c.root + "<br>" + c.b + " branch points · " + c.e + " tips<br>" + c.cable + " µm dendrite"; };
+    var big = C.length > 5000, ms = big ? 3 : 6;
+    var hov = big ? function(c){ return "<b>" + esc(c.type) + "</b>" + (c.col ? " (column: " + esc(c.col) + ")" : "") + "<br>nucleus " + c.nid + " · " + c.b + " branch points"; }
+                  : function(c){ return "<b>" + esc(c.type) + "</b><br>nucleus " + c.nid + "<br>root " + c.root + "<br>" + c.b + " branch points · " + c.e + " tips<br>" + c.cable + " µm dendrite"; };
+    var catCol = function(k){ return mode === "imaged" ? (k === "imaged" ? "#3fb950" : "#6e7681") : mode === "column" ? (k === "not in the column" ? "rgba(139,148,158,0.35)" : (COL_COL[k] || "#999")) : (TYPE_COL[k] || "#999"); };
     if (COLOURS[mode].cat){
       var groups = {};
       C.forEach(function(c, i){ var k = catOf(c, mode); (groups[k] = groups[k] || []).push(i); });
-      Object.keys(groups).sort().forEach(function(k){
+      Object.keys(groups).sort(function(a, b){ return (a === "not in the column") - (b === "not in the column") || (a < b ? -1 : a > b ? 1 : 0); }).forEach(function(k){
         var ix = groups[k];
         tr.push({ type: "scattergl", mode: "markers", name: k + " (" + ix.length + ")",
                   x: ix.map(function(i){ return C[i].u2[0]; }), y: ix.map(function(i){ return C[i].u2[1]; }), customdata: ix,
                   text: ix.map(function(i){ return hov(C[i]); }), hovertemplate: "%{text}<extra></extra>",
-                  marker: { size: 6, color: mode === "imaged" ? (k === "imaged" ? "#3fb950" : "#6e7681") : (TYPE_COL[k] || "#999"), opacity: 0.85 } });
+                  marker: { size: k === "not in the column" ? Math.max(2, ms - 2) : ms, color: catCol(k), opacity: 0.85 } });
       });
     } else {
       var f = COLOURS[mode].f;
       tr.push({ type: "scattergl", mode: "markers", name: COLOURS[mode].label, x: C.map(function(c){ return c.u2[0]; }), y: C.map(function(c){ return c.u2[1]; }),
                 customdata: C.map(function(_, i){ return i; }), text: C.map(hov), hovertemplate: "%{text}<extra></extra>",
-                marker: { size: 6, color: C.map(f), colorscale: "Viridis", showscale: true, colorbar: { title: { text: COLOURS[mode].label, side: "right" }, thickness: 12 }, reversescale: mode === "depth", opacity: 0.9 } });
+                marker: { size: ms, color: C.map(f), colorscale: "Viridis", showscale: true, colorbar: { title: { text: COLOURS[mode].label, side: "right" }, thickness: 12 }, reversescale: mode === "depth", opacity: 0.9 } });
     }
     var hl = [];
     if (PICK >= 0) hl.push(PICK);
@@ -85,6 +124,7 @@ UJ.cellmap = (function(){
   function colourOf(i){
     var c = D.cells[i], mode = $("cmColour").value;
     if (mode === "imaged") return catOf(c, mode) === "imaged" ? "#3fb950" : "#8b949e";
+    if (mode === "column") return c.col ? (COL_COL[c.col] || "#c9d1d9") : "#6e7681";
     return TYPE_COL[c.type] || "#c9d1d9";
   }
   function draw(){
@@ -132,7 +172,7 @@ UJ.cellmap = (function(){
     var note = $("cmZoomNote");
     if (vis.length > SHAPE_MAX){ if (note) note.textContent = vis.length + " neurons in view — zoom in (scroll) to see them as neurons (below " + SHAPE_MAX + ")."; return; }
     if (note) note.textContent = vis.length + " neurons in view, drawn from their skeletons (side view, pia up).";
-    shapes().then(function(){
+    shapesFor(vis.map(function(v){ return v[0]; })).then(function(){
       /* neuron height in px: about the spacing between dots */
       var cellPx = Math.max(24, Math.min(220, 0.9 * Math.sqrt(sz.w * sz.h / Math.max(1, vis.length))));
       var s = cellPx / 700;                                           // a 700 µm neuron fills the cell
@@ -177,7 +217,7 @@ UJ.cellmap = (function(){
   function pick(i){
     PICK = i; var c = D.cells[i], nb = near(i, 8);
     var row = function(j){ var x = D.cells[j]; return '<a href="#" class="cmgo" data-i="' + j + '"><span style="color:' + (TYPE_COL[x.type] || "#999") + '">●</span> ' + esc(x.type) + ' · ' + x.nid + '</a>'; };
-    $("cmInfo").innerHTML = '<div style="margin-top:8px"><b style="color:' + (TYPE_COL[c.type] || "inherit") + '">' + esc(c.type) + '</b> · nucleus ' + c.nid + ' · root ' + esc(c.root)
+    $("cmInfo").innerHTML = '<div style="margin-top:8px"><b style="color:' + (TYPE_COL[c.type] || "inherit") + '">' + esc(c.type) + '</b>' + (c.col ? ' (column expert type: <b>' + esc(c.col) + '</b>)' : '') + ' · nucleus ' + c.nid + ' · root ' + esc(c.root)
       + ' <span class="hint">(' + c.b + ' branch points, ' + c.e + ' tips, ' + c.cable + ' µm dendrite, soma depth ' + Math.round(c.soma[1]) + ' µm; ' + (c.kind === "proofread" ? "proofread skeleton" : "dendrites-only skeleton") + ')</span>'
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="idbtn" id="cmOpen">Open its identity card</button>'
       + '<button type="button" class="idbtn" id="cmOneVr">+ VR</button><button type="button" class="idbtn" id="cmNbVr" title="This cell and its 8 nearest neighbours on the map">+ VR with its neighbours</button></div>'
@@ -205,18 +245,37 @@ UJ.cellmap = (function(){
     for (var i = 0; i < D.cells.length; i++){ var c = D.cells[i]; if (String(c.nid) === q || String(c.root) === q){ pick(i); return; } }
     $("cmInfo").innerHTML = '<div class="hint" style="margin-top:8px">' + esc(q) + ' is not on the map (the map holds ' + D.cells.length + ' neurons with a published skeleton).</div>';
   }
+  function setUi(){
+    var sel = $("cmSet");
+    if (!sel){
+      var lab = $("cmColour") && $("cmColour").parentNode; if (!lab) return;
+      var w = document.createElement("label"); w.className = "hint"; w.style.margin = "0";
+      w.innerHTML = 'Map <select id="cmSet">' + MAPS.map(function(m){ return '<option value="' + m.id + '">' + esc(m.label) + '</option>'; }).join("") + '</select>';
+      lab.parentNode.insertBefore(w, lab);
+      sel = $("cmSet");
+      sel.onchange = function(){ SET = sel.value; try { localStorage.setItem("ujump_cellmap_set", SET); } catch (_e){}
+        var el = $("cmPlot"); el.__layoutRanges = null; $("cmInfo").innerHTML = ""; start(); };
+    }
+    sel.value = SET;
+  }
   function init(){
     if (INITED) return; INITED = true;
-    var st = $("cmStatus");
+    setUi(); start();
+  }
+  function start(){
+    var st = $("cmStatus"); st.textContent = "Loading the map…";
     var plotly = window.Plotly ? Promise.resolve() : (typeof ensureConnPlotly === "function" ? ensureConnPlotly() : Promise.reject(new Error("no Plotly")));
     Promise.all([plotly, load()]).then(function(){
       if (window.UJ && UJ.recact && UJ.recact.load) UJ.recact.load().catch(function(){});
       var M = D.meta;
-      st.innerHTML = '<b>' + D.cells.length + ' neurons</b> (' + (M.cells === "column" ? "the MICrONS cortical column" : "all typed neurons") + '), placed by the shape of their dendrites: '
+      st.innerHTML = '<b>' + D.cells.length + ' neurons</b> (' + (M.cells === "column" ? "the MICrONS cortical column" : "every typed neuron of minnie65 with a published skeleton") + '), placed by the shape of their dendrites: '
         + 'cable and branching, how far they reach up, down and sideways, and where along the depth their cable lies (UMAP of ' + (M.measures || []).length + ' measures, ' + esc(M.made) + '). '
         + 'Neurons that look alike sit together. Scroll to zoom, drag to pan; zoomed in, the dots become the neurons themselves. '
         + '<span class="hint">' + esc(M.source || "") + '. Dendrites only: most axons are not proofread.</span>';
-      $("cmColour").onchange = function(){ draw(); };
+      var cc = $("cmColour");
+      if (cc && !cc.querySelector('option[value="column"]')) cc.insertAdjacentHTML("beforeend", '<option value="column">in the column (expert types)</option>');
+      cc.onchange = function(){ draw(); };
+      if (AVAIL.note && SET === "column"){ st.insertAdjacentHTML("afterbegin", AVAIL.note); AVAIL.note = ""; }
       $("cmFindBtn").onclick = function(){ find($("cmFind").value); };
       $("cmFind").onkeydown = function(e){ if (e.key === "Enter") find(this.value); };
       $("cmToVr").onclick = function(){ var n = toVr(SEL); this.textContent = n ? "✓ " + n + " in VR" : "VR collection not loaded"; var b = this; setTimeout(function(){ b.textContent = "+ VR (selection)"; }, 2500); };
@@ -224,8 +283,11 @@ UJ.cellmap = (function(){
       selUi();
       return draw();
     }).catch(function(e){
+      /* the all-neurons map not made yet: show the column's, and say so */
+      if (SET === "all" && !AVAIL.fellBack){ AVAIL.fellBack = true; SET = "column"; if ($("cmSet")) $("cmSet").value = SET;
+        AVAIL.note = '<span style="color:var(--warn)">The all-neurons map is not on this site yet (run minnie65_cellmap_all.ipynb) — showing the column.</span><br>'; start(); return; }
       st.innerHTML = '<span style="color:var(--warn)">The cell map is not on this site yet: ' + esc(e.message) + '.</span> '
-        + '<span class="hint">Run minnie65_cellmap.ipynb in Colab and unzip its output into data/cellmap/minnie65/.</span>';
+        + '<span class="hint">Run ' + (SET === "all" ? "minnie65_cellmap_all.ipynb" : "minnie65_cellmap.ipynb") + ' in Colab and unzip its output into ' + esc(BASE) + '.</span>';
     });
   }
   document.addEventListener("click", function(e){

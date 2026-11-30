@@ -388,6 +388,9 @@
     </select>
     <button id="cmBtn" title="The neurons of the MICrONS column as skeletons, coloured by type, that can glide from their place in the brain onto a map where neurons of the same shape sit together (a UMAP of their dendrites)">Cell map</button>
     <span id="cmRow" style="display:none">
+      <select id="cmSet" title="Which neurons: every typed neuron of minnie65 with a published skeleton (each a dot; skeletons for the whole column and a sample of every type), or the expert-typed column (all as skeletons)">
+        <option value="all" selected>All neurons</option><option value="column">The column (expert types)</option>
+      </select>
       <button id="cmPlay" title="Move every neuron to its place on the map, or back; the deepest go last">▶ Morph to the map</button>
       <input id="cmT" type="range" min="0" max="100" value="0" style="width:120px;vertical-align:middle" title="Brain ↔ map">
       <select id="cmK" title="How small each neuron becomes on the map, so the map is not a tangle">
@@ -9933,20 +9936,34 @@ document.getElementById("skelBtn").addEventListener("click", () => setSkeletons(
    neurons that look alike sit together, shrinking as it goes so the map is not a tangle. The deepest
    start last, so the column empties layer by layer. Cells loaded in the scene as meshes go the same way.
    The map is the notebook's 3D UMAP, placed beside the column (or where the column is). */
-const CM = { on: false, D: null, P: null, err: "", obj: null, mat: null, t: 0, dir: 0, dur: 8, k: 0.14, place: "beside",
-             byNid: new Map(), labels: [], R: 450, centre: null, offset: null };
-const CM_BASE = "data/cellmap/minnie65/";
+const CM = { on: false, D: null, P: null, err: "", obj: null, dots: null, mat: null, dmat: null, t: 0, dir: 0, dur: 8, k: 0.14, place: "beside",
+             byNid: new Map(), labels: [], R: 450, centre: null, offset: null, set: "all", cache: {}, fellBack: false };
+/* TWO MAPS (2026-11-30, Søren: "I would really like this to be a feature for all the neurons in the dataset"): every
+   typed neuron of minnie65 (minnie65_cellmap_all.ipynb) -- each a dot, and the skeletons of the whole column plus a
+   sample of every type, as tens of thousands of skeletons would not draw on a Quest -- or the column alone. */
+const CM_BASES = { all: "data/cellmap/minnie65_all/", column: "data/cellmap/minnie65/" };
 function cmLoad(){
-  if (CM.P) return CM.P;
-  CM.P = (async () => {
-    const j = u => fetch(CM_BASE + u).then(r => { if (!r.ok) throw new Error(u + ": " + r.status); return r.json(); });
-    const [meta, cells] = await Promise.all([j("meta.json"), j("cells.json")]);
-    const n = (meta.shapes && meta.shapes.files) || 16, sh = {};
-    (await Promise.all(Array.from({ length: n }, (_, i) => j("shapes_" + String(i).padStart(2, "0") + ".json").catch(() => ({}))))).forEach(o => Object.assign(sh, o));
-    CM.D = { meta, cells: cells.cells, shapes: sh };
-    return CM.D;
-  })().catch(e => { CM.err = String(e.message || e); CM.P = null; throw e; });
-  return CM.P;
+  const set = CM.set;
+  if (CM.cache[set]) return CM.cache[set];
+  CM.cache[set] = (async () => {
+    const base = CM_BASES[set];
+    const j = u => fetch(base + u).then(r => { if (!r.ok) throw new Error(u + ": " + r.status); return r.json(); });
+    const [meta, cj] = await Promise.all([j("meta.json"), j("cells.json")]);
+    let cells = cj.cells;
+    if (!cells && cj.columns){                                   // the all-neurons map is written in columns
+      const C = cj.columns, T = meta.types || [], CT = meta.col_types || [];
+      cells = C.nid.map((nid, i) => ({ nid, root: C.root[i], type: T[C.type[i]], col: CT[C.col[i]] || "", kind: C.kind[i] ? "proofread" : "dendrite",
+        soma: [C.sx[i], C.sy[i], C.sz[i]], u2: [C.u2x[i], C.u2y[i]], u3: [C.u3x[i], C.u3y[i], C.u3z[i]], b: C.b[i], e: C.e[i], cable: C.cable[i] }));
+    }
+    const sh = {};
+    if (meta.shapes && meta.shapes.vr) Object.assign(sh, await j(meta.shapes.vr));
+    else {
+      const n = (meta.shapes && meta.shapes.files) || 16;
+      (await Promise.all(Array.from({ length: n }, (_, i) => j("shapes_" + String(i).padStart(2, "0") + ".json").catch(() => ({}))))).forEach(o => Object.assign(sh, o));
+    }
+    return { meta, cells, shapes: sh, set };
+  })().catch(e => { CM.err = String(e.message || e); delete CM.cache[set]; throw e; });
+  return CM.cache[set];
 }
 function cmB64(s, T){ const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); }
 function cmTypeColours(types){
@@ -9956,6 +9973,7 @@ function cmTypeColours(types){
 }
 function cmBuild(){
   const D = CM.D, C = D.cells;
+  CM.R = D.set === "all" ? 700 : 450;                    // the whole volume's map a little larger
   /* where the map goes: its 3D UMAP standardised, about 2 SD to CM.R, centred on the column or beside it */
   const sx = [0, 0, 0], sxx = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   C.forEach(c => { for (let a = 0; a < 3; a++){ sx[a] += c.u3[a]; sxx[a] += c.u3[a] * c.u3[a]; lo[a] = Math.min(lo[a], c.soma[a]); hi[a] = Math.max(hi[a], c.soma[a]); } });
@@ -9969,11 +9987,12 @@ function cmBuild(){
   let nSeg = 0; const dec = [];
   CM.byNid.clear();
   C.forEach(c => {
+    const m = { c, map: mapAt(c), delay: rank(c.soma[1]) * 0.5, col: col[c.type] || grey };
+    CM.byNid.set(String(c.nid), m);
     const s = D.shapes[String(c.nid)]; if (!s) return;
-    const q = cmB64(s.xyz, Int16Array), par = cmB64(s.par, Int16Array);
-    let k = 0; for (let i = 0; i < s.n; i++) if (par[i] >= 0) k++;
-    const m = { c, q, par, n: s.n, segs: k, map: mapAt(c), delay: rank(c.soma[1]) * 0.5, col: col[c.type] || grey };
-    dec.push(m); nSeg += k; CM.byNid.set(String(c.nid), m);
+    m.q = cmB64(s.xyz, Int16Array); m.par = cmB64(s.par, Int16Array); m.n = s.n;
+    let k = 0; for (let i = 0; i < s.n; i++) if (m.par[i] >= 0) k++;
+    m.segs = k; dec.push(m); nSeg += k;
   });
   const off = new Float32Array(nSeg * 6), A = new Float32Array(nSeg * 6), B = new Float32Array(nSeg * 6), CL = new Float32Array(nSeg * 6), DL = new Float32Array(nSeg * 2);
   let v = 0;
@@ -10011,17 +10030,49 @@ function cmBuild(){
   if (CM.obj){ content.remove(CM.obj); CM.obj.geometry.dispose(); }
   CM.obj = new THREE.LineSegments(g, CM.mat); CM.obj.frustumCulled = false; CM.obj.renderOrder = 4;
   content.add(CM.obj);
+  /* every neuron as a dot (the all-neurons map): the same move, the same easing */
+  if (CM.dots){ content.remove(CM.dots); CM.dots.geometry.dispose(); CM.dots = null; }
+  if (D.set === "all"){
+    const N = C.length, dA = new Float32Array(N * 3), dB = new Float32Array(N * 3), dC = new Float32Array(N * 3), dD = new Float32Array(N);
+    C.forEach((c, i) => { const m = CM.byNid.get(String(c.nid));
+      dA.set(c.soma, i * 3); dB.set(m.map, i * 3); dC[i * 3] = m.col.r; dC[i * 3 + 1] = m.col.g; dC[i * 3 + 2] = m.col.b; dD[i] = m.delay; });
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    dg.setAttribute("aA", new THREE.BufferAttribute(dA, 3)); dg.setAttribute("aB", new THREE.BufferAttribute(dB, 3));
+    dg.setAttribute("color", new THREE.BufferAttribute(dC, 3)); dg.setAttribute("aD", new THREE.BufferAttribute(dD, 1));
+    if (!CM.dmat) CM.dmat = new THREE.ShaderMaterial({
+      uniforms: { uT: CM.mat.uniforms.uT, uO: CM.mat.uniforms.uO, uS: { value: 7 } },
+      vertexShader: `uniform float uT; uniform float uS; attribute vec3 aA; attribute vec3 aB; attribute float aD; varying vec3 vC;
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        void main(){ float t = clamp((uT - aD) / 0.5, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t);
+          vec4 mv = modelViewMatrix * vec4(mix(aA, aB, t), 1.0); vC = color;
+          float sc = length(modelViewMatrix[0].xyz);                       // µm in the view
+          gl_PointSize = clamp(uS * sc * projectionMatrix[1][1] * 600.0 / max(1e-6, -mv.z), 1.5, 9.0);
+          gl_Position = projectionMatrix * mv;
+          #include <logdepthbuf_vertex>
+        }`,
+      fragmentShader: `uniform float uO; varying vec3 vC;
+        #include <logdepthbuf_pars_fragment>
+        void main(){
+          #include <logdepthbuf_fragment>
+          vec2 q = gl_PointCoord - 0.5; if (dot(q, q) > 0.25) discard;
+          gl_FragColor = vec4(vC, uO); }`,
+      vertexColors: true, transparent: true, depthWrite: false });
+    CM.dots = new THREE.Points(dg, CM.dmat); CM.dots.frustumCulled = false; CM.dots.renderOrder = 4;
+    content.add(CM.dots);
+  }
   /* a label per type, at the middle of its cluster on the map */
   CM.labels.forEach(s => { content.remove(s); s.material.map.dispose(); s.material.dispose(); }); CM.labels = [];
   const byType = {};
-  dec.forEach(m => { (byType[m.c.type] = byType[m.c.type] || []).push(m.map); });
+  for (const m of CM.byNid.values()) (byType[m.c.type] = byType[m.c.type] || []).push(m.map);
   Object.keys(byType).forEach(t => {
     const L = byType[t], med = a => L.map(p => p[a]).sort((x, y) => x - y)[L.length >> 1];
     const s = textSprite([t + " (" + L.length + ")"], { fit: true, width: CM.R * 0.22, border: "#" + ((col[t] || grey).getHexString()) });
     s.position.set(med(0), med(1) - CM.R * 0.06, med(2)); s.userData.cm = true; s.visible = false;
     content.add(s); CM.labels.push(s);
   });
-  return dec.length;
+  return [C.length, dec.length];
 }
 /* a loaded cell's own mesh goes with it: scaled about its soma, moved with its skeleton */
 function cmMeshes(){
@@ -10063,18 +10114,29 @@ async function setCellMap(v){
   CM.on = !!v; document.getElementById("cmBtn").classList.toggle("on", CM.on);
   const row = document.getElementById("cmRow"); if (row) row.style.display = CM.on ? "" : "none";
   if (!CM.on){
-    CM.dir = 0; if (CM.obj) CM.obj.visible = false; CM.labels.forEach(s => { s.visible = false; }); cmMeshes(); cmPlayLabel();
+    CM.dir = 0; if (CM.obj) CM.obj.visible = false; if (CM.dots) CM.dots.visible = false; CM.labels.forEach(s => { s.visible = false; }); cmMeshes(); cmPlayLabel();
     if (typeof MENU !== "undefined") MENU.dirty = true; return;
   }
   if (VR_DS !== "microns"){ ctxNote.textContent = "The cell map is made for MICrONS (minnie65) only."; CM.on = false; document.getElementById("cmBtn").classList.remove("on"); if (row) row.style.display = "none"; return; }
   ctxNote.textContent = "Cell map: reading the neurons…";
   CM.loading = true;
   try {
-    await cmLoad();
+    let D;
+    try { D = await cmLoad(); }
+    catch (e0){                                                    // no all-neurons map yet: the column's
+      if (CM.set !== "all") throw e0;
+      CM.set = "column"; CM.fellBack = true; const el = document.getElementById("cmSet"); if (el) el.value = "column";
+      D = await cmLoad();
+    }
     CM.loading = false;
-    if (!CM.obj){ const n = cmBuild(); ctxNote.textContent = "Cell map: " + n + " neurons (" + (CM.D.meta.cells === "column" ? "the MICrONS column" : "typed neurons") + "), drawn as their skeletons, coloured by type. ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."; }
+    if (!CM.obj || CM.D !== D){ CM.D = D; CM.built = cmBuild(); }
+    /* said every time it is switched on (it stayed on "reading the neurons…" when switched on a second time) */
+    const [n, ns] = CM.built;
+    ctxNote.textContent = "Cell map: " + (D.set === "all" ? n + " neurons, each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
+      + ", coloured by type. ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."
+      + (CM.fellBack ? " (The all-neurons map is not on this site yet: run minnie65_cellmap_all.ipynb.)" : "");
     if (!CM.on) return;
-    CM.obj.visible = true; cmSetT(CM.t); cmPlayLabel();
+    CM.obj.visible = true; if (CM.dots) CM.dots.visible = true; cmSetT(CM.t); cmPlayLabel();
   } catch (e){
     CM.loading = false;
     ctxNote.textContent = "No cell map on this site yet (" + CM.err + "). Run minnie65_cellmap.ipynb in Colab and unzip it into data/cellmap/minnie65/.";
@@ -10082,9 +10144,16 @@ async function setCellMap(v){
   }
   if (typeof MENU !== "undefined") MENU.dirty = true;
 }
-function cmRebuild(){ if (CM.D){ CM.obj && (CM.obj.visible = false); cmBuild(); CM.obj.visible = CM.on; cmSetT(CM.t); } }
+function cmRebuild(){ if (CM.D){ CM.obj && (CM.obj.visible = false); CM.built = cmBuild(); CM.obj.visible = CM.on; if (CM.dots) CM.dots.visible = CM.on; cmSetT(CM.t); } }
+function cmSetSet(v){
+  if (v === CM.set) return;
+  CM.set = v; CM.fellBack = false; const el = document.getElementById("cmSet"); if (el) el.value = v;
+  if (CM.on) setCellMap(true);
+  if (typeof MENU !== "undefined") MENU.dirty = true;
+}
 document.getElementById("cmBtn").addEventListener("click", () => setCellMap(!CM.on));
 document.getElementById("cmPlay").addEventListener("click", cmPlay);
+document.getElementById("cmSet").addEventListener("change", e => cmSetSet(e.target.value));
 document.getElementById("cmT").addEventListener("input", e => { CM.dir = 0; cmSetT(+e.target.value / 100); cmPlayLabel(); });
 document.getElementById("cmK").addEventListener("change", e => { CM.k = +e.target.value; if (CM.mat) CM.mat.uniforms.uK.value = CM.k; cmMeshes(); });
 document.getElementById("cmPlace").addEventListener("change", e => { CM.place = e.target.value; cmRebuild(); });
@@ -15498,6 +15567,7 @@ function menuRowsRaw(t){
     if (DS_HAS.v1){
       rows.push({ label: "Cell map (neurons by shape)", on: CM.on, act: () => setCellMap(!CM.on) });
       if (CM.on){
+        rows.push({ label: "  Map: " + (CM.set === "all" ? "all neurons" : "the column") + "  ▸", act: () => cmSetSet(CM.set === "all" ? "column" : "all") });
         rows.push({ label: "  " + (CM.dir ? "■ Stop" : CM.t >= 0.5 ? "◀ Back to the brain" : "▶ Morph to the map"), act: () => cmPlay() });
         const KS = [0.07, 0.14, 0.25, 0.45], KN = ["tiny", "small", "medium", "large"], ki = Math.max(0, KS.indexOf(CM.k));
         rows.push({ label: "  On the map: " + KN[ki] + "  ▸", act: () => { const v = KS[(ki + 1) % KS.length], el = document.getElementById("cmK"); el.value = String(v); el.dispatchEvent(new Event("change")); } });
@@ -26934,7 +27004,7 @@ document.getElementById("imgShift").addEventListener("click", () => imgSetting("
 document.getElementById("imgRebase").addEventListener("click", () => imgSetting("rebase"));
 imgUi();
 
-window.__vr = { tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
+window.__vr = { tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, cmSetSet, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
 if (SCENE_ID) openScene(SCENE_ID);
 else if (CELLS.length) loadAll().then(() => { if (CELLS.some(c => c.traceUsed && c.traceUsed.length)) setTraced(true); });
 /* &traced=1, or an empty collection in a dataset whose cells are tracings: bring in the traced cells
