@@ -9986,6 +9986,7 @@ function cmBuild(){
   /* the deepest go last: a delay 0..0.5 by soma depth */
   const ys = C.map(c => c.soma[1]).sort((a, b) => a - b), rank = y => { let l = 0, h = ys.length; while (l < h){ const m = (l + h) >> 1; ys[m] < y ? l = m + 1 : h = m; } return l / Math.max(1, ys.length - 1); };
   const col = cmTypeColours(D.meta.types || []), grey = new THREE.Color("#c9d1d9");
+  C.forEach(c => { if (!col[c.type]){ let h = 0; for (const ch of String(c.type)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; col[c.type] = new THREE.Color().setHSL((h % 360) / 360, 0.75, 0.6); } });
   let nSeg = 0; const dec = [];
   CM.byNid.clear();
   C.forEach((c, ci) => {
@@ -10133,11 +10134,12 @@ async function setCellMap(v){
       D = await cmLoad();
     }
     CM.loading = false;
-    if (!CM.obj || CM.D !== D){ CM.D = D; CM.built = cmBuild(); }
+    const commChanged = await cmCommunity(D);
+    if (!CM.obj || CM.D !== D || commChanged){ CM.D = D; CM.built = cmBuild(); }
     /* said every time it is switched on (it stayed on "reading the neurons…" when switched on a second time) */
     const [n, ns] = CM.built;
     ctxNote.textContent = "Cell map (click a neuron to pick it): " + (D.set === "all" ? n + " neurons, each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
-      + ", coloured by type. ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."
+      + ", coloured by type (" + D.cells.filter(c => c.commName).length + " by the community's identification). ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."
       + (CM.fellBack ? " (The all-neurons map is not on this site yet: run minnie65_cellmap_all.ipynb.)" : "");
     if (!CM.on) return;
     CM.obj.visible = true; if (CM.dots) CM.dots.visible = true; cmSetT(CM.t); cmPlayLabel();
@@ -10181,6 +10183,49 @@ const CM_LEAVES = [["exc_l23_it", "L2/3 pyramidal neuron (23P)", ["23P"]],
   ["microglia", "Microglia", []],
   ["oligodendrocyte", "Oligodendrocyte", []],
   ["opc", "OPC", []]];
+/* THE COMMUNITY'S IDENTITY ON THE MAP (2026-12-01, Søren: "I have suggested an identity for a neuron in the cell map,
+   and the uJump identity has updated, but it is still a MC in the cell map"). The same consensus as µJump's
+   getCommunityConsensus: ?allIds=1, the identity with most reports per nucleus, ties by summed certainty, merged
+   sub-cell reports left out. A neuron then wears that type (colour, label, card); c.micronsType keeps the map's own. */
+const CM_COMM = { at: 0, map: null };
+async function cmCommunityFetch(force){
+  if (CM_COMM.map && !force && Date.now() - CM_COMM.at < 300000) return CM_COMM.map;
+  const out = {};
+  try {
+    const r = await fetch((DSX.backend || VR_DATASETS.microns.backend) + "?allIds=1" + (force ? "&_=" + Date.now() : ""));
+    const d = await r.json(), byN = (d && d.byNucleus) || {};
+    for (const nid in byN){
+      const g = {};
+      for (const rp of byN[nid] || []){ if (!rp || rp.merged || !rp.identified) continue;
+        const k = String(rp.identified).toLowerCase(); g[k] = g[k] || { name: rp.identified, n: 0, cert: 0 }; g[k].n++; g[k].cert += Number(rp.certainty) || 0; }
+      let best = null; for (const k in g){ const x = g[k]; if (!best || x.n > best.n || (x.n === best.n && x.cert > best.cert)) best = x; }
+      if (best) out[String(nid)] = best.name;
+    }
+    CM_COMM.map = out; CM_COMM.at = Date.now();
+  } catch (e){ CM_COMM.map = CM_COMM.map || {}; }
+  return CM_COMM.map;
+}
+const CM_COMM_CODE = { Oligodendrocyte: "oligo", OPC: "OPC", Astrocyte: "astrocyte", Microglia: "microglia" };
+function cmCommCode(name){ const m = /\(([^()]+)\)\s*$/.exec(String(name || "")); return m ? m[1] : (CM_COMM_CODE[name] || String(name || "")); }
+async function cmCommunity(D, force){
+  const map = await cmCommunityFetch(force); let changed = false;
+  for (const c of D.cells){
+    if (c.micronsType === undefined) c.micronsType = c.type;
+    const nm = map[String(c.nid)] || "", want = nm ? cmCommCode(nm) : c.micronsType;
+    if (c.type !== want || (c.commName || "") !== nm){ c.type = want; c.commName = nm; changed = true; }
+  }
+  return changed;
+}
+function cmTypeText(c){
+  const mt = c.micronsType || c.type;
+  return !c.commName ? mt : mt === c.type ? mt + " (community agrees)" : mt + " → " + c.type + " (community)";
+}
+function cmFocusLabel(m){
+  if (CM.fLab){ content.remove(CM.fLab); CM.fLab.material.map.dispose(); CM.fLab.material.dispose(); CM.fLab = null; }
+  if (!m) return;
+  CM.fLab = textSprite([cmTypeText(m.c) + " · nucleus " + m.c.nid], { fit: true, width: 70, border: "#" + m.col.getHexString() });
+  CM.fLab.renderOrder = 6; content.add(CM.fLab);
+}
 function cmLeafOf(code){ return CM_LEAVES.findIndex(L => L[2].includes(String(code))); }
 function cmLeafShort(i){ const n = CM_LEAVES[i][1], m = /\(([^()]+)\)$/.exec(n); return m ? m[1] : n; }
 function cmEase(m){ let t = Math.max(0, Math.min(1, (CM.t - m.delay) / 0.5)); return t * t * (3 - 2 * t); }
@@ -10205,16 +10250,15 @@ function cmPickRay(rayW){
 function cmFocus(m){
   CM.focus = m || null;
   if (CM.mat) CM.mat.uniforms.uF.value = m ? m.i : -1;
-  const a = m ? cmLeafOf(m.c.type) : -1;
-  CM.pick = m ? { leaf: Math.max(0, a), agreeLeaf: a, cert: 0, note: "", sent: "", done: false } : null;
+  const a = m ? cmLeafOf(m.c.micronsType || m.c.type) : -1, cl = m ? cmLeafOf(m.c.type) : -1;
+  CM.pick = m ? { leaf: Math.max(0, m.c.commName && cl >= 0 ? cl : a), agreeLeaf: a, cert: 0, note: "", sent: "", done: false } : null;
   CM.pendingSend = false;
   if (CM.fSk){ content.remove(CM.fSk); CM.fSk.geometry.dispose(); CM.fSk.material.dispose(); CM.fSk = null; }
-  if (CM.fLab){ content.remove(CM.fLab); CM.fLab.material.map.dispose(); CM.fLab.material.dispose(); CM.fLab = null; }
+  cmFocusLabel(null);
   if (m){
     if (DS_HAS.layers && !layersOn()) setLayers(true);
     if (CM.t > 0.02){ CM.dir = -1; cmPlayLabel(); }                       // back to its place among the layers
-    CM.fLab = textSprite([m.c.type + " · nucleus " + m.c.nid], { fit: true, width: 70, border: "#" + m.col.getHexString() });
-    CM.fLab.renderOrder = 6; content.add(CM.fLab);
+    cmFocusLabel(m);
     /* a neuron drawn only as a dot on the all-neurons map: its own skeleton, in the brain */
     if (!m.q && window.UJ && UJ.skel && m.c.root){
       const want = m;
@@ -10223,7 +10267,7 @@ function cmFocus(m){
         CM.fSk = UJ.skel.threeLines(sk, THREE); CM.fSk.userData.context = true; content.add(CM.fSk); cmFocusPlace();
       }).catch(() => {});
     }
-    ctxNote.textContent = "Picked from the map: " + m.c.type + ", nucleus " + m.c.nid + (a < 0 ? " (a type µJump has no identity for)" : "")
+    ctxNote.textContent = "Picked from the map: " + cmTypeText(m.c) + ", nucleus " + m.c.nid + (a < 0 ? " (a type µJump has no identity for)" : "")
       + ". The other neurons are hidden; it goes back to its place among the cortical layers. Add its mesh and nucleus, or send your identification, below.";
   }
   cmFocusPlace(); cmPickUi();
@@ -10276,9 +10320,9 @@ async function cmSend(){
   const payload = { type: agree ? "confirmation" : "discrepancy", timestamp: new Date().toISOString(),
     nucleusId: String(m.c.nid), rootId: String(m.c.root || ""), coord: [S[0] * 250, S[1] * 250, S[2] * 25].map(Math.round).join(","),
     identified: L[1], certainty: String(P.cert), comment: P.note || "",
-    path: "VR cell map > " + (CM.set === "all" ? "all neurons (AIBS metamodel type " : "the column (expert type ") + m.c.type + ") > " + L[1],
+    path: "VR cell map > " + (CM.set === "all" ? "all neurons (AIBS metamodel type " : "the column (expert type ") + (m.c.micronsType || m.c.type) + ") > " + L[1],
     reporterName: CRED_NAME || "", reporterEmail: cmCredEmail(), credential: CRED };
-  if (!agree) payload.registered = m.c.type;
+  if (!agree) payload.registered = m.c.micronsType || m.c.type;
   cmSay("Sending…");
   try {
     const r = await fetch(DSX.backend || VR_DATASETS.microns.backend, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
@@ -10286,6 +10330,8 @@ async function cmSend(){
     if (d && (d.ok === true || d.status === "ok")){
       P.done = true;
       cmSay("✓ Sent as a " + (agree ? "confirmation" : "correction") + ": " + cmLeafShort(P.leaf) + ", nucleus " + m.c.nid + ". Thank you — it now counts in µJump like any community report.");
+      /* the map takes the new consensus: its colour, label and card */
+      cmCommunity(CM.D, true).then(ch => { if (ch) cmRebuild(); if (CM.focus) cmFocusLabel(CM.focus); cmFocusPlace(); cmPickUi(); if (typeof MENU !== "undefined") MENU.dirty = true; }).catch(() => {});
     } else cmSay("Not sent: " + ((d && (d.error || d.message)) || "the server did not accept it") + ".");
   } catch (e){ cmSay("Not sent: could not reach the server. Check the connection and try again."); }
 }
@@ -10295,9 +10341,9 @@ function cmPickUi(){
   if (!m || !P){ box.innerHTML = ""; box.style.display = "none"; return; }
   box.style.display = CM.on ? "" : "none";
   const here = CELLS.some(c => String(c.nuc) === String(m.c.nid));
-  const opts = CM_LEAVES.map((L, i) => '<option value="' + i + '"' + (i === P.leaf ? " selected" : "") + ">" + esc(L[1]) + (i === P.agreeLeaf ? " — as the map says" : "") + "</option>").join("");
+  const opts = CM_LEAVES.map((L, i) => '<option value="' + i + '"' + (i === P.leaf ? " selected" : "") + ">" + esc(L[1]) + (i === P.agreeLeaf ? " — MICrONS" : "") + (m.c.commName && i === cmLeafOf(m.c.type) ? " — community" : "") + "</option>").join("");
   box.innerHTML = '<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0">'
-    + "<b>Picked on the map:</b> " + esc(m.c.type) + " · nucleus " + esc(String(m.c.nid)) + " · " + esc(m.c.kind || "") + " skeleton" + (m.c.col ? " · column type " + esc(m.c.col) : "")
+    + "<b>Picked on the map:</b> " + esc(cmTypeText(m.c)) + " · nucleus " + esc(String(m.c.nid)) + " · " + esc(m.c.kind || "") + " skeleton" + (m.c.col ? " · column type " + esc(m.c.col) : "")
     + '<div class="ctl"><button id="cmAll">Show all neurons again</button><button id="cmAdd"' + (here ? " disabled" : "") + ">" + (here ? "Mesh and nucleus are here" : "+ Its mesh and nucleus") + "</button></div>"
     + '<div style="margin-top:6px"><b>Your identification</b> <span class="help">— sent as a community report, the same as from µJump</span></div>'
     + '<select id="cmLeaf" style="max-width:100%">' + opts + "</select>"
@@ -10317,10 +10363,10 @@ function cmPickUi(){
 function cmMenuRows(rows){
   const m = CM.focus, P = CM.pick;
   if (!m || !P){ rows.push({ label: "  Pick a neuron: point at it and pull the trigger", act: () => {} }); return; }
-  rows.push({ label: "  Picked: " + m.c.type + " · nucleus " + m.c.nid + " — show all again", act: () => cmFocus(null) });
+  rows.push({ label: "  Picked: " + cmTypeText(m.c) + " · nucleus " + m.c.nid + " — show all again", act: () => cmFocus(null) });
   const here = CELLS.some(c => String(c.nuc) === String(m.c.nid));
   rows.push({ label: here ? "  Its mesh and nucleus are here" : "  + Its mesh and nucleus", act: () => { if (!here) cmAddCell(); } });
-  if (P.agreeLeaf >= 0) rows.push({ label: "  ✓ I agree: " + cmLeafShort(P.agreeLeaf), on: P.leaf === P.agreeLeaf, act: () => { P.leaf = P.agreeLeaf; P.done = false; P.sent = ""; cmPickUi(); } });
+  if (P.agreeLeaf >= 0) rows.push({ label: "  ✓ I agree with MICrONS: " + cmLeafShort(P.agreeLeaf), on: P.leaf === P.agreeLeaf, act: () => { P.leaf = P.agreeLeaf; P.done = false; P.sent = ""; cmPickUi(); } });
   rows.push({ label: "  Your call: " + cmLeafShort(P.leaf) + "  ▸", on: P.leaf !== P.agreeLeaf, act: () => { P.leaf = (P.leaf + 1) % CM_LEAVES.length; P.done = false; P.sent = ""; cmPickUi(); } });
   rows.push({ label: "  Certainty: " + (P.cert || "choose") + " of 5  ▸", act: () => { P.cert = P.cert % 5 + 1; P.done = false; cmPickUi(); } });
   rows.push({ label: P.done ? "  Sent ✓" : "  Send as a community report", act: () => cmSend() });
