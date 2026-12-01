@@ -399,6 +399,7 @@
       <select id="cmPlace" title="Where the map is built"><option value="beside" selected>Map beside the column</option><option value="inplace">Map where the column is</option></select>
       <select id="cmDur" title="How long the morph takes"><option value="4">4 s</option><option value="8" selected>8 s</option><option value="15">15 s</option><option value="30">30 s</option></select>
     </span>
+    <div id="cmPick" style="display:none"></div>
     <button id="rboxBtn" class="on" style="display:none" title="The region box(es) that limited Filter and show, in the same colours as its 3D view">Region box</button>
     <button id="mouseBtn" title="The whole mouse around the volume: its body, skull and brain, with the volume where it was taken (right visual cortex, V1 / LM border, ~1.2 mm in front of lambda, 3.3 mm lateral). Zoom out to see it; zooming in peels the fur, the skull and the brain away. 3D models: mouse by YahooJAPAN (Thingiverse thing:182233); skull and brain by smcinturff (Thingiverse thing:3079327); Creative Commons">Mouse</button>
     <button id="winBtn" title="The cranial window the Ca²⁺ imaging was done through: a 4 mm craniotomy centred on the V1/LM border, 3.5 mm lateral and ~1 mm in front of lambda, closed with glass and a ring of dental cement (MICrONS Consortium, bioRxiv 2021.07.28.454025, Methods). Shows the glia limitans and the pial vessels under the glass">Window</button>
@@ -4950,8 +4951,9 @@ function onCred(resp){
       .split("").map(ch => "%" + ("00" + ch.charCodeAt(0).toString(16)).slice(-2)).join("")));
     CRED = resp.credential; CRED_EXP = pl.exp || 0; CRED_NAME = pl.name || pl.email || "";
     try { if (window.advOwnerCheck) window.advOwnerCheck(pl.email); } catch (e){}
-    for (const id of ["vrSignin", "sceneSignin", "gameSignin", "fixSignin", "trwSignin", "tpSignin"]){ const el = document.getElementById(id); if (el) el.innerHTML = "<span class='help'>✓ Signed in as " + esc(CRED_NAME) + "</span>"; }
+    for (const id of ["vrSignin", "sceneSignin", "gameSignin", "fixSignin", "trwSignin", "tpSignin", "cmSignin"]){ const el = document.getElementById(id); if (el) el.innerHTML = "<span class='help'>✓ Signed in as " + esc(CRED_NAME) + "</span>"; }
     if (typeof GAME !== "undefined" && GAME.pendingBad){ GAME.pendingBad = false; gameBadSend(); }
+    if (typeof CM !== "undefined" && CM.pendingSend){ CM.pendingSend = false; cmSend(); }
     if (typeof FIX !== "undefined" && FIX.pending){ FIX.pending = false; fixSave(); }
     if (typeof TRW !== "undefined" && TRW.pending){ TRW.pending = false; trwSave(); }
     if (typeof CN !== "undefined" && CN.tpPending){ CN.tpPending = false; tpSave(); }
@@ -9986,15 +9988,15 @@ function cmBuild(){
   const col = cmTypeColours(D.meta.types || []), grey = new THREE.Color("#c9d1d9");
   let nSeg = 0; const dec = [];
   CM.byNid.clear();
-  C.forEach(c => {
-    const m = { c, map: mapAt(c), delay: rank(c.soma[1]) * 0.5, col: col[c.type] || grey };
+  C.forEach((c, ci) => {
+    const m = { c, i: ci, map: mapAt(c), delay: rank(c.soma[1]) * 0.5, col: col[c.type] || grey };
     CM.byNid.set(String(c.nid), m);
     const s = D.shapes[String(c.nid)]; if (!s) return;
     m.q = cmB64(s.xyz, Int16Array); m.par = cmB64(s.par, Int16Array); m.n = s.n;
     let k = 0; for (let i = 0; i < s.n; i++) if (m.par[i] >= 0) k++;
     m.segs = k; dec.push(m); nSeg += k;
   });
-  const off = new Float32Array(nSeg * 6), A = new Float32Array(nSeg * 6), B = new Float32Array(nSeg * 6), CL = new Float32Array(nSeg * 6), DL = new Float32Array(nSeg * 2);
+  const off = new Float32Array(nSeg * 6), A = new Float32Array(nSeg * 6), B = new Float32Array(nSeg * 6), CL = new Float32Array(nSeg * 6), DL = new Float32Array(nSeg * 2), IL = new Float32Array(nSeg * 2);
   let v = 0;
   dec.forEach(m => {
     for (let i = 0; i < m.n; i++){
@@ -10003,28 +10005,29 @@ function cmBuild(){
         off[v * 3] = m.q[e * 3] / 4; off[v * 3 + 1] = m.q[e * 3 + 1] / 4; off[v * 3 + 2] = m.q[e * 3 + 2] / 4;
         A[v * 3] = m.c.soma[0]; A[v * 3 + 1] = m.c.soma[1]; A[v * 3 + 2] = m.c.soma[2];
         B[v * 3] = m.map[0]; B[v * 3 + 1] = m.map[1]; B[v * 3 + 2] = m.map[2];
-        CL[v * 3] = m.col.r; CL[v * 3 + 1] = m.col.g; CL[v * 3 + 2] = m.col.b; DL[v] = m.delay; v++;
+        CL[v * 3] = m.col.r; CL[v * 3 + 1] = m.col.g; CL[v * 3 + 2] = m.col.b; DL[v] = m.delay; IL[v] = m.i; v++;
       }
     }
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(off, 3));
   g.setAttribute("aA", new THREE.BufferAttribute(A, 3)); g.setAttribute("aB", new THREE.BufferAttribute(B, 3));
-  g.setAttribute("color", new THREE.BufferAttribute(CL, 3)); g.setAttribute("aD", new THREE.BufferAttribute(DL, 1));
+  g.setAttribute("color", new THREE.BufferAttribute(CL, 3)); g.setAttribute("aD", new THREE.BufferAttribute(DL, 1)); g.setAttribute("aI", new THREE.BufferAttribute(IL, 1));
   if (!CM.mat) CM.mat = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 }, uK: { value: CM.k }, uO: { value: 0.85 } },
-    vertexShader: `uniform float uT; uniform float uK; attribute vec3 aA; attribute vec3 aB; attribute float aD; varying vec3 vC;
+    uniforms: { uT: { value: 0 }, uK: { value: CM.k }, uO: { value: 0.85 }, uF: { value: -1 } },
+    vertexShader: `uniform float uT; uniform float uK; uniform float uF; attribute vec3 aA; attribute vec3 aB; attribute float aD; attribute float aI; varying vec3 vC; varying float vH;
       #include <common>
       #include <logdepthbuf_pars_vertex>
       void main(){ float t = clamp((uT - aD) / 0.5, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t);
-        vec3 p = mix(aA, aB, t) + position * mix(1.0, uK, t); vC = color;
+        vec3 p = mix(aA, aB, t) + position * mix(1.0, uK, t); vC = color; vH = (uF > -0.5 && abs(aI - uF) > 0.5) ? 1.0 : 0.0;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
         #include <logdepthbuf_vertex>
       }`,
-    fragmentShader: `uniform float uO; varying vec3 vC;
+    fragmentShader: `uniform float uO; varying vec3 vC; varying float vH;
       #include <logdepthbuf_pars_fragment>
       void main(){
         #include <logdepthbuf_fragment>
+        if (vH > 0.5) discard;
         gl_FragColor = vec4(vC, uO); }`,
     vertexColors: true, transparent: true, depthWrite: false });
   if (CM.obj){ content.remove(CM.obj); CM.obj.geometry.dispose(); }
@@ -10033,30 +10036,30 @@ function cmBuild(){
   /* every neuron as a dot (the all-neurons map): the same move, the same easing */
   if (CM.dots){ content.remove(CM.dots); CM.dots.geometry.dispose(); CM.dots = null; }
   if (D.set === "all"){
-    const N = C.length, dA = new Float32Array(N * 3), dB = new Float32Array(N * 3), dC = new Float32Array(N * 3), dD = new Float32Array(N);
+    const N = C.length, dA = new Float32Array(N * 3), dB = new Float32Array(N * 3), dC = new Float32Array(N * 3), dD = new Float32Array(N), dI = new Float32Array(N);
     C.forEach((c, i) => { const m = CM.byNid.get(String(c.nid));
-      dA.set(c.soma, i * 3); dB.set(m.map, i * 3); dC[i * 3] = m.col.r; dC[i * 3 + 1] = m.col.g; dC[i * 3 + 2] = m.col.b; dD[i] = m.delay; });
+      dA.set(c.soma, i * 3); dB.set(m.map, i * 3); dC[i * 3] = m.col.r; dC[i * 3 + 1] = m.col.g; dC[i * 3 + 2] = m.col.b; dD[i] = m.delay; dI[i] = i; });
     const dg = new THREE.BufferGeometry();
     dg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 3), 3));
     dg.setAttribute("aA", new THREE.BufferAttribute(dA, 3)); dg.setAttribute("aB", new THREE.BufferAttribute(dB, 3));
-    dg.setAttribute("color", new THREE.BufferAttribute(dC, 3)); dg.setAttribute("aD", new THREE.BufferAttribute(dD, 1));
+    dg.setAttribute("color", new THREE.BufferAttribute(dC, 3)); dg.setAttribute("aD", new THREE.BufferAttribute(dD, 1)); dg.setAttribute("aI", new THREE.BufferAttribute(dI, 1));
     if (!CM.dmat) CM.dmat = new THREE.ShaderMaterial({
-      uniforms: { uT: CM.mat.uniforms.uT, uO: CM.mat.uniforms.uO, uS: { value: 7 } },
-      vertexShader: `uniform float uT; uniform float uS; attribute vec3 aA; attribute vec3 aB; attribute float aD; varying vec3 vC;
+      uniforms: { uT: CM.mat.uniforms.uT, uO: CM.mat.uniforms.uO, uS: { value: 7 }, uF: CM.mat.uniforms.uF },
+      vertexShader: `uniform float uT; uniform float uS; uniform float uF; attribute vec3 aA; attribute vec3 aB; attribute float aD; attribute float aI; varying vec3 vC; varying float vH;
         #include <common>
         #include <logdepthbuf_pars_vertex>
         void main(){ float t = clamp((uT - aD) / 0.5, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t);
-          vec4 mv = modelViewMatrix * vec4(mix(aA, aB, t), 1.0); vC = color;
+          vec4 mv = modelViewMatrix * vec4(mix(aA, aB, t), 1.0); vC = color; vH = (uF > -0.5 && abs(aI - uF) > 0.5) ? 1.0 : 0.0;
           float sc = length(modelViewMatrix[0].xyz);                       // µm in the view
           gl_PointSize = clamp(uS * sc * projectionMatrix[1][1] * 600.0 / max(1e-6, -mv.z), 1.5, 9.0);
           gl_Position = projectionMatrix * mv;
           #include <logdepthbuf_vertex>
         }`,
-      fragmentShader: `uniform float uO; varying vec3 vC;
+      fragmentShader: `uniform float uO; varying vec3 vC; varying float vH;
         #include <logdepthbuf_pars_fragment>
         void main(){
           #include <logdepthbuf_fragment>
-          vec2 q = gl_PointCoord - 0.5; if (dot(q, q) > 0.25) discard;
+          vec2 q = gl_PointCoord - 0.5; if (dot(q, q) > 0.25 || vH > 0.5) discard;
           gl_FragColor = vec4(vC, uO); }`,
       vertexColors: true, transparent: true, depthWrite: false });
     CM.dots = new THREE.Points(dg, CM.dmat); CM.dots.frustumCulled = false; CM.dots.renderOrder = 4;
@@ -10098,6 +10101,7 @@ function cmSetT(t){
   CM.labels.forEach(s => { s.visible = show; s.material.opacity = op; });
   const sl = document.getElementById("cmT"); if (sl && document.activeElement !== sl) sl.value = String(Math.round(CM.t * 100));
   cmMeshes();
+  try { cmFocusPlace(); } catch (e){}
 }
 function cmFrame(dt){
   if (!CM.on || !CM.dir) return;
@@ -10114,7 +10118,7 @@ async function setCellMap(v){
   CM.on = !!v; document.getElementById("cmBtn").classList.toggle("on", CM.on);
   const row = document.getElementById("cmRow"); if (row) row.style.display = CM.on ? "" : "none";
   if (!CM.on){
-    CM.dir = 0; if (CM.obj) CM.obj.visible = false; if (CM.dots) CM.dots.visible = false; CM.labels.forEach(s => { s.visible = false; }); cmMeshes(); cmPlayLabel();
+    CM.dir = 0; if (CM.obj) CM.obj.visible = false; if (CM.dots) CM.dots.visible = false; CM.labels.forEach(s => { s.visible = false; }); cmMeshes(); cmPlayLabel(); try { cmFocusPlace(); } catch (e){}
     if (typeof MENU !== "undefined") MENU.dirty = true; return;
   }
   if (VR_DS !== "microns"){ ctxNote.textContent = "The cell map is made for MICrONS (minnie65) only."; CM.on = false; document.getElementById("cmBtn").classList.remove("on"); if (row) row.style.display = "none"; return; }
@@ -10132,7 +10136,7 @@ async function setCellMap(v){
     if (!CM.obj || CM.D !== D){ CM.D = D; CM.built = cmBuild(); }
     /* said every time it is switched on (it stayed on "reading the neurons…" when switched on a second time) */
     const [n, ns] = CM.built;
-    ctxNote.textContent = "Cell map: " + (D.set === "all" ? n + " neurons, each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
+    ctxNote.textContent = "Cell map (click a neuron to pick it): " + (D.set === "all" ? n + " neurons, each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
       + ", coloured by type. ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."
       + (CM.fellBack ? " (The all-neurons map is not on this site yet: run minnie65_cellmap_all.ipynb.)" : "");
     if (!CM.on) return;
@@ -10148,8 +10152,179 @@ function cmRebuild(){ if (CM.D){ CM.obj && (CM.obj.visible = false); CM.built = 
 function cmSetSet(v){
   if (v === CM.set) return;
   CM.set = v; CM.fellBack = false; const el = document.getElementById("cmSet"); if (el) el.value = v;
+  cmFocus(null);
   if (CM.on) setCellMap(true);
   if (typeof MENU !== "undefined") MENU.dirty = true;
+}
+/* ── ONE NEURON FROM THE MAP (2026-12-01) ──────────────────────────────────────────────────────────────
+   Søren: "pick out one of the skeletons for the cell map in VR and then show only that one with its location in the
+   cortex layers and then be able to add the mesh and nucleus for that cell and if you disagree with the identification
+   (or agree) you can suggest another identity that is a community report, while in VR."
+   Click a skeleton or dot of the cell map (in the headset: point at it and pull the trigger). Every other neuron is
+   hidden, the picked one glides back to its place in the brain with the cortical layers on, and a label names it. Then:
+   its mesh and nucleus, and a community report. The report is the one µJump's guided identification sends --
+   "confirmation" when you agree with the map's type, "discrepancy" (registered = the map's type) when you do not --
+   with µJump's own identity names (checked against core/ontology.js when this was patched in), so it counts in µJump,
+   the master cell list and the dashboard like any other report. */
+const CM_LEAVES = [["exc_l23_it", "L2/3 pyramidal neuron (23P)", ["23P"]],
+  ["exc_l4", "Layer 4 pyramidal / spiny-stellate neuron (4P)", ["4P"]],
+  ["exc_l5_it", "Layer 5 IT pyramidal neuron (5P-IT)", ["5P-IT"]],
+  ["exc_l5_et", "Layer 5 ET thick-tufted pyramidal neuron (5P-ET)", ["5P-ET", "5P-PT"]],
+  ["exc_l5_np", "Layer 5 near-projecting neuron (5P-NP)", ["5P-NP"]],
+  ["exc_l6_it", "Layer 6 IT pyramidal neuron (6P-IT)", ["6P-IT"]],
+  ["exc_l6_ct", "Layer 6 CT pyramidal neuron (6P-CT)", ["6P-CT"]],
+  ["inh_basket", "Basket cell — PV / perisomatic-targeting (BC)", ["BC"]],
+  ["inh_martinotti", "Martinotti cell — SST / distal-targeting (MC)", ["MC"]],
+  ["inh_bipolar", "Bipolar cell — VIP / inhibitory-targeting (BPC)", ["BPC"]],
+  ["inh_neurogliaform", "Neurogliaform cell — sparsely-targeting (NGC)", ["NGC"]],
+  ["astrocyte", "Astrocyte", []],
+  ["microglia", "Microglia", []],
+  ["oligodendrocyte", "Oligodendrocyte", []],
+  ["opc", "OPC", []]];
+function cmLeafOf(code){ return CM_LEAVES.findIndex(L => L[2].includes(String(code))); }
+function cmLeafShort(i){ const n = CM_LEAVES[i][1], m = /\(([^()]+)\)$/.exec(n); return m ? m[1] : n; }
+function cmEase(m){ let t = Math.max(0, Math.min(1, (CM.t - m.delay) / 0.5)); return t * t * (3 - 2 * t); }
+function cmCellPos(m, e){ return [0, 1, 2].map(a => m.c.soma[a] + (m.map[a] - m.c.soma[a]) * e); }
+/* the neuron nearest the pointing line (its dot, or any point of its skeleton), within ~1.4° of it */
+function cmPickRay(rayW){
+  if (!CM.on || !CM.D || !CM.obj || !CM.obj.visible || CM.focus) return false;
+  content.updateMatrixWorld();
+  const ray = rayW.clone().applyMatrix4(new THREE.Matrix4().copy(content.matrixWorld).invert());
+  const o = ray.origin, d = ray.direction, v = new THREE.Vector3();
+  let best = null, bestA = 0.025;
+  const test = (m, x, y, z) => { v.set(x - o.x, y - o.y, z - o.z); const along = v.dot(d); if (along <= 0) return;
+    const a = Math.sqrt(Math.max(0, v.lengthSq() - along * along)) / along; if (a < bestA){ bestA = a; best = m; } };
+  for (const m of CM.byNid.values()){
+    const e = cmEase(m), p = cmCellPos(m, e);
+    test(m, p[0], p[1], p[2]);
+    if (m.q){ const k = 1 + (CM.k - 1) * e; for (let i = 0; i < m.n; i += 2) test(m, p[0] + m.q[i * 3] / 4 * k, p[1] + m.q[i * 3 + 1] / 4 * k, p[2] + m.q[i * 3 + 2] / 4 * k); }
+  }
+  if (!best) return false;
+  cmFocus(best); return true;
+}
+function cmFocus(m){
+  CM.focus = m || null;
+  if (CM.mat) CM.mat.uniforms.uF.value = m ? m.i : -1;
+  const a = m ? cmLeafOf(m.c.type) : -1;
+  CM.pick = m ? { leaf: Math.max(0, a), agreeLeaf: a, cert: 0, note: "", sent: "", done: false } : null;
+  CM.pendingSend = false;
+  if (CM.fSk){ content.remove(CM.fSk); CM.fSk.geometry.dispose(); CM.fSk.material.dispose(); CM.fSk = null; }
+  if (CM.fLab){ content.remove(CM.fLab); CM.fLab.material.map.dispose(); CM.fLab.material.dispose(); CM.fLab = null; }
+  if (m){
+    if (DS_HAS.layers && !layersOn()) setLayers(true);
+    if (CM.t > 0.02){ CM.dir = -1; cmPlayLabel(); }                       // back to its place among the layers
+    CM.fLab = textSprite([m.c.type + " · nucleus " + m.c.nid], { fit: true, width: 70, border: "#" + m.col.getHexString() });
+    CM.fLab.renderOrder = 6; content.add(CM.fLab);
+    /* a neuron drawn only as a dot on the all-neurons map: its own skeleton, in the brain */
+    if (!m.q && window.UJ && UJ.skel && m.c.root){
+      const want = m;
+      UJ.skel.get(String(m.c.root)).then(sk => {
+        if (!sk || CM.focus !== want || CM.fSk) return;
+        CM.fSk = UJ.skel.threeLines(sk, THREE); CM.fSk.userData.context = true; content.add(CM.fSk); cmFocusPlace();
+      }).catch(() => {});
+    }
+    ctxNote.textContent = "Picked from the map: " + m.c.type + ", nucleus " + m.c.nid + (a < 0 ? " (a type µJump has no identity for)" : "")
+      + ". The other neurons are hidden; it goes back to its place among the cortical layers. Add its mesh and nucleus, or send your identification, below.";
+  }
+  cmFocusPlace(); cmPickUi();
+  if (typeof MENU !== "undefined") MENU.dirty = true;
+}
+function cmFocusPlace(){
+  let m = CM.focus;
+  if (m){ const f = CM.byNid.get(String(m.c.nid)); if (f && f !== m){ CM.focus = m = f; if (CM.mat) CM.mat.uniforms.uF.value = f.i; } }   // the map was rebuilt
+  if (m && CM.on) CM.labels.forEach(s => { s.visible = false; });
+  if (CM.fSk) CM.fSk.visible = !!(m && CM.on && CM.t < 0.05);
+  if (CM.fLab){ CM.fLab.visible = !!(m && CM.on); if (m){ const p = cmCellPos(m, cmEase(m)); CM.fLab.position.set(p[0], p[1] - 45, p[2]); } }
+  const box = document.getElementById("cmPick"); if (box) box.style.display = m && CM.on ? "" : "none";
+}
+async function cmAddCell(){
+  const m = CM.focus; if (!m) return;
+  const root = String(m.c.root || ""), nid = String(m.c.nid);
+  if (CELLS.some(c => String(c.nuc) === nid || (root && String(c.root) === root))){ ctxNote.textContent = "This neuron is in the scene already."; return; }
+  const a = cmLeafOf(m.c.type), label = (a >= 0 ? CM_LEAVES[a][1].replace(/\s*\([^()]*\)$/, "") : m.c.type) + " (" + m.c.type + ", cell map)";
+  const c = { i: CELLS.length, ds: VR_DS, root, nuc: nid, label, extra: [], status: "waiting…" };
+  c.colour = c.typeColour = colourFor(label); if (COLOUR_MODE === "ei") c.colour = EI_COL[cellClass(c)];
+  { const u = userColourOf(c); if (u) c.colour = u; }
+  CELLS.push(c); renderList(); MENU.dirty = true;
+  if (!SHOW_NUC) setNuclei(true);
+  ctxNote.textContent = "Loading the mesh and nucleus of " + shortName(c) + "…";
+  await loadOne(c, LOAD_TOKEN, document.getElementById("detail").value === "light");
+  if (c.mesh) CELL_BOX = (CELL_BOX || new THREE.Box3()).union(c.mesh.geometry.boundingBox);
+  renderList(); updateTri(); applyLook(); cmMeshes(); select(c.i);
+  try { buildContext(); } catch (e){}
+  ctxNote.textContent = c.mesh ? "Added the mesh" + (c.nucMesh ? " and nucleus" : "") + " of " + shortName(c) + "." : "Could not load its mesh: " + (c.status || "");
+  cmPickUi(); MENU.dirty = true;
+}
+function cmCredEmail(){
+  try { return JSON.parse(decodeURIComponent(atob(CRED.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")).split("")
+    .map(ch => "%" + ("00" + ch.charCodeAt(0).toString(16)).slice(-2)).join(""))).email || ""; } catch (e){ return ""; }
+}
+function cmSay(t){ if (CM.pick) CM.pick.sent = t; ctxNote.textContent = t; cmPickUi(); if (typeof MENU !== "undefined") MENU.dirty = true; }
+async function cmSend(){
+  const m = CM.focus, P = CM.pick; if (!m || !P || P.done) return;
+  if (!P.cert){ cmSay("Choose how certain you are (1–5) first."); return; }
+  if (!credOk()){
+    CM.pendingSend = true;
+    cmSay("Sign in with Google to send it; it is sent as soon as you are signed in.");
+    if (renderer.xr && renderer.xr.isPresenting){
+      try { google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCred, auto_select: true }); google.accounts.id.prompt(); } catch (e){}
+      flashWarn(["You are not signed in to Google.", "Trying the automatic sign-in now. If nothing happens, View → Leave VR to sign in on the page; your report is sent as soon as you are signed in."], 9000);
+    } else signInUI("cmSignin");
+    return;
+  }
+  const L = CM_LEAVES[P.leaf], agree = P.leaf === P.agreeLeaf, S = m.c.soma;
+  const payload = { type: agree ? "confirmation" : "discrepancy", timestamp: new Date().toISOString(),
+    nucleusId: String(m.c.nid), rootId: String(m.c.root || ""), coord: [S[0] * 250, S[1] * 250, S[2] * 25].map(Math.round).join(","),
+    identified: L[1], certainty: String(P.cert), comment: P.note || "",
+    path: "VR cell map > " + (CM.set === "all" ? "all neurons (AIBS metamodel type " : "the column (expert type ") + m.c.type + ") > " + L[1],
+    reporterName: CRED_NAME || "", reporterEmail: cmCredEmail(), credential: CRED };
+  if (!agree) payload.registered = m.c.type;
+  cmSay("Sending…");
+  try {
+    const r = await fetch(DSX.backend || VR_DATASETS.microns.backend, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
+    let d = null; try { d = JSON.parse(await r.text()); } catch (e){}
+    if (d && (d.ok === true || d.status === "ok")){
+      P.done = true;
+      cmSay("✓ Sent as a " + (agree ? "confirmation" : "correction") + ": " + cmLeafShort(P.leaf) + ", nucleus " + m.c.nid + ". Thank you — it now counts in µJump like any community report.");
+    } else cmSay("Not sent: " + ((d && (d.error || d.message)) || "the server did not accept it") + ".");
+  } catch (e){ cmSay("Not sent: could not reach the server. Check the connection and try again."); }
+}
+function cmPickUi(){
+  const box = document.getElementById("cmPick"); if (!box) return;
+  const m = CM.focus, P = CM.pick;
+  if (!m || !P){ box.innerHTML = ""; box.style.display = "none"; return; }
+  box.style.display = CM.on ? "" : "none";
+  const here = CELLS.some(c => String(c.nuc) === String(m.c.nid));
+  const opts = CM_LEAVES.map((L, i) => '<option value="' + i + '"' + (i === P.leaf ? " selected" : "") + ">" + esc(L[1]) + (i === P.agreeLeaf ? " — as the map says" : "") + "</option>").join("");
+  box.innerHTML = '<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0">'
+    + "<b>Picked on the map:</b> " + esc(m.c.type) + " · nucleus " + esc(String(m.c.nid)) + " · " + esc(m.c.kind || "") + " skeleton" + (m.c.col ? " · column type " + esc(m.c.col) : "")
+    + '<div class="ctl"><button id="cmAll">Show all neurons again</button><button id="cmAdd"' + (here ? " disabled" : "") + ">" + (here ? "Mesh and nucleus are here" : "+ Its mesh and nucleus") + "</button></div>"
+    + '<div style="margin-top:6px"><b>Your identification</b> <span class="help">— sent as a community report, the same as from µJump</span></div>'
+    + '<select id="cmLeaf" style="max-width:100%">' + opts + "</select>"
+    + '<div class="ctl">Certainty: ' + [1, 2, 3, 4, 5].map(n => '<button data-cmc="' + n + '"' + (P.cert === n ? ' class="on"' : "") + ">" + n + "</button>").join("") + "</div>"
+    + '<input id="cmNote" placeholder="Comment (optional)" style="width:100%;box-sizing:border-box">'
+    + '<div class="ctl"><button id="cmSend" class="on"' + (P.done ? " disabled" : "") + ">" + (P.done ? "Sent ✓" : P.leaf === P.agreeLeaf ? "Send: I agree" : "Send: I disagree — it is " + esc(cmLeafShort(P.leaf))) + "</button></div>"
+    + '<div id="cmSignin">' + (credOk() ? "<span class='help'>✓ Signed in as " + esc(CRED_NAME) + "</span>" : "") + '</div><div class="help">' + esc(P.sent || "") + "</div></div>";
+  document.getElementById("cmNote").value = P.note || "";
+  document.getElementById("cmAll").onclick = () => cmFocus(null);
+  document.getElementById("cmAdd").onclick = () => cmAddCell();
+  document.getElementById("cmLeaf").onchange = e => { P.leaf = +e.target.value; P.done = false; P.sent = ""; cmPickUi(); if (typeof MENU !== "undefined") MENU.dirty = true; };
+  box.querySelectorAll("[data-cmc]").forEach(b => b.onclick = () => { P.cert = +b.dataset.cmc; P.done = false; cmPickUi(); if (typeof MENU !== "undefined") MENU.dirty = true; });
+  document.getElementById("cmNote").oninput = e => { P.note = e.target.value; };
+  document.getElementById("cmSend").onclick = () => cmSend();
+}
+/* the same, on the headset's palette (Map tab, under the cell map) */
+function cmMenuRows(rows){
+  const m = CM.focus, P = CM.pick;
+  if (!m || !P){ rows.push({ label: "  Pick a neuron: point at it and pull the trigger", act: () => {} }); return; }
+  rows.push({ label: "  Picked: " + m.c.type + " · nucleus " + m.c.nid + " — show all again", act: () => cmFocus(null) });
+  const here = CELLS.some(c => String(c.nuc) === String(m.c.nid));
+  rows.push({ label: here ? "  Its mesh and nucleus are here" : "  + Its mesh and nucleus", act: () => { if (!here) cmAddCell(); } });
+  if (P.agreeLeaf >= 0) rows.push({ label: "  ✓ I agree: " + cmLeafShort(P.agreeLeaf), on: P.leaf === P.agreeLeaf, act: () => { P.leaf = P.agreeLeaf; P.done = false; P.sent = ""; cmPickUi(); } });
+  rows.push({ label: "  Your call: " + cmLeafShort(P.leaf) + "  ▸", on: P.leaf !== P.agreeLeaf, act: () => { P.leaf = (P.leaf + 1) % CM_LEAVES.length; P.done = false; P.sent = ""; cmPickUi(); } });
+  rows.push({ label: "  Certainty: " + (P.cert || "choose") + " of 5  ▸", act: () => { P.cert = P.cert % 5 + 1; P.done = false; cmPickUi(); } });
+  rows.push({ label: P.done ? "  Sent ✓" : "  Send as a community report", act: () => cmSend() });
+  if (P.sent) rows.push({ label: "  " + P.sent.slice(0, 70), act: () => {} });
 }
 document.getElementById("cmBtn").addEventListener("click", () => setCellMap(!CM.on));
 document.getElementById("cmPlay").addEventListener("click", cmPlay);
@@ -15149,6 +15324,7 @@ function pickWith(h){
   raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
   const targets = CELLS.filter(c => c.mesh && c.mesh.visible).map(c => c.mesh);
   const hit = raycaster.intersectObjects(targets, false)[0];
+  if (!hit && CM.on && cmPickRay(raycaster.ray)) return;          // a neuron of the cell map (2026-12-01)
   select(hit ? (SELECTED === hit.object.userData.cell ? -1 : hit.object.userData.cell) : -1);
 }
 
@@ -15572,6 +15748,7 @@ function menuRowsRaw(t){
         const KS = [0.07, 0.14, 0.25, 0.45], KN = ["tiny", "small", "medium", "large"], ki = Math.max(0, KS.indexOf(CM.k));
         rows.push({ label: "  On the map: " + KN[ki] + "  ▸", act: () => { const v = KS[(ki + 1) % KS.length], el = document.getElementById("cmK"); el.value = String(v); el.dispatchEvent(new Event("change")); } });
         rows.push({ label: "  Map " + (CM.place === "beside" ? "beside the column" : "where the column is") + "  ▸", act: () => { const el = document.getElementById("cmPlace"); el.value = CM.place === "beside" ? "inplace" : "beside"; el.dispatchEvent(new Event("change")); } });
+        cmMenuRows(rows);
       }
     }
     if (RBOX.list.length) rows.push({ label: "Region box" + (RBOX.list.length > 1 ? "es (" + RBOX.list.length + ")" : "") + " from Filter and show", on: RBOX.on, act: () => setRegionBoxes(!RBOX.on) });
@@ -25814,7 +25991,8 @@ renderer.domElement.addEventListener("pointerup", e => {
   if (renderer.xr && renderer.xr.isPresenting) return;
   const ndc = canvasNdc(e); raycaster.setFromCamera(ndc, camera);
   const targets = CELLS.filter(c => !c.hidden && c.mesh && c.mesh.visible).map(c => c.mesh);
-  const hit = raycaster.intersectObjects(targets, false)[0]; if (!hit) return;
+  const hit = raycaster.intersectObjects(targets, false)[0];
+  if (!hit){ if (CM.on) cmPickRay(raycaster.ray); return; }       // a neuron of the cell map (2026-12-01)
   const i = hit.object.userData.cell;
   select(SELECTED === i ? -1 : i);
 });
