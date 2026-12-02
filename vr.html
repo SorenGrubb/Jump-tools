@@ -12597,25 +12597,27 @@ function tpmVesselMeshes(){ const v = []; try { if (VASC.mesh && VASC.mesh.paren
    comes back empty on the headset. So in the headset the same picture is made here instead: every triangle the plane
    cuts gives a segment, and each row of the image is filled between the crossings (even-odd -- the stencil's parity
    rule), the nucleus cut out of the cell, the colours added as the GPU pass adds them. */
-function tpmSliceMask(mesh, B, f, F, R){
+function* tpmSliceMaskGen(mesh, B, f, F, R){
   const g = mesh && mesh.geometry; if (!g || !g.attributes.position) return null;
   /* the vertices in the content's frame, once per mesh (and again only if it moves) */
   const me = mesh.matrix.elements, key = g.uuid + ":" + me.join(",");
   if (!mesh.userData.tpmW || mesh.userData.tpmWk !== key){
     const P = g.attributes.position.array, W = new Float32Array(P.length);
-    for (let k = 0; k < P.length; k += 3){ W[k] = me[0] * P[k] + me[4] * P[k + 1] + me[8] * P[k + 2] + me[12]; W[k + 1] = me[1] * P[k] + me[5] * P[k + 1] + me[9] * P[k + 2] + me[13]; W[k + 2] = me[2] * P[k] + me[6] * P[k + 1] + me[10] * P[k + 2] + me[14]; }
+    for (let k = 0; k < P.length; k += 3){ if (k && k % 196608 === 0) yield; W[k] = me[0] * P[k] + me[4] * P[k + 1] + me[8] * P[k + 2] + me[12]; W[k + 1] = me[1] * P[k] + me[5] * P[k + 1] + me[9] * P[k + 2] + me[13]; W[k + 2] = me[2] * P[k] + me[6] * P[k + 1] + me[10] * P[k + 2] + me[14]; }
     mesh.userData.tpmW = W; mesh.userData.tpmWk = key;
+    yield;
   }
   const W = mesh.userData.tpmW, nv = W.length / 3, I = g.index ? g.index.array : null, nT = I ? I.length / 3 : nv / 3, px = F / R;
   const n = B.n, e1 = B.e1, e2 = B.e2, D = new Float32Array(nv);
   let lo = Infinity, hi = -Infinity;
-  for (let v = 0, k = 0; v < nv; v++, k += 3){ const d = (W[k] - f.x) * n.x + (W[k + 1] - f.y) * n.y + (W[k + 2] - f.z) * n.z; D[v] = d; if (d < lo) lo = d; if (d > hi) hi = d; }
+  for (let v = 0, k = 0; v < nv; v++, k += 3){ if ((v & 65535) === 65535) yield; const d = (W[k] - f.x) * n.x + (W[k + 1] - f.y) * n.y + (W[k + 2] - f.z) * n.z; D[v] = d; if (d < lo) lo = d; if (d > hi) hi = d; }
   if (lo > 0 || hi <= 0) return null;
   const rows = Array.from({ length: R }, () => []), uv = (a, b, u, o) => {
     const x = W[a * 3] + u * (W[b * 3] - W[a * 3]) - f.x, y = W[a * 3 + 1] + u * (W[b * 3 + 1] - W[a * 3 + 1]) - f.y, z = W[a * 3 + 2] + u * (W[b * 3 + 2] - W[a * 3 + 2]) - f.z;
     o.push((x * e1.x + y * e1.y + z * e1.z + F / 2) / px, (-(x * e2.x + y * e2.y + z * e2.z) + F / 2) / px); };
   const pts = [];
   for (let t = 0; t < nT; t++){
+    if ((t & 8191) === 8191) yield;                          // a pause every 8,192 triangles (2026-12-02)
     const a = I ? I[t * 3] : t * 3, b = I ? I[t * 3 + 1] : t * 3 + 1, c = I ? I[t * 3 + 2] : t * 3 + 2, da = D[a] > 0, db = D[b] > 0, dc = D[c] > 0;
     if (da === db && db === dc) continue;
     pts.length = 0;
@@ -12628,21 +12630,32 @@ function tpmSliceMask(mesh, B, f, F, R){
     for (let r = Math.max(0, Math.ceil(ya - 0.5)); r <= Math.min(R - 1, Math.floor(yb - 0.5)); r++){ const yc = r + 0.5; if (yc < ya || yc >= yb) continue; rows[r].push(x0 + (yc - y0) / (y1 - y0) * (x1 - x0)); }
   }
   const M = new Uint8Array(R * R); let any = false;
-  for (let r = 0; r < R; r++){ const xs = rows[r]; if (xs.length < 2) continue; xs.sort((a, b) => a - b);
+  for (let r = 0; r < R; r++){ if ((r & 63) === 63) yield; const xs = rows[r]; if (xs.length < 2) continue; xs.sort((a, b) => a - b);
     for (let i = 0; i + 1 < xs.length; i += 2){ const a = Math.max(0, Math.ceil(xs[i] - 0.5)), b = Math.min(R - 1, Math.floor(xs[i + 1] - 0.5)); for (let x = a; x <= b; x++){ M[r * R + x] = 1; any = true; } } }
   return any ? M : null;
 }
-function tpmPassCPU(B, f, F, R, list){
+/* A SCAN FRAME IN PIECES (2026-12-02, Søren: "In the VR headset, whenever I am scanning with the 2p microscope it all
+   starts to lag a bit"): the cross-sections are generators that pause now and then; tpmRun runs one to the end (the
+   PC, a z-stack's quick paths), tpmFrame in the headset runs it ~6 ms per drawn frame. */
+function tpmRun(g){ let r; do { r = g.next(); } while (!r.done); return r.value; }
+function tpmSliceMask(mesh, B, f, F, R){ return tpmRun(tpmSliceMaskGen(mesh, B, f, F, R)); }
+function* tpmPassCPUGen(B, f, F, R, list){
   if (!TPM.cbuf || TPM.cbuf.length !== R * R * 4) TPM.cbuf = new Uint8Array(R * R * 4);
   const out = TPM.cbuf; out.fill(0);
   for (const it of list){
-    const M = tpmSliceMask(it.mesh, B, f, F, R); if (!M) continue;
-    const N = it.nuc ? tpmSliceMask(it.nuc, B, f, F, R) : null;
+    yield;
+    const M = yield* tpmSliceMaskGen(it.mesh, B, f, F, R); if (!M) continue;
+    const N = it.nuc ? (yield* tpmSliceMaskGen(it.nuc, B, f, F, R)) : null;
     const c0 = Math.round(it.c[0] * 255), c1 = Math.round(it.c[1] * 255), c2 = Math.round(it.c[2] * 255);
     for (let i = 0; i < R * R; i++){ if (!M[i] || (N && N[i] && !it.fillNuc)) continue; const o = i * 4;
       out[o] = Math.min(255, out[o] + c0); out[o + 1] = Math.min(255, out[o + 1] + c1); out[o + 2] = Math.min(255, out[o + 2] + c2); }
   }
   return out;
+}
+function tpmPassCPU(B, f, F, R, list){ return tpmRun(tpmPassCPUGen(B, f, F, R, list)); }
+function* tpmPassGen(B, f, F, R, list){
+  if (renderer.xr.isPresenting || TPM.cpuSlice) return yield* tpmPassCPUGen(B, f, F, R, list);
+  return tpmPass(B, f, F, R, list);
 }
 function tpmPass(B, f, F, R, list){
   if (renderer.xr.isPresenting || TPM.cpuSlice) return tpmPassCPU(B, f, F, R, list);
@@ -12702,7 +12715,7 @@ function tpmShadowBand(B, f, F, R, z, vess, d0, d1){
   return a;
 }
 function tpmShadow(B, f, F, R, z, vess){
-  if (!vess.length || z < 30) return null;
+  if (!vess.length || z < 30 || renderer.xr.isPresenting) return null;   // its read-back is empty in a VR session: only a stall (2026-12-02)
   const near = tpmShadowBand(B, f, F, R, z, vess, 25, 100), far = tpmShadowBand(B, f, F, R, z, vess, 100, 200);
   if (!near && !far) return null;
   const a = new Float32Array(R * R);
@@ -12884,7 +12897,8 @@ function tpmCaMap(cells, B, f, F, R, psf){
   tpmDilate(W, R, 4 / px); tpmBlur(W, R, 1.5 / px);       // into the cross-section a few µm from its membrane
   return W;
 }
-function tpmCompute(z){
+function tpmCompute(z){ return tpmRun(tpmComputeGen(z)); }
+function* tpmComputeGen(z){
   if (TPM.mode === "ls") return tpmComputeLS(z);
   const M = tpmM(), R = TPM.px, B = tpmBasis(), F = tpmFov(), px = F / R;
   const mo = tpmMotion(tpmNow()), zz = z + mo.z, psf = tpmPsf(zz);
@@ -12923,11 +12937,12 @@ function tpmCompute(z){
       items.push({ mesh: c.mesh, nuc: dmg > 0 ? null : c.nucMesh || null, fillNuc: dmg > 0, c: [b * sp.w, 0, dmg > 0 ? sp.w : 0] });
     }
     for (const v of vess) items.push({ mesh: v, nuc: null, fillNuc: true, c: [0, sp.w, 0] });
-    const buf = tpmPass(B, f.clone().addScaledVector(B.n, sp.o), F, R, items);
+    const buf = yield* tpmPassGen(B, f.clone().addScaledVector(B.n, sp.o), F, R, items);
     const g = new Float32Array(R * R), r = new Float32Array(R * R), w = new Float32Array(R * R);
     for (let i = 0; i < R * R; i++){ g[i] = buf[i * 4] / 255; r[i] = buf[i * 4 + 1] / 255; w[i] = buf[i * 4 + 2] / 255; }
     const s = sp.s / px; if (s > 0.4){ tpmBlur(g, R, s); tpmBlur(r, R, s); tpmBlur(w, R, s); }
     for (let i = 0; i < R * R; i++){ G[i] += g[i]; Rd[i] += r[i]; Sw[i] += w[i]; }
+    yield;
   }
   /* the Ca²⁺ waves in what is scanned (2026-11-19, Søren: "I tried to make a Ca2+ wave in an astrocyte I was scanning
      but there was no change in the scanned astrocyte Ca2+. This should be consistent."): the same wave the 3D cell
@@ -13576,7 +13591,7 @@ function tpmFrame(dt){
        than the computer can make frames (and never quicker than 8 s with slow motion on) */
     const T = Math.max(k > 0 ? tpmRealFrame() / k : Infinity, TPM.slow ? 8 : VR ? 0.5 : 0.3);
     TPM.scanP = (TPM.scanP || 0) + (isFinite(T) ? dt / T : 0);
-    if (!TPM.cur || TPM.scanP >= 1){
+    if (!TPM.job && (!TPM.cur || TPM.scanP >= 1)){
       /* a frame is done: keep it, and start the next */
       if (TPM.cur && TPM.stack.run) tpmStackKeep(TPM.cur);
       if (TPM.cur){ TPM.prev = TPM.cur; if (!TPM.stack.run) tpmRoiSample(TPM.cur); }
@@ -13584,17 +13599,28 @@ function tpmFrame(dt){
       const z = TPM.stack.run ? TPM.stack.run.z0 + TPM.stack.run.i * TPM.stack.dz : TPM.depth;
       if (TPM.stack.run || TPM.live){
         if (TPM.stack.run){ TPM.depth = Math.min(tpmMaxDepth(), z); tpmZtGains(TPM.depth); }
-        TPM.cur = tpmCompute(TPM.depth); TPM.cur.cv = tpmPaint(TPM.cur);
-        TPM.scanP = 0; TPM.scanT = T;
+        if (VR) TPM.job = { g: tpmComputeGen(TPM.depth), T };                  // the headset: made a little at a time, below
+        else { TPM.cur = tpmCompute(TPM.depth); TPM.cur.cv = tpmPaint(TPM.cur); TPM.scanP = 0; TPM.scanT = T; TPM.newFrame = true; }
       }
+    }
+    if (TPM.job){
+      const t0 = performance.now(); let r;
+      try { do { r = TPM.job.g.next(); } while (!r.done && performance.now() - t0 < 6); }
+      catch (e){ TPM.job = null; throw e; }
+      if (r.done){ const T0 = TPM.job.T; TPM.job = null; TPM.cur = r.value; TPM.cur.cv = tpmPaint(TPM.cur); TPM.scanP = 0; TPM.scanT = T0; TPM.newFrame = true; }
     }
     const p = Math.min(0.999, TPM.scanP), s = tpmScanPos(p);
     if (TPM.beamMesh) TPM.beamMesh.position.copy(s.spot);
-    TPM.scanLine.geometry.setFromPoints([s.a, s.b]); TPM.scanLine.visible = TPM.mode !== "ls";
+    { const pa = TPM.scanLine.geometry.getAttribute("position");
+      if (pa && pa.count === 2){ pa.setXYZ(0, s.a.x, s.a.y, s.a.z); pa.setXYZ(1, s.b.x, s.b.y, s.b.z); pa.needsUpdate = true; TPM.scanLine.geometry.computeBoundingSphere(); }
+      else TPM.scanLine.geometry.setFromPoints([s.a, s.b]); }
+    TPM.scanLine.visible = TPM.mode !== "ls";
     TPM.prog = p; TPM.dirty = true;
   } else { if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.position.copy(TPM.park ? TPM.park.p[TPM.park.p.length > 1 ? Math.floor(performance.now() / 120) % 2 : 0] : tpmFocus(TPM.depth)); if (TPM.park) TPM.dirty = true; }
   /* the panel: in the headset among the panels, on the PC over the page */
-  if (VR){ if (!TPP.on) vrpShow(TPP, true); if (TPM.dirty){ TPP.dirty = true; TPM.dirty = false; } if (TPM.ov) TPM.ov.style.display = "none"; }
+  if (VR){ if (!TPP.on) vrpShow(TPP, true);
+    if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
+    if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
     { const t = ov.querySelector("span"), want = TPM.mode === "ls" ? "🔬 Light-sheet microscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
@@ -13613,10 +13639,10 @@ function tpmStackKeep(fr){
    centred on it (half above, half below), or ending at it */
 function tpmStackTop(){ const S = TPM.stack, span = (S.n - 1) * S.dz; return Math.max(tpmMinDepth(), S.from === "centre" ? TPM.depth - span / 2 : S.from === "bottom" ? TPM.depth - span : TPM.depth); }
 /* the scan stops with the stack (2026-11-20, Søren: "after obtaining a z-stack, the scan should not be live") */
-function tpmStackEnd(){ const S = TPM.stack; if (S.run) TPM.live = false; if (S.run){ TPM.depth = S.run.back; TPM.built = ""; if (S.run.gains) TPM.pmt.forEach((pm, i) => { pm.gain = S.run.gains[i]; }); } S.run = null; TPM.cur = null; tpmStack3d(); TPM.dirty = true; }
+function tpmStackEnd(){ TPM.job = null; const S = TPM.stack; if (S.run) TPM.live = false; if (S.run){ TPM.depth = S.run.back; TPM.built = ""; if (S.run.gains) TPM.pmt.forEach((pm, i) => { pm.gain = S.run.gains[i]; }); } S.run = null; TPM.cur = null; tpmStack3d(); TPM.dirty = true; }
 function tpmStackStart(){
   if (!TPM.rig){ flashWarn("Set up the rig first (Rig tab)", 2500, "#ffb070"); return; }
-  const S = TPM.stack; S.planes = []; TPM.xz = null; TPM.cur = null;
+  const S = TPM.stack; S.planes = []; TPM.xz = null; TPM.cur = null; TPM.job = null;
   S.run = { i: 0, n: S.n, z0: tpmStackTop(), back: TPM.depth, gains: TPM.pmt.map(pm => pm.gain) };
   S.srcId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // which stack this is (for the timeline)
   /* NOT PAST THE LIMIT (2026-11-19, Søren: "If you set the values to larger than the sample, it should just stop when the
