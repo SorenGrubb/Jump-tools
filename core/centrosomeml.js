@@ -51,6 +51,39 @@ UJ.centrosomeml = (function(){
     })();
     return CFG.probe;
   }
+  /* SEVERAL MODELS (2026-12-02, Søren: try the old and the newly trained model side by side before swapping).
+     configureMany([{ id, base, label }]) reads each model.json; the ones that are there can be chosen (models(),
+     choose(id)), and the choice is remembered in this browser. The first one is the default. */
+  var MODELS = [], CHOICE = "";
+  function setBase(b){
+    if (b === CFG.base) return;
+    try { if (SESSION && SESSION.release) SESSION.release(); } catch (_e){}
+    META = null; SESSION = null; LOADING = null; CFG.base = b;
+  }
+  function configureMany(list){
+    var probes = (list || []).map(function(e){
+      var b = String(e.base || ""); if (b && b.slice(-1) !== "/") b += "/";
+      return fetch(b + "model.json", { cache: "no-cache" }).then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(j){ return j && j.kind === "centrosome_finder" ? { id: e.id, base: b, label: e.label || e.id, created: j.created || "" } : null; },
+              function(){ return null; });
+    });
+    CFG.ok = false;
+    CFG.probe = Promise.all(probes).then(function(L){
+      MODELS = L.filter(Boolean);
+      var saved = ""; try { saved = localStorage.getItem("ujump_centro_model") || ""; } catch (_e){}
+      var pick = MODELS.filter(function(x){ return x.id === saved; })[0] || MODELS[0];
+      if (!pick){ CFG.ok = false; return false; }
+      CHOICE = pick.id; setBase(pick.base); CFG.ok = true; return true;
+    });
+    return CFG.probe;
+  }
+  function models(){ return MODELS.map(function(x){ return { id: x.id, label: x.label, created: x.created, chosen: x.id === CHOICE }; }); }
+  function choose(id){
+    var x = MODELS.filter(function(m){ return m.id === id; })[0]; if (!x) return false;
+    CHOICE = id; try { localStorage.setItem("ujump_centro_model", id); } catch (_e){}
+    setBase(x.base); CFG.ok = true; return true;
+  }
+  function chosen(){ return CHOICE; }
   function available(){ return !!(CFG.base && CFG.ok); }
   function whenAvailable(){ return CFG.probe || Promise.resolve(false); }
   function meta(){ return META; }
@@ -178,6 +211,7 @@ UJ.centrosomeml = (function(){
     var stride = m.output.stride, cc = m.output.cellCentre != null ? m.output.cellCentre : (stride - 1) / 2;
     var oh = Ht / stride, ow = Wt / stride;
     var heads = m.output.heads, thr = m.padThresholds || m.thresholds;
+    var keepHead = m.findHeads || heads;          // v4+ has a third map (the cilium shaft) that is not a find
     var thrMin = heads.map(function(k){ return thr[k] != null ? thr[k] : 0.7; });
     var cand = heads.map(function(){ return []; });
     var data = new Float32Array(NCH * Wt * Ht);
@@ -201,6 +235,7 @@ UJ.centrosomeml = (function(){
       var M = out[m.output.name || "maps"] || out[Object.keys(out)[0]];
       var md = M.data, pc = planes[c0];
       for (var hd = 0; hd < heads.length; hd++){
+        if (keepHead.indexOf(heads[hd]) < 0) continue;
         var off = hd * oh * ow;
         for (var yy = EDGE_CELLS; yy < oh - EDGE_CELLS; yy++) for (var xx = EDGE_CELLS; xx < ow - EDGE_CELLS; xx++){
           var v = md[off + yy * ow + xx];
@@ -233,6 +268,6 @@ UJ.centrosomeml = (function(){
     return finds;
   }
   function cancel(){ TOKEN++; }
-  return { configure: configure, available: available, whenAvailable: whenAvailable, meta: meta, find: find, cancel: cancel,
+  return { configure: configure, configureMany: configureMany, models: models, choose: choose, chosen: chosen, available: available, whenAvailable: whenAvailable, meta: meta, find: find, cancel: cancel,
            load: load, _set: function(o){ if (o.maxSide) MAX_SIDE = o.maxSide; if (o.centreStep) CENTRE_STEP = o.centreStep; } };
 })();

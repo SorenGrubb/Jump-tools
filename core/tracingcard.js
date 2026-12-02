@@ -8190,6 +8190,13 @@ function padCentSay(msg, bad){
 function padCentSync(){
   var b = document.getElementById("tracePadCent");
   if (b) b.style.display = padCentAvailable() ? "" : "none";
+  /* the model choice (2026-12-02): shown when more than one centrosome model is on the site */
+  var sel = document.getElementById("tracePadCentModel");
+  if (sel && window.UJ && UJ.centrosomeml && UJ.centrosomeml.models){
+    var L = UJ.centrosomeml.models();
+    sel.style.display = padCentAvailable() && L.length > 1 ? "" : "none";
+    sel.innerHTML = L.map(function(x){ return "<option value=\"" + x.id + "\"" + (x.chosen ? " selected" : "") + ">model " + x.label + (x.created ? " (" + x.created + ")" : "") + "</option>"; }).join("");
+  }
 }
 var PAD_CENT_NAME = { centrosome: "centrosome", cilium_base: "cilium base" };
 var PAD_CENT_ORG = { centrosome: "centriole", cilium_base: "cilium" };     // the finder's kinds as organelle reports
@@ -8271,7 +8278,7 @@ function padCentSend(q, kind, verdict, B){
        answers on that path (Coins.gs). "was" in the organelle names those checks compare with; source
        and the comment still say it came from the centrosome finder. */
     path: "ai-correction", source: "centrosome_ai", verdict: verdict, was: PAD_CENT_ORG[q.k],
-    comment: "centrosome finder said " + PAD_CENT_NAME[q.k] + " " + Math.round(q.p * 100) + "% · model trained " + (m.created || "?") };
+    comment: "centrosome finder said " + PAD_CENT_NAME[q.k] + " " + Math.round(q.p * 100) + "% · model " + (UJ.centrosomeml.chosen ? UJ.centrosomeml.chosen() || "" : "") + " trained " + (m.created || "?") };
   var sent = (typeof postReport === "function") ? postReport(payload, "Thank you — saved.") : false;
   if (!sent){ padCentSay("Not saved — sign in with Google (top right), then click it again.", true); return false; }
   padCoinAfter(sent, padCentAt(q), { kind: kind, verdict: verdict, was: PAD_CENT_ORG[q.k] });
@@ -9825,6 +9832,13 @@ function wirePad(){
     padCentSync();
     if (window.UJ && UJ.centrosomeml) UJ.centrosomeml.whenAvailable().then(padCentSync);
   }
+  const pcm = document.getElementById("tracePadCentModel");
+  if (pcm) pcm.addEventListener("change", function(){
+    if (PAD_CENT.busy){ UJ.centrosomeml.cancel(); PAD_CENT.busy = false; padCentButton(); }
+    UJ.centrosomeml.choose(pcm.value);
+    PAD_CENT.list = []; PAD_CENT_TIP = null; padCentList(); padPaint();
+    padCentSay("Now using " + pcm.options[pcm.selectedIndex].text + ". Press find centrioles again.");
+  });
   const pcil = document.getElementById("tracePadCil");
   if (pcil){
     pcil.style.display = padCilAvailable() ? "" : "none";
@@ -10552,6 +10566,7 @@ function tracingCardHtml(){
     "<!-- FIND CENTRIOLES (AI).  2026-11-25. core/centrosomeml.js: a model that looks at 11 sections at once finds",
     "     centrosomes and cilium bases within 1 um of this section; you confirm or reject each. Hidden without a model. -->",
     "<button class=\"idbtn\" id=\"tracePadCent\" style=\"display:none;flex:0 0 auto\" title=\"Searches what the pad shows, from 1 \u00b5m below this section to 1 \u00b5m above, for centrosomes (the pair of centrioles) and for the base of primary cilia, with a model that looks at 11 sections at once. It runs in your browser (about 14 MB, once). On tissue it never saw it found about 8 in 10, about 120 nm from where an expert put the mark, with fewer than one wrong find per 4 \u00b5m window. Go to each find and say what it is; your answers are saved as ordinary reports and teach the next model.\">&#127919; find centrioles (AI)</button>",
+    "<select id=\"tracePadCentModel\" style=\"display:none;flex:0 0 auto;font-size:12px\" title=\"Which centrosome model the search uses. Try both on the same cells: your answers record which model found each one, so the two can be compared.\"></select>",
     "<span class=\"hint\" id=\"tracePadCentSay\" style=\"flex:1 1 100%\"></span>",
     "<div id=\"tracePadCentList\" style=\"flex:1 1 100%;display:none;font-size:12px\"></div>",
     "<!-- TRACE A CILIUM.  2026-11-25. core/ciliumtrace.js: base + tip -> a skeleton you pin where it is wrong -> outlines. -->",
