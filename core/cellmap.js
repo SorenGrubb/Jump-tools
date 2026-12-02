@@ -16,7 +16,13 @@ UJ.cellmap = (function(){
      the column's 1,331 expert-typed neurons (minnie65_cellmap.ipynb), and every typed neuron of minnie65 with a
      published skeleton (minnie65_cellmap_all.ipynb, written in columns, its skeletons in tiles of the map so only
      the tiles in view are read). The choice is remembered in this browser. */
-  var MAPS = [{ id: "all", base: "data/cellmap/minnie65_all/", label: "All neurons" }, { id: "column", base: "data/cellmap/minnie65/", label: "The column (expert types)" }];
+  var MAPS = [{ id: "all", base: "data/cellmap/minnie65_all/", label: "All neurons" }, { id: "column", base: "data/cellmap/minnie65/", label: "The column (expert types)" },
+    /* excitatory only / inhibitory only (2026-12-02): each class mapped on its own, so the other class does not bend
+       the map -- the excitatory map then runs L2/3 -> L4 -> L5 -> L6, as in Schneider-Mizell et al. 2025 */
+    { id: "all_exc", base: "data/cellmap/minnie65_all_exc/", label: "All neurons — excitatory only" },
+    { id: "all_inh", base: "data/cellmap/minnie65_all_inh/", label: "All neurons — inhibitory only" },
+    { id: "column_exc", base: "data/cellmap/minnie65_exc/", label: "The column — excitatory only" },
+    { id: "column_inh", base: "data/cellmap/minnie65_inh/", label: "The column — inhibitory only" }];
   var SET = "all", BASE = MAPS[0].base, D = null, SH = {}, SH_P = null, SH_T = {}, SEL = [], PICK = -1, INITED = false, AVAIL = {};
   try { SET = localStorage.getItem("ujump_cellmap_set") || "all"; } catch (_e){}
   var TYPE_COL = {}, COL_COL = {};
@@ -287,7 +293,7 @@ UJ.cellmap = (function(){
       if (SET === "all" && !AVAIL.fellBack){ AVAIL.fellBack = true; SET = "column"; if ($("cmSet")) $("cmSet").value = SET;
         AVAIL.note = '<span style="color:var(--warn)">The all-neurons map is not on this site yet (run minnie65_cellmap_all.ipynb) — showing the column.</span><br>'; start(); return; }
       st.innerHTML = '<span style="color:var(--warn)">The cell map is not on this site yet: ' + esc(e.message) + '.</span> '
-        + '<span class="hint">Run ' + (SET === "all" ? "minnie65_cellmap_all.ipynb" : "minnie65_cellmap.ipynb") + ' in Colab and unzip its output into ' + esc(BASE) + '.</span>';
+        + '<span class="hint">Run ' + (/_(exc|inh)$/.test(SET) ? "make_cellmap_split.py" : SET === "all" ? "minnie65_cellmap_all.ipynb" : "minnie65_cellmap.ipynb") + ' in Colab and unzip its output into ' + esc(BASE) + '.</span>';
     });
   }
   document.addEventListener("click", function(e){

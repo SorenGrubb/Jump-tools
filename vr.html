@@ -389,7 +389,7 @@
     <button id="cmBtn" title="The neurons of the MICrONS column as skeletons, coloured by type, that can glide from their place in the brain onto a map where neurons of the same shape sit together (a UMAP of their dendrites)">Cell map</button>
     <span id="cmRow" style="display:none">
       <select id="cmSet" title="Which neurons: every typed neuron of minnie65 with a published skeleton (each a dot; skeletons for the whole column and a sample of every type), or the expert-typed column (all as skeletons)">
-        <option value="all" selected>All neurons</option><option value="column">The column (expert types)</option>
+        <option value="all" selected>All neurons</option><option value="all_exc">All neurons — excitatory only</option><option value="all_inh">All neurons — inhibitory only</option><option value="column">The column (expert types)</option><option value="column_exc">The column — excitatory only</option><option value="column_inh">The column — inhibitory only</option>
       </select>
       <button id="cmPlay" title="Move every neuron to its place on the map, or back; the deepest go last">▶ Morph to the map</button>
       <input id="cmT" type="range" min="0" max="100" value="0" style="width:120px;vertical-align:middle" title="Brain ↔ map">
@@ -9943,7 +9943,13 @@ const CM = { on: false, D: null, P: null, err: "", obj: null, dots: null, mat: n
 /* TWO MAPS (2026-11-30, Søren: "I would really like this to be a feature for all the neurons in the dataset"): every
    typed neuron of minnie65 (minnie65_cellmap_all.ipynb) -- each a dot, and the skeletons of the whole column plus a
    sample of every type, as tens of thousands of skeletons would not draw on a Quest -- or the column alone. */
-const CM_BASES = { all: "data/cellmap/minnie65_all/", column: "data/cellmap/minnie65/" };
+const CM_BASES = { all: "data/cellmap/minnie65_all/", column: "data/cellmap/minnie65/",
+  all_exc: "data/cellmap/minnie65_all_exc/", all_inh: "data/cellmap/minnie65_all_inh/", column_exc: "data/cellmap/minnie65_exc/", column_inh: "data/cellmap/minnie65_inh/" };
+/* excitatory only / inhibitory only (2026-12-02): each class mapped on its own */
+const CM_SETS = [["all", "all neurons"], ["all_exc", "all neurons, excitatory"], ["all_inh", "all neurons, inhibitory"],
+                 ["column", "the column"], ["column_exc", "the column, excitatory"], ["column_inh", "the column, inhibitory"]];
+const cmIsAll = s => /^all/.test(String(s || ""));
+const cmSetName = s => (CM_SETS.find(x => x[0] === s) || [s, s])[1];
 function cmLoad(){
   const set = CM.set;
   if (CM.cache[set]) return CM.cache[set];
@@ -9975,7 +9981,7 @@ function cmTypeColours(types){
 }
 function cmBuild(){
   const D = CM.D, C = D.cells;
-  CM.R = D.set === "all" ? 700 : 450;                    // the whole volume's map a little larger
+  CM.R = cmIsAll(D.set) ? 700 : 450;                    // the whole volume's map a little larger
   /* where the map goes: its 3D UMAP standardised, about 2 SD to CM.R, centred on the column or beside it */
   const sx = [0, 0, 0], sxx = [0, 0, 0], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   C.forEach(c => { for (let a = 0; a < 3; a++){ sx[a] += c.u3[a]; sxx[a] += c.u3[a] * c.u3[a]; lo[a] = Math.min(lo[a], c.soma[a]); hi[a] = Math.max(hi[a], c.soma[a]); } });
@@ -10036,7 +10042,7 @@ function cmBuild(){
   content.add(CM.obj);
   /* every neuron as a dot (the all-neurons map): the same move, the same easing */
   if (CM.dots){ content.remove(CM.dots); CM.dots.geometry.dispose(); CM.dots = null; }
-  if (D.set === "all"){
+  if (cmIsAll(D.set)){
     const N = C.length, dA = new Float32Array(N * 3), dB = new Float32Array(N * 3), dC = new Float32Array(N * 3), dD = new Float32Array(N), dI = new Float32Array(N);
     C.forEach((c, i) => { const m = CM.byNid.get(String(c.nid));
       dA.set(c.soma, i * 3); dB.set(m.map, i * 3); dC[i * 3] = m.col.r; dC[i * 3 + 1] = m.col.g; dC[i * 3 + 2] = m.col.b; dD[i] = m.delay; dI[i] = i; });
@@ -10129,7 +10135,7 @@ async function setCellMap(v){
     let D;
     try { D = await cmLoad(); }
     catch (e0){                                                    // no all-neurons map yet: the column's
-      if (CM.set !== "all") throw e0;
+      if (!cmIsAll(CM.set)) throw e0;
       CM.set = "column"; CM.fellBack = true; const el = document.getElementById("cmSet"); if (el) el.value = "column";
       D = await cmLoad();
     }
@@ -10138,7 +10144,7 @@ async function setCellMap(v){
     if (!CM.obj || CM.D !== D || commChanged){ CM.D = D; CM.built = cmBuild(); }
     /* said every time it is switched on (it stayed on "reading the neurons…" when switched on a second time) */
     const [n, ns] = CM.built;
-    ctxNote.textContent = "Cell map (click a neuron to pick it): " + (D.set === "all" ? n + " neurons, each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
+    ctxNote.textContent = "Cell map (click a neuron to pick it): " + (cmIsAll(D.set) ? n + " neurons" + (/_(exc|inh)$/.test(D.set) ? " (" + cmSetName(D.set) + ")" : "") + ", each a dot, with the skeletons of " + ns + " (the column and a sample of every type)" : n + " neurons of the MICrONS column, drawn as their skeletons")
       + ", coloured by type (" + D.cells.filter(c => c.commName).length + " by the community's identification). ▶ Morph moves each to its place on the map, where neurons that look alike sit together; the deepest go last."
       + (CM.fellBack ? " (The all-neurons map is not on this site yet: run minnie65_cellmap_all.ipynb.)" : "");
     if (!CM.on) return;
@@ -10320,7 +10326,7 @@ async function cmSend(){
   const payload = { type: agree ? "confirmation" : "discrepancy", timestamp: new Date().toISOString(),
     nucleusId: String(m.c.nid), rootId: String(m.c.root || ""), coord: [S[0] * 250, S[1] * 250, S[2] * 25].map(Math.round).join(","),
     identified: L[1], certainty: String(P.cert), comment: P.note || "",
-    path: "VR cell map > " + (CM.set === "all" ? "all neurons (AIBS metamodel type " : "the column (expert type ") + (m.c.micronsType || m.c.type) + ") > " + L[1],
+    path: "VR cell map > " + (cmIsAll(CM.set) ? "all neurons (AIBS metamodel type " : "the column (expert type ") + (m.c.micronsType || m.c.type) + ") > " + L[1],
     reporterName: CRED_NAME || "", reporterEmail: cmCredEmail(), credential: CRED };
   if (!agree) payload.registered = m.c.micronsType || m.c.type;
   cmSay("Sending…");
@@ -15789,7 +15795,7 @@ function menuRowsRaw(t){
     if (DS_HAS.v1){
       rows.push({ label: "Cell map (neurons by shape)", on: CM.on, act: () => setCellMap(!CM.on) });
       if (CM.on){
-        rows.push({ label: "  Map: " + (CM.set === "all" ? "all neurons" : "the column") + "  ▸", act: () => cmSetSet(CM.set === "all" ? "column" : "all") });
+        rows.push({ label: "  Map: " + cmSetName(CM.set) + "  ▸", act: () => { const i = CM_SETS.findIndex(x => x[0] === CM.set); cmSetSet(CM_SETS[(i + 1) % CM_SETS.length][0]); } });
         rows.push({ label: "  " + (CM.dir ? "■ Stop" : CM.t >= 0.5 ? "◀ Back to the brain" : "▶ Morph to the map"), act: () => cmPlay() });
         const KS = [0.07, 0.14, 0.25, 0.45], KN = ["tiny", "small", "medium", "large"], ki = Math.max(0, KS.indexOf(CM.k));
         rows.push({ label: "  On the map: " + KN[ki] + "  ▸", act: () => { const v = KS[(ki + 1) % KS.length], el = document.getElementById("cmK"); el.value = String(v); el.dispatchEvent(new Event("change")); } });
