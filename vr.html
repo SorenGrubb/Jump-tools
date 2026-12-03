@@ -13400,7 +13400,7 @@ function tpmRigBuild(){
      electron (~30-45 % of photons for GaAsP); the focusing electrode steers it onto the first dynode, ~100 V more
      positive, where it frees 3-5 more; every further dynode does the same, so 8-12 stages turn one electron into
      ~10^5-10^6, which land on the anode as a pulse of current: the signal. The gain is the high voltage across the
-     divider chain (the resistors on the side): more volts, more electrons per stage. Drawn: bursts of electrons running
+     divider chain (not drawn: Søren, 2026-12-03, "they don't help"): more volts, more electrons per stage. Drawn: bursts of electrons running
      the dynode zigzag while light arrives, more at every stage (capped so they can be seen), and rare single dark counts
      with the shutter closed. */
   const pmtTube = (base, dir, col, pm, words) => {
@@ -13410,13 +13410,16 @@ function tpmRigBuild(){
     const cath = put(new THREE.CylinderGeometry(Rt * 0.95, Rt * 0.95, 1200, 40), mat(col, { emissive: col, emissiveIntensity: 0.3, transparent: true, opacity: 0.85 }), 0, 700, 0);
     const foc = put(new THREE.TorusGeometry(Rt * 0.55, 900, 8, 32), mat("#9aa3ad"), 0, 9000, 0); foc.rotation.x = Math.PI / 2;
     const path = [new THREE.Vector3(0, 1500, 0), new THREE.Vector3(0, 9000, 0)];
-    for (let k = 0; k < 8; k++){ const y = 17000 + k * 6000, x = (k % 2 ? 1 : -1) * 5500;
-      const d = put(new THREE.BoxGeometry(8000, 1000, 10000), mat("#b4874f", { metalness: 0.7, roughness: 0.3 }), x, y, 0); d.rotation.z = (k % 2 ? 1 : -1) * 0.55;
-      path.push(new THREE.Vector3(x * 0.6, y + 700, 0)); }
+    /* curved dynodes (2026-12-03, Søren: "Aren't the dynodes curved?"): each a part of a cylinder, its hollow towards
+       the middle of the tube, tilted to catch the electrons from the stage before, so the electrons zigzag from one to the next */
+    const dynMat = mat("#c07a45", { metalness: 0.55, roughness: 0.35, side: THREE.DoubleSide });
+    for (let k = 0; k < 8; k++){ const sg = k % 2 ? 1 : -1, y = 17000 + k * 6000, rD = 5200;
+      const d = put(new THREE.CylinderGeometry(rD, rD, 10000, 28, 1, true, (sg > 0 ? Math.PI / 2 : 3 * Math.PI / 2) - 1.05, 2.1), dynMat, sg * 2600, y, 0);
+      d.rotation.x = Math.PI / 2; d.rotation.y = 0; d.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), sg * 0.45);
+      path.push(new THREE.Vector3(sg * 6300, y + 1900, 0)); }
     put(new THREE.BoxGeometry(9000, 900, 10000), mat("#d4af37", { metalness: 0.8, roughness: 0.25 }), 0, 17000 + 8 * 6000 + 2000, 0);
     path.push(new THREE.Vector3(0, 17000 + 8 * 6000 + 2600, 0));
     put(new THREE.CylinderGeometry(Rt * 1.06, Rt * 1.06, 9000, 40), mat("#1b1f24"), 0, L + 4500, 0);
-    for (let k = 0; k < 9; k++) put(new THREE.CylinderGeometry(900, 900, 4000, 12), mat("#d9c39a"), Rt + 2500, 8000 + k * 6000, 0);
     const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(160 * 3), 3)); geo.setDrawRange(0, 0);
     const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: "#a8e1ff", size: 2200, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
     pts.frustumCulled = false; g.add(pts);
