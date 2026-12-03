@@ -2564,11 +2564,37 @@ function loadBjumpRootIdPanel(nid){
       if(postReport({type:"remove_root_id",timestamp:new Date().toISOString(),nucleusId:nid,rootId:b.dataset.rid},"Removed.")){window.__bridOpen=true;setTimeout(()=>loadBjumpRootIdPanel(nid),1500);}
     }));
     const pb=el.querySelector("#bridPropose");
-    if(pb)pb.addEventListener("click",()=>{
-      const v=((el.querySelector("#bridInput")||{}).value||"").trim();
-      if(!/^\d{5,}$/.test(v)){alert("Enter a numeric segment ID (the long segment ID from Neuroglancer).");return;}
-      if(postReport({type:"propose_root_id",timestamp:new Date().toISOString(),nucleusId:nid,rootId:v,segType:qualifyingType},"Proposed — thank you.")){window.__bridOpen=true;setTimeout(()=>loadBjumpRootIdPanel(nid),1500);}
+    if(pb)pb.addEventListener("click",async()=>{
+      /* SEVERAL AT ONCE (2026-12-03, Søren: "You should be able to paste more than one rootID of the same dataset at
+         the time"): every number of 5+ digits in the box -- commas, spaces or new lines between them -- is proposed
+         with the chosen segmentation, one after another; IDs already proposed for this cell are skipped. */
+      const raw=((el.querySelector("#bridInput")||{}).value||"");
+      const stv=qualifyingType;
+      const had=new Set((typeof list!=="undefined"&&list?list:[]).map(function(x){return String(x.rootId);}));
+      const all=Array.from(new Set(raw.match(/\d{5,}/g)||[]));
+      const ids=all.filter(function(v){return !had.has(v);});
+      if(!all.length){alert("Enter one or more numeric IDs (the long segment or nucleus IDs from Neuroglancer), separated by commas, spaces or new lines.");return;}
+      if(!ids.length){alert(all.length>1?"All of these are already proposed for this cell.":"This ID is already proposed for this cell.");return;}
+      if(ids.length>30&&!confirm("Propose "+ids.length+" IDs for this cell?"))return;
+      if(typeof forgetCachedNoFor==="function")ids.forEach(function(v){try{forgetCachedNoFor(v);}catch(_e){}});
+      pb.disabled=true;const was=pb.textContent;let sent=0;
+      try{
+        for(let k=0;k<ids.length;k++){
+          if(ids.length>1)pb.textContent="Proposing "+(k+1)+"/"+ids.length+"…";
+          const p=postReport({type:"propose_root_id",timestamp:new Date().toISOString(),nucleusId:nid,rootId:ids[k],segType:stv},
+            ids.length>1?("Proposed "+(k+1)+" of "+ids.length+(all.length>ids.length?" ("+(all.length-ids.length)+" already there)":"")+" — thank you."):"Proposed — thank you.");
+          if(!p)break;                        // not signed in: postReport has said so
+          try{const r=await p;if(!r||r.ok||r.queued)sent++;}catch(_e){}
+        }
+      }finally{pb.disabled=false;pb.textContent=was;}
+      if(sent){const inp=el.querySelector("#bridInput");if(inp)inp.value="";
+        window.__bridOpen=true;setTimeout(()=>loadBjumpRootIdPanel(nid),1500);}
     });
+    { const inp=el.querySelector("#bridInput");      // several lines pasted: commas between them, not one long number
+      if(inp)inp.addEventListener("paste",function(e){const t=(e.clipboardData||window.clipboardData).getData("text")||"";
+        if(!/[\r\n]/.test(t))return;e.preventDefault();const ins=t.trim().replace(/\s*[\r\n]+\s*/g,", ");
+        const a=inp.selectionStart||0,b=inp.selectionEnd||0;inp.value=inp.value.slice(0,a)+ins+inp.value.slice(b);inp.selectionStart=inp.selectionEnd=a+ins.length;});
+      if(inp)inp.placeholder="one or more IDs (commas, spaces or new lines)"; }
     if(window.__bridOpen)setOpen(true);
   };
   fetch(REPORT_ENDPOINT+"?rootIds="+encodeURIComponent(nid)+"&ds="+encodeURIComponent(UJ.cfg.backend.ds))
