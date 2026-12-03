@@ -13239,11 +13239,20 @@ function tpmObjective(){
   const rBody = Math.max(rFront + 1500, 9000 + 9000 * Math.min(1.1, o.na) + (o.mag < 6 ? 8000 : 0));
   const L = Math.max(45000 + (o.mag < 6 ? 30000 : 0), WDu + 30000);     // parfocal 45 mm (the mesoscope's and long-WD objectives are bigger)
   const nose = Math.max(th + 0.1, 0.32), noseLen = Math.min((rBody - rFront) / Math.tan(nose), L - WDu - 12000);
-  const top = L - WDu, thr = rBody > 16500 ? 16000 : 10160; TPM.objTop = top; TPM.objR = rBody;
-  const pts = [[1, 0], [rFront, 0], [rFront + 250, 250], [rBody, noseLen], [rBody, top - 7000], [thr, top - 7000], [thr, top], [1, top]].map(([r, y]) => new THREE.Vector2(r, y));
+  const top = L - WDu, thr = rBody > 16500 ? 16000 : 10160; TPM.objTop = top; TPM.objR = rBody; TPM.objThr = thr;
+  /* THE BACK APERTURE (2026-12-03, Søren: "There should be a hole or a lens or something at the objective mount where
+     the light goes in"): the top is open, with the back lens at the bottom of a short recess inside the thread. Its
+     radius is the back aperture's, NA x f with f = 180 mm / magnification (Olympus; others use 165-200 mm), kept inside
+     the thread's rim. */
+  const rBA = Math.max(2500, Math.min(thr - 1200, o.na * 180000 / o.mag)), dBA = 3500;
+  const pts = [[1, 0], [rFront, 0], [rFront + 250, 250], [rBody, noseLen], [rBody, top - 7000], [thr, top - 7000], [thr, top], [rBA + 600, top], [rBA, top - 400], [rBA, top - dBA], [1, top - dBA]].map(([r, y]) => new THREE.Vector2(r, y));
   const grp = new THREE.Group();
   const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), new THREE.MeshStandardMaterial({ color: "#c9ccd3", metalness: 0.65, roughness: 0.32, transparent: true, opacity: 0.9 }));
   grp.add(body);
+  { const bl = new THREE.Mesh(new THREE.CylinderGeometry(rBA - 80, rBA - 80, 400, 48), new THREE.MeshStandardMaterial({ color: "#8fc8ff", metalness: 0.3, roughness: 0.03, transparent: true, opacity: 0.85, emissive: "#1d4a7a", emissiveIntensity: 0.5 }));
+    bl.position.y = top - dBA + 230; bl.renderOrder = 3; grp.add(bl);                       // the back lens
+    const rr = new THREE.Mesh(new THREE.TorusGeometry(rBA - 60, 160, 8, 48), new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.6, roughness: 0.4 }));
+    rr.rotation.x = Math.PI / 2; rr.position.y = top - dBA + 420; grp.add(rr); }
   /* THE FRONT LENS (2026-11-20, Søren: "the objectives don't have lenses ... I know they are flat lenses, as seen from
      the outside"): a flat glass disc in the tip, its dark rim around it -- it was a faint circle lost under the water */
   { const gl = new THREE.MeshStandardMaterial({ color: "#8fc8ff", metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.8, emissive: "#1d4a7a", emissiveIntensity: 0.45 });
@@ -13331,50 +13340,116 @@ function tpmRigBuild(){
   const beam = (pts, c, r) => { for (let i = 1; i < pts.length; i++){ const a = new THREE.Vector3(...pts[i - 1]), b = new THREE.Vector3(...pts[i]), L = a.distanceTo(b); if (L < 1) continue;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 12), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85 })); m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); grp.add(m); } };
   const lab = (t, x, y, z) => { if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const h = 11000; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(x, y, z); grp.add(sp); } catch (e){} };
-  /* the objective's mount */
-  cyl(Math.max(24000, (TPM.objR || 20000) + 4000), 9000, "#3a3f47", 0, T + 4500, 0);
+  /* the objective's mount: a ring with a threaded hole the size of the objective's thread, so its back lens shows and
+     the laser visibly goes in through it (2026-12-03) */
+  { const Ro = Math.max(24000, (TPM.objR || 20000) + 4000), ri = (TPM.objThr || 10160) + 250;
+    const prof = [[ri, 0], [Ro, 0], [Ro, 9000], [ri, 9000], [ri, 0]].map(([r, y]) => new THREE.Vector2(r, y));
+    const m = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), mat("#3a3f47", { side: THREE.DoubleSide })); m.position.set(0, T, 0); grp.add(m);
+    for (let k = 0; k < 6; k++){ const t = new THREE.Mesh(new THREE.TorusGeometry(ri, 140, 6, 48), mat("#9aa3ad", { metalness: 0.8, roughness: 0.3 })); t.rotation.x = Math.PI / 2; t.position.set(0, T + 1200 + k * 1300, 0); grp.add(t); } }
   /* the excitation path, straight up from the objective */
-  const yD = T + 45000, yT = T + 110000, yS = T + 200000, yM = T + 265000;
+  const yD = T + 45000, yT = T + 110000, yS = T + 200000, yM = T + 265000, zL = 14000;   // zL: the laser line, beside the scan head (2026-12-03)
   plate(42000, 0, yD, 0, Math.PI / 4, "#ffe9a0"); lab("Primary dichroic", -60000, yD, 0);
   lens(26000, 0, yT, 0); lab("Tube lens", -55000, yT, 0);
   lens(20000, 0, yS, 0); lab("Scan lens", -55000, yS, 0);
-  box(60000, 50000, 60000, "#2d333b", 0, yM, 0); plate(18000, 0, yM, 0, -Math.PI / 4, "#d8dde5"); lab("Scan mirrors (resonant + galvo)", 0, yM + 45000, 0);
+  /* THE SCAN MIRRORS, OPENED UP (2026-12-03, Søren: "show in more details how the galvo/resonance scanner works, now it
+     is just a black box"): two small mirrors close together, each on its own motor. The first (fast, x) is the resonant
+     mirror: a mirror on a torsion spring driven at its resonance, 8 kHz -- it swings sinusoidally, cannot stop or be
+     pointed, and so sweeps whole lines. The second (slow, y) is a galvanometer: a mirror on a motor shaft that turns to
+     any angle it is told, stepping one line per sweep and flying back at the end of the frame. In galvo-galvo mode both
+     are galvos (slower, but the beam can be parked or sent along any path). Mirrors ~2x real size; the resonant swing is
+     slowed so it can be followed (with slow motion on, both follow the raster exactly). */
+  box(60000, 50000, 60000, "#8b949e", 0, yM, 0, { transparent: true, opacity: 0.08, depthWrite: false });
+  { const e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(60000, 50000, 60000)), new THREE.LineBasicMaterial({ color: "#8b949e", transparent: true, opacity: 0.6 })); e.position.set(0, yM, 0); grp.add(e); }
+  const mirror = (pos, dIn, dOut, r, col) => {
+    const n = dOut.clone().sub(dIn).normalize(), axis = new THREE.Vector3().crossVectors(dIn, dOut).normalize(), up = new THREE.Vector3(0, 1, 0);
+    const g = new THREE.Group(); g.position.copy(pos); grp.add(g);
+    const holder = new THREE.Group(); g.add(holder);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 500, 40), mat("#e8eef7", { metalness: 0.35, roughness: 0.15, emissive: "#4a5260", emissiveIntensity: 0.7 })); disc.quaternion.setFromUnitVectors(up, n); holder.add(disc);
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.04, 700, 40), mat("#6e7681")); back.quaternion.copy(disc.quaternion); back.position.copy(n).multiplyScalar(-600); holder.add(back);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(600, 600, r * 2.2, 12), mat("#9aa3ad")); shaft.quaternion.setFromUnitVectors(up, axis); shaft.position.copy(n).multiplyScalar(-1500); holder.add(shaft);
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r * 0.7, r * 2.4, 32), mat(col)); motor.quaternion.copy(shaft.quaternion); motor.position.copy(axis).multiplyScalar(r * 2.3); g.add(motor);
+    return { holder, axis };
+  };
+  const dMid = new THREE.Vector3(1, 0, -1).normalize();
+  TPM.rigAnim = { m1: mirror(new THREE.Vector3(-14000, yM, zL), new THREE.Vector3(1, 0, 0), dMid, 5000, TPM.scanner === "galvo" ? "#3b4a63" : "#7a5230"),
+                  m2: mirror(new THREE.Vector3(0, yM, 0), dMid, new THREE.Vector3(0, -1, 0), 6000, "#3b4a63"), pmts: [] };
+  lab(TPM.scanner === "galvo" ? "Scan mirrors (galvo + galvo)" : "Scan mirrors (resonant + galvo)", 0, yM + 45000, 0);
+  lab(TPM.scanner === "galvo" ? "x: galvo mirror — turns to any angle" : "x: resonant mirror — swings at 8 kHz (shown slowed)", -14000, yM + 31000, zL + 22000);
+  lab("y: galvo mirror — one step per line", 30000, yM - 31000, -18000);
   /* sideways to the laser */
-  cyl(14000, 80000, "#59606b", -95000, yM, 0, "x"); lab("Beam expander", -95000, yM + 26000, 0);
+  cyl(14000, 80000, "#59606b", -95000, yM, zL, "x"); lab("Beam expander", -95000, yM + 26000, zL);
   /* WHERE THE LIGHT GOES WITH THE LASER OFF (2026-11-19, Søren: "If the laser is off, where is it dumped? Is there a
      shutter somewhere?"): a Ti:sapphire (or OPA) runs all day; the Pockels cell turns the beam's polarisation and the
-     polarising beam splitter after it sends the unwanted part sideways into a beam dump -- all of it with the laser
-     "off", the unused power while imaging -- and a mechanical shutter closes the path as well. An LED is simply
+     polarising beam splitter after it sends the unwanted part sideways into a beam dump -- nearly all of it when not
+     acquiring, the unused power while imaging -- and a mechanical shutter stops what still leaks through. "Laser off"
+     here means no light at all (2026-12-03). An LED is simply
      switched off. */
   if (M.nph > 1){
-    box(50000, 40000, 40000, "#1f6feb", -220000, yM, 0); lab("Pockels cell", -220000, yM + 34000, 0);
-    box(16000, 16000, 16000, "#d8e6ff", -170000, yM, 0, { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }); lab("Polarising beam splitter", -170000, yM - 30000, 0);
-    box(22000, 22000, 22000, "#0d0d0d", -170000, yM, -62000); lab("Beam dump", -170000, yM + 24000, -62000);
-    box(2500, 26000, 26000, "#c9a227", -140000, yM + (tpmShutter() ? 24000 : 0), 0); lab(tpmShutter() ? "Shutter (open)" : TPM.laserOn ? "Shutter (closed: not acquiring)" : "Shutter (closed)", -140000, yM + 52000, 0);
+    box(50000, 40000, 40000, "#1f6feb", -220000, yM, zL); lab("Pockels cell", -220000, yM + 34000, zL);
+    box(16000, 16000, 16000, "#d8e6ff", -170000, yM, zL, { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }); lab("Polarising beam splitter", -170000, yM - 30000, zL);
+    box(22000, 22000, 22000, "#0d0d0d", -170000, yM, zL - 62000); lab("Beam dump", -170000, yM + 24000, zL - 62000);
+    box(2500, 26000, 26000, "#c9a227", -140000, yM + (tpmShutter() ? 24000 : 0), zL); lab(tpmShutter() ? "Shutter (open)" : TPM.laserOn ? "Shutter (closed: not acquiring)" : "Shutter (closed)", -140000, yM + 52000, zL);
   }
-  box(300000, 120000, 160000, "#2b3a55", -420000, yM, 0); lab(M.nph === 3 ? "OPA laser (" + TPM.lam["3p"] + " nm)" : M.nph === 2 ? "Ti:sapphire laser (" + TPM.lam["2p"] + " nm)" : "LED (" + TPM.lam["1p"] + " nm)", -420000, yM + 85000, 0);
+  box(300000, 120000, 160000, "#2b3a55", -420000, yM, zL); lab(M.nph === 3 ? "OPA laser (" + TPM.lam["3p"] + " nm)" : M.nph === 2 ? "Ti:sapphire laser (" + TPM.lam["2p"] + " nm)" : "LED (" + TPM.lam["1p"] + " nm)", -420000, yM + 85000, zL);
   /* the detection side */
   const xC = 70000, xI = 105000, xS = 150000;
   lens(18000, xC, yD, 0, "x"); lab("Collection lens", xC, yD - 32000, 0);
   cyl(17000, 3000, "#8a3b2a", xI, yD, 0, "x", { transparent: true, opacity: 0.8 }); lab(M.nph > 1 ? "IR-block filter (stops the leaking laser)" : "Blocking filter (stops the leaking excitation)", xI, yD + 30000, 0);
   plate(30000, xS, yD, 0, Math.PI / 4, "#fff3a0"); lab("565 nm dichroic", xS + 10000, yD - 34000, 0);
-  box(40000, 80000, 40000, "#1b1f24", xS, yD + 75000, 0); cyl(12000, 3000, "#3dff6a", xS, yD + 34000, 0, null, { emissive: "#1a6a2a" }); lab("Green PMT", xS, yD + 128000, 0);
-  box(80000, 40000, 40000, "#1b1f24", xS + 75000, yD, 0); cyl(12000, 3000, "#ff4f6a", xS + 34000, yD, 0, "x", { emissive: "#6a1a2a" }); lab("Red PMT", xS + 75000, yD + 34000, 0);
+  /* THE PMTs, OPENED UP (2026-12-03): a glass tube under vacuum. A photon that reaches the photocathode knocks out an
+     electron (~30-45 % of photons for GaAsP); the focusing electrode steers it onto the first dynode, ~100 V more
+     positive, where it frees 3-5 more; every further dynode does the same, so 8-12 stages turn one electron into
+     ~10^5-10^6, which land on the anode as a pulse of current: the signal. The gain is the high voltage across the
+     divider chain (the resistors on the side): more volts, more electrons per stage. Drawn: bursts of electrons running
+     the dynode zigzag while light arrives, more at every stage (capped so they can be seen), and rare single dark counts
+     with the shutter closed. */
+  const pmtTube = (base, dir, col, pm, words) => {
+    const g = new THREE.Group(); g.position.copy(base); g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); grp.add(g);
+    const L = 80000, Rt = 15000, put = (gm, m, x, y, z) => { const o = new THREE.Mesh(gm, m); o.position.set(x, y, z); g.add(o); return o; };
+    put(new THREE.CylinderGeometry(Rt, Rt, L, 40, 1, true), new THREE.MeshStandardMaterial({ color: "#cfe8ff", transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide }), 0, L / 2, 0);
+    const cath = put(new THREE.CylinderGeometry(Rt * 0.95, Rt * 0.95, 1200, 40), mat(col, { emissive: col, emissiveIntensity: 0.3, transparent: true, opacity: 0.85 }), 0, 700, 0);
+    const foc = put(new THREE.TorusGeometry(Rt * 0.55, 900, 8, 32), mat("#9aa3ad"), 0, 9000, 0); foc.rotation.x = Math.PI / 2;
+    const path = [new THREE.Vector3(0, 1500, 0), new THREE.Vector3(0, 9000, 0)];
+    for (let k = 0; k < 8; k++){ const y = 17000 + k * 6000, x = (k % 2 ? 1 : -1) * 5500;
+      const d = put(new THREE.BoxGeometry(8000, 1000, 10000), mat("#b4874f", { metalness: 0.7, roughness: 0.3 }), x, y, 0); d.rotation.z = (k % 2 ? 1 : -1) * 0.55;
+      path.push(new THREE.Vector3(x * 0.6, y + 700, 0)); }
+    put(new THREE.BoxGeometry(9000, 900, 10000), mat("#d4af37", { metalness: 0.8, roughness: 0.25 }), 0, 17000 + 8 * 6000 + 2000, 0);
+    path.push(new THREE.Vector3(0, 17000 + 8 * 6000 + 2600, 0));
+    put(new THREE.CylinderGeometry(Rt * 1.06, Rt * 1.06, 9000, 40), mat("#1b1f24"), 0, L + 4500, 0);
+    for (let k = 0; k < 9; k++) put(new THREE.CylinderGeometry(900, 900, 4000, 12), mat("#d9c39a"), Rt + 2500, 8000 + k * 6000, 0);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(160 * 3), 3)); geo.setDrawRange(0, 0);
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: "#a8e1ff", size: 2200, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+    pts.frustumCulled = false; g.add(pts);
+    if (words) [["Photocathode: photon → electron", 2000], ["Dynodes: each frees 3–5 electrons", 38000], ["Anode: the pulse = the signal", 68000]]
+      .forEach(([t, y]) => { const q = new THREE.Vector3(Rt + 30000, y, 0).applyQuaternion(g.quaternion).add(base); lab(t, q.x, q.y, q.z); });
+    TPM.rigAnim.pmts.push({ geo, path, pm, cath, bursts: [], acc: 0, max: 160 });
+  };
+  pmtTube(new THREE.Vector3(xS, yD + 34000, 0), new THREE.Vector3(0, 1, 0), "#3dff6a", TPM.pmt[0], true); lab("Green PMT", xS, yD + 128000, 0);
+  pmtTube(new THREE.Vector3(xS + 34000, yD, 0), new THREE.Vector3(1, 0, 0), "#ff4f6a", TPM.pmt[1], false); lab("Red PMT", xS + 75000, yD + 34000, 0);
   /* the light */
   /* infrared is invisible: drawn in the mode's magenta, not red, so it is not mistaken for the red fluorescence */
   const ex = M.col;
   if (M.nph > 1){
-    beam([[-170000, yM, 0], [-170000, yM, -51000]], ex, tpmShutter() ? 700 : 1800);      // into the dump: everything when off
+    /* (2026-12-03, Søren: "When the laser is off, there is only a laser signal going to the beam dump... that does not
+       make sense. When the shutter is on, does everything go to the beam dump? or is there something that is stopped by
+       the shutter?") Laser off: no light anywhere. Laser on, not acquiring: the Pockels cell is turned to its minimum,
+       so the beam splitter sends nearly all of it into the dump -- but a Pockels cell never blocks completely, and the
+       little that leaks through is what the closed shutter stops. Acquiring: the shutter is open, the Pockels cell
+       passes the power set for imaging and the rest still goes into the dump. */
+    if (TPM.laserOn){
+      beam([[-170000, yM, zL], [-170000, yM, zL - 51000]], ex, tpmShutter() ? 700 : 1800);
+      if (!tpmShutter()) beam([[-170000, yM, zL], [-141400, yM, zL]], ex, 220);          // the leak, stopped by the shutter
+    }
   }
   /* the excitation beam's shape: ~1 mm from the laser; the beam expander (two lenses, f 10 and 30 mm, 40 mm apart) makes
      it 3× wider; the scan lens (f 30 mm) brings it to a focus and the tube lens (f 60 mm) makes it parallel again, 2×
      wider still, to fill the objective's back aperture; the objective then narrows it onto its front lens (and below
      that, the cone to the focus) */
-  { const sM = 270000, sS = sM + (yM - yS), sT = sM + (yM - yT), sB = sM + (yM - T), rF = Math.max(800, (TPM.obj.wd * 1000) * Math.tan(tpmTheta()) + 700) * 0.9;
+  { const sM = 256000 + Math.SQRT2 * 14000, sS = sM + (yM - yS), sT = sM + (yM - yT), sB = sM + (yM - T), rF = Math.max(800, (TPM.obj.wd * 1000) * Math.tan(tpmTheta()) + 700) * 0.9;
     const lz = [{ s: 140000, f: 10000 }, { s: 180000, f: 30000 }, { s: sS, f: 30000 }, { s: sT, f: 60000 }];
-    const pre = beamEnvelope([[-270000, yM, 0], [0, yM, 0], [0, 0, 0]], lz, [1000, 1000], null, ex, { sEnd: sB });
+    const pre = beamEnvelope([[-270000, yM, zL], [-14000, yM, zL], [0, yM, 0], [0, 0, 0]], lz, [1000, 1000], null, ex, { sEnd: sB });
     const hB = pre.at(sB)[0], obj = hB > rF ? [{ s: sB, f: T * hB / (hB - rF) }] : [];
-    const env = beamEnvelope([[-270000, yM, 0], [0, yM, 0], [0, 0, 0]], lz.concat(obj), [1000, 1000], null, ex, { sEnd: M.nph > 1 && !tpmShutter() ? 100000 : undefined, op: 0.45 });
+    const env = beamEnvelope([[-270000, yM, zL], [-14000, yM, zL], [0, yM, 0], [0, 0, 0]], lz.concat(obj), [1000, 1000], null, ex, { sEnd: M.nph > 1 && !tpmShutter() ? 100000 : undefined, op: 0.45 });
     if ((M.nph > 1 && TPM.laserOn) || tpmShutter()) grp.add(env.mesh); }
   /* the fluorescence: green (GCaMP) and red (the plasma dye) travel together up the objective and through the collection
      lens and IR-block filter, side by side here, until the 565 nm dichroic sends green up and lets red through */
@@ -13397,6 +13472,35 @@ function tpmRigBuild(){
   return grp;
 }
 /* fly out to see the rig (the mouse comes on with it), or back to the cells */
+/* the mirrors swing and the electrons run (2026-12-03), every drawn frame while the rig is shown */
+function tpmRigAnim(dt){
+  const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
+  const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
+  let a1 = 0, a2 = 0;
+  if (run){
+    if (TPM.scanner === "galvo"){ const u = (p * TPM.px) % 1; a1 = (u * 2 - 1) * 0.12; a2 = (p * 2 - 1) * 0.12; }    // both galvos: a sawtooth each
+    else { const ph = TPM.slow ? Math.PI * p * TPM.px : 2 * Math.PI * 2 * now; a1 = 0.12 * Math.sin(ph); a2 = (p * 2 - 1) * 0.12; }   // resonant: a sine; galvo: one step a line
+  }
+  A.m1.holder.quaternion.setFromAxisAngle(A.m1.axis, a1); A.m2.holder.quaternion.setFromAxisAngle(A.m2.axis, a2);
+  for (const P of A.pmts){
+    const on = !!(P.pm && P.pm.on), gain = P.pm ? P.pm.gain : 0.5;
+    P.acc += dt * (on ? (run ? 1.8 : 0.12) * (0.5 + gain) : 0);
+    while (P.acc > 1){ P.acc -= 1; if (P.bursts.length < 4) P.bursts.push({ u: 0, seed: Math.random() * 1000 }); }
+    for (const b of P.bursts) b.u += dt / 1.4;
+    P.bursts = P.bursts.filter(b => b.u < 1);
+    const pos = P.geo.attributes.position.array, L = P.path.length - 1; let n = 0;
+    for (const b of P.bursts){
+      const sv = b.u * L, k = Math.min(L - 1, Math.floor(sv)), f = sv - k, a = P.path[k], c = P.path[k + 1];
+      const m = k < 2 ? 1 : Math.min(24, Math.round(Math.pow(1.6 + 2 * gain, k - 1)));
+      for (let j = 0; j < m && n < P.max; j++){
+        const h1 = Math.sin(b.seed + j * 12.9898) * 43758.5453, r1 = h1 - Math.floor(h1), h2 = Math.sin(b.seed + j * 78.233) * 12543.2, r2 = h2 - Math.floor(h2), sp = Math.min(1, k / 2);
+        pos[n * 3] = a.x + (c.x - a.x) * f + (r1 - 0.5) * 2400 * sp; pos[n * 3 + 1] = a.y + (c.y - a.y) * f + (r2 - 0.5) * 1600 * sp; pos[n * 3 + 2] = a.z + (c.z - a.z) * f + (r1 * r2 - 0.25) * 2400 * sp; n++;
+      }
+    }
+    P.geo.setDrawRange(0, n); P.geo.attributes.position.needsUpdate = true;
+    if (P.cath) P.cath.material.emissiveIntensity = on && run ? 0.6 + 0.4 * Math.sin(now * 9) : 0.25;
+  }
+}
 function tpmViewRig(back){
   const go = async () => {
     if (!MOUSE.on) await setMouse(true);
@@ -13439,7 +13543,7 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
@@ -13582,6 +13686,7 @@ function tpmFrame(dt){
   if (TPM.depth > tpmMaxDepth()) TPM.depth = tpmMaxDepth();
   if (TPM.depth < tpmMinDepth()) TPM.depth = tpmMinDepth();
   tpm3dBuild();
+  try { tpmRigAnim(dt); } catch (e){}
   const now = performance.now() / 1000, VR = renderer.xr.isPresenting;
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
