@@ -329,6 +329,7 @@
       <option value="0.55">See-through: strong (55 %)</option>
     </select>
     <button id="resetBtn" title="Put the collection back in front of you">Reset view</button>
+    <button id="gyroBtn" style="display:none" title="Turn the phone to look around, as if the screen were a window into the scene. Drag with a finger to orbit as usual.">📱 Move to look</button>
     <select id="orbitSel" title="What a drag turns you around: the picked cell (its nucleus; the whole collection when none is picked), or your own eye, to look around from where you are">
       <option value="cell">Orbit: around the picked cell</option>
       <option value="self">Orbit: around me (look around)</option>
@@ -1123,7 +1124,7 @@
 
   /* The tabs: rows of ids; "#id" moves that whole element as one row. */
   const TABS = [
-    ["view", "eye", "View", [["detail"], ["nucBtn", "skelBtn", "aisBtn", "glassBtn", "scaleBtn", "resetBtn"], ["glassOthers", "glassClear", "glassLvl"], ["colourSel"], ["#lookRow"]]],
+    ["view", "eye", "View", [["detail"], ["nucBtn", "skelBtn", "aisBtn", "glassBtn", "scaleBtn", "resetBtn", "gyroBtn"], ["glassOthers", "glassClear", "glassLvl"], ["colourSel"], ["#lookRow"]]],
     ["map", "map", "Map", [["layerBtn", "areaBtn", "rboxBtn"], ["mouseBtn", "winBtn", "mouseFly"], ["tpmBtn"], ["#menRow"], ["layerScope"], ["v1Sel"], ["cmBtn"], ["#cmRow"], ["vascSel"], ["#vpartRow"], ["#mapRbcRow"], ["#mapWbcRow"], ["pvsSel"], ["#pvsWRow"], ["#mapCsfRow"], ["vcolSel"], ["#vcolKey"], ["skelSel"], ["capSel"], ["#skelGroups"]]],
     ["struct", "cube", "Objects", [["trcBtn", "trcType", "trcKind", "trcAdd"], ["orgBtn", "orgKind"], ["#ctRow"], ["#cnBox"], ["#ptsRow"], ["cvecBtn", "lvecBtn", "vecType", "vecCol"], ["nbBtn"]]],
     ["act", "bolt", "Activity", [["stimBtn", "stimMode"], ["stimGain"], ["stimHid"], ["plotBtn", "elecBtn", "elecClr", "stimReset"], ["#plShow"], ["synClr", "traceCsv"], ["patchBtn", "puffBtn"], ["#patchBox"], ["#puffBox"], ["caBtn", "caReset"], ["#caBox"], ["raBtn", "raPlay"], ["#raBox"], ["nvBtn"], ["#nvBox"], ["slBtn"], ["#slBox"], ["lfpBtn", "lfpPlace"], ["#lfpBox"], ["csdBtn", "csdDir"], ["#csdBox"], ["stkBtn", "stkPlace"], ["#stkBox"], ["#physBox"], ["#imgBox"], ["sndBtn", "hapBtn"], ["#sndBodyRow"], ["#drugRow"], ["#caveRow"]]],
@@ -1809,6 +1810,46 @@ function resetStage(){
   USER_MOVED = false;
 }
 function resetCamera(){ controls.target.copy(HOME); camera.position.set(0, 1.45, 0.25); controls.update(); }
+/* MOVE THE PHONE TO LOOK (2026-12-03, Søren: "if you move your mobile device around, the view moves, so that it feels
+   immersive when on a mobile device"): the phone's orientation (deviceorientation, turned into a camera rotation as
+   three.js' DeviceOrientationControls did) is taken relative to how it was held when switched on, applied to the view
+   at that moment, and the orbit target is put in that direction at the same distance -- so the camera stays put and
+   looks where the phone points. A finger drag orbits as usual and the phone carries on from there; so does any other
+   camera move (fly-to, Reset view, the timeline). */
+const GYRO = { on: false, q0: null, last: null, base: null, dist: 1, drag: false, aim: null };
+function gyroQ(e){
+  const d = Math.PI / 180, q = new THREE.Quaternion().setFromEuler(new THREE.Euler((e.beta || 0) * d, (e.alpha || 0) * d, -(e.gamma || 0) * d, "YXZ"));
+  q.multiply(new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)));             // the camera looks out of the back of the phone
+  const so = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * d;
+  return q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -so));   // portrait or landscape
+}
+function gyroRebase(){ GYRO.q0 = GYRO.last ? GYRO.last.clone() : null; GYRO.base = camera.quaternion.clone(); GYRO.dist = Math.max(1e-4, camera.position.distanceTo(controls.target)); GYRO.aim = null; }
+window.addEventListener("deviceorientation", e => { if (!GYRO.on || e.alpha == null) return; GYRO.last = gyroQ(e); if (!GYRO.q0) gyroRebase(); });
+controls.addEventListener("start", () => { GYRO.drag = true; });
+controls.addEventListener("end", () => { GYRO.drag = false; if (GYRO.on) gyroRebase(); });
+function gyroFrame(){
+  if (!GYRO.on || GYRO.drag || !GYRO.q0 || !GYRO.last || renderer.xr.isPresenting) return;
+  const now = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  if (GYRO.aim && now.angleTo(GYRO.aim) > 0.15){ gyroRebase(); return; }            // something else moved the camera: go on from there
+  const q = GYRO.base.clone().multiply(GYRO.q0.clone().invert().multiply(GYRO.last));
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+  controls.target.copy(camera.position).addScaledVector(fwd, GYRO.dist); GYRO.aim = fwd;
+}
+{ const gb = document.getElementById("gyroBtn");
+  const can = typeof DeviceOrientationEvent !== "undefined" && window.matchMedia && matchMedia("(pointer: coarse)").matches;
+  if (gb && can){
+    gb.style.display = "";
+    gb.addEventListener("click", async () => {
+      if (!GYRO.on && typeof DeviceOrientationEvent.requestPermission === "function"){      // iPhone / iPad
+        try { if (await DeviceOrientationEvent.requestPermission() !== "granted"){ alert("Motion access was not allowed, so the phone cannot turn the view. It can be allowed again in the browser's settings for this site."); return; } }
+        catch (e){ alert("Motion access could not be asked for: " + e.message); return; }
+      }
+      GYRO.on = !GYRO.on; GYRO.q0 = null; GYRO.last = null; GYRO.aim = null;
+      gb.classList.toggle("on", GYRO.on);
+      gb.textContent = GYRO.on ? "📱 Moving to look" : "📱 Move to look";
+    });
+  }
+}
 
 /* ── loading ──────────────────────────────────────────────────────────────── */
 const listEl = document.getElementById("list");
@@ -13497,6 +13538,7 @@ function tpmRigBuild(){
     const pre = beamEnvelope([[-270000, yM, zL], [-14000, yM, zL], [0, yM, 0], [0, 0, 0]], lz, [1000, 1000], null, ex, { sEnd: sB });
     const hB = pre.at(sB)[0], obj = hB > rF ? [{ s: sB, f: T * hB / (hB - rF) }] : [];
     const env = beamEnvelope([[-270000, yM, zL], [-14000, yM, zL], [0, yM, 0], [0, 0, 0]], lz.concat(obj), [1000, 1000], null, ex, { sEnd: M.nph > 1 && !tpmShutter() ? 100000 : undefined, op: 0.45 });
+    if (TPM.rigAnim){ env.mesh.frustumCulled = false; TPM.rigAnim.env = { mesh: env.mesh, base: env.mesh.geometry.attributes.position.array.slice(), moved: true }; }   // moved with the scan (2026-12-03)
     if ((M.nph > 1 && TPM.laserOn) || tpmShutter()) grp.add(env.mesh); }
   /* the fluorescence: green (GCaMP) and red (the plasma dye) travel together up the objective and through the collection
      lens and IR-block filter, side by side here, until the 565 nm dichroic sends green up and lets red through */
@@ -13531,18 +13573,8 @@ function tpmRigBuild(){
     { const rim = new THREE.Mesh(new THREE.TorusGeometry(rBA, 300, 8, 64), new THREE.MeshBasicMaterial({ color: "#ffe9a0" })); rim.rotation.x = Math.PI / 2; rim.position.set(0, yBA + 200, 0); grp.add(rim); }
     lab(TPM.misalign ? "Mirrors misaligned: the beam walks across the back aperture → dark image corners" : TPM.fill ? "Back aperture filled: the full NA, the smallest focus" : "Back aperture underfilled: NA ×0.8, a longer focus (but it forgives misalignment)", 0, T + 30000, 60000);
     lab(TPM.misalign ? "The scan and tube lenses no longer image the mirrors onto the back aperture" : "The beam pivots here: the scan and tube lenses image the mirrors onto the back aperture", 0, T + 17000, 60000);
-    /* 4. polarisation: before / after the Pockels cell, on to the sample, into the dump */
-    const arrow = len => { const g2 = new THREE.Group(), m2 = new THREE.MeshBasicMaterial({ color: "#fff3a0" });
-      g2.add(new THREE.Mesh(new THREE.CylinderGeometry(700, 700, len * 0.7, 8), m2));
-      for (const sg of [1, -1]){ const c = new THREE.Mesh(new THREE.ConeGeometry(2200, len * 0.15, 12), m2); c.position.y = sg * len * 0.425; if (sg < 0) c.rotation.z = Math.PI; g2.add(c); }
-      grp.add(g2); return g2; };
-    A.pol = [arrow(26000), arrow(26000), arrow(26000), arrow(26000)];
-    A.pol[0].position.set(-258000, yM, zL); A.pol[1].position.set(-188000, yM, zL); A.pol[2].position.set(-152000, yM, zL); A.pol[3].position.set(-170000, yM, zL - 32000);
-    lab("Polarisation (arrows): the Pockels cell turns it; the splitter passes ↔ to the sample and sends ↕ to the dump", -200000, yM - 52000, zL);
-    /* 5. the pulses */
-    const pul = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.9 }), 10);
-    pul.count = 0; pul.frustumCulled = false; grp.add(pul); A.pulses = pul;
-    const tau = tpmPulse(), npp = (M.nph === 3 ? 1e6 : 80e6) * tpmDwell(); A.tauR = tau.stretched / tau.t0;
+    /* 5. the pulses: their labels only (2026-12-03, Søren: "drop the pulses and arrows") */
+    const tau = tpmPulse(), npp = (M.nph === 3 ? 1e6 : 80e6) * tpmDwell();
     lab((M.nph === 3 ? "1 MHz" : "80 MHz") + " pulses of ~" + tau.t0 + " fs · ~" + (npp < 1.5 ? npp.toFixed(1) : Math.round(npp)) + " pulses per pixel" + (npp < 1 ? " (some pixels get none)" : ""), -420000, yM + 72000, zL);
     lab(TPM.prechirp ? "Pre-chirped: stretched the other way in the laser, the glass squeezes it back to ~" + tau.atFocus + " fs at the focus"
                      : "Not pre-chirped: the glass (Pockels cell, lenses, objective) stretches it to ~" + tau.atFocus + " fs: " + Math.round((1 - tpmPulseGain()) * 100) + " % less signal", -420000, yM - 75000, zL);
@@ -13600,31 +13632,32 @@ function tpmRigAnim(dt){
   if (A.ray){                                                    // the chief ray and the footprint on the back aperture
     const Rr = A.ray;
     for (const m of Rr.segs) m.visible = run;
-    let bx = 0, bz = 0;
+    let bx = 0, bz = 0, ox = 0, oz = 0;
     if (run){
-      const ox = (Rr.yM - Rr.yS) * Math.tan(2 * a1), oz = (Rr.yM - Rr.yS) * Math.tan(2 * a2);
+      ox = (Rr.yM - Rr.yS) * Math.tan(2 * a1); oz = (Rr.yM - Rr.yS) * Math.tan(2 * a2);
       if (TPM.misalign){ bx = -0.75 * Rr.rBA * a1 / 0.12; bz = -0.75 * Rr.rBA * a2 / 0.12; }
       const P0 = new THREE.Vector3(0, Rr.yM, 0), P1 = new THREE.Vector3(ox, Rr.yS, oz), P2 = new THREE.Vector3(ox, Rr.yT, oz), P3 = new THREE.Vector3(bx, Rr.yBA, bz);
       tpmSeg(Rr.segs[0], P0, P1); tpmSeg(Rr.segs[1], P1, P2); tpmSeg(Rr.segs[2], P2, P3);
     }
     if (A.foot){ A.foot.position.set(bx, Rr.yBA, bz); A.foot.scale.set(A.footR, 1, A.footR); }
-  }
-  if (A.pol){                                                    // polarisation: turned by the Pockels cell, split by the beam splitter
-    const M = tpmM(), Tr = tpmShutter() ? Math.max(0, Math.min(1, tpmPower(TPM.depth) / M.pMax)) : 0.02, phi = Math.asin(Math.sqrt(Tr));
-    A.pol[1].rotation.set(phi, 0, 0);
-    A.pol[2].rotation.set(Math.PI / 2, 0, 0); A.pol[2].scale.set(1, Math.max(0.05, Math.sqrt(Tr)), 1); A.pol[2].visible = Tr > 0.001;
-    A.pol[3].scale.set(1, Math.max(0.05, Math.sqrt(1 - Tr)), 1);
-  }
-  if (A.pulses){                                                 // the pulses, stretched (or squeezed back) by the glass on the way
-    const I = A.pulses, M4 = tpmRigAnim.m2 || (tpmRigAnim.m2 = new THREE.Matrix4()); let n = 0;
-    if (tpmShutter()){
-      const x0 = -270000, x1 = -14000, sp = 32000, off = (now * 50000) % sp, r = A.tauR;
-      for (let x = x0 + off; x < x1 && n < 10; x += sp, n++){
-        const f = (x - x0) / (x1 - x0), k = TPM.prechirp ? r + (1 - r) * f : 1 + (r - 1) * f, w = 2600 / Math.sqrt(k);
-        M4.makeScale(3500 * k, w, w); M4.setPosition(x, A.yM, A.zL); I.setMatrixAt(n, M4);
+    /* THE RED BEAM MOVES TOO (2026-12-03, Søren: "if the whole red light path could move like the white one does, that
+       would be a great learning"): every point of the beam below the y mirror is shifted sideways by the chief ray's
+       offset at its height -- growing from the mirror to the scan lens, constant to the tube lens, back to the axis
+       (or the misaligned walk) at the back aperture, and to the axis at the objective's tip */
+    if (A.env && (run || A.env.moved)){
+      const pa = A.env.mesh.geometry.attributes.position, B0 = A.env.base, W = pa.array, yM = Rr.yM, yS = Rr.yS, yT = Rr.yT, yB = Rr.yBA;
+      for (let i = 0; i < W.length; i += 3){
+        const x = B0[i], y = B0[i + 1]; let f = 0, gx = 0, gz = 0;
+        if (x > -20000 && y < yM){
+          if (y >= yS){ f = (yM - y) / (yM - yS); gx = ox * f; gz = oz * f; }
+          else if (y >= yT){ gx = ox; gz = oz; }
+          else if (y >= yB){ f = (yT - y) / (yT - yB); gx = ox + (bx - ox) * f; gz = oz + (bz - oz) * f; }
+          else { f = Math.max(0, y) / yB; gx = bx * f; gz = bz * f; }
+        }
+        W[i] = x + gx; W[i + 1] = y; W[i + 2] = B0[i + 2] + gz;
       }
+      pa.needsUpdate = true; A.env.moved = run;
     }
-    I.count = n; I.instanceMatrix.needsUpdate = true;
   }
   if (A.scat){                                                   // a new handful of scattered photons every second
     const S = A.scat; S.t += dt;
@@ -26334,7 +26367,7 @@ renderer.setAnimationLoop(() => {
      happens"): it was only ever advanced in the PC branch of this loop, so ▶ in the headset started a clock that
      never ticked */
   if (renderer.xr.isPresenting){ xrMark("frame: controllers"); inputFrame(); sticks(dt); grabUpdate(); xrMark("frame: palette"); menuFrame(); try { tlFrame(dt); } catch (e){ console.warn("[vr] timeline in the headset:", e); } }
-  else { if (!TL.playing){ keysFrame(dt); orbitFrame(dt); } controls.update(); tlFrame(dt); }
+  else { if (!TL.playing){ keysFrame(dt); orbitFrame(dt); gyroFrame(); } controls.update(); tlFrame(dt); }
   try { capVrFrame(dt); } catch (e){ if (!window.__capVrWarned){ window.__capVrWarned = true; console.warn("[vr] captions in the headset:", e); } }
   try { cutPlayFrame(); } catch (e){ if (!window.__cutPlayWarned){ window.__cutPlayWarned = true; console.warn("[vr] the knife in the film:", e); } }
   try { handsFrame(); } catch (e){ if (!window.__handsWarned){ window.__handsWarned = true; console.warn("[vr] hands in the film:", e); } }
