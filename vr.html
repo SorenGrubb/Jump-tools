@@ -13420,9 +13420,10 @@ function tpmRigBuild(){
     put(new THREE.BoxGeometry(9000, 900, 10000), mat("#d4af37", { metalness: 0.8, roughness: 0.25 }), 0, 17000 + 8 * 6000 + 2000, 0);
     path.push(new THREE.Vector3(0, 17000 + 8 * 6000 + 2600, 0));
     put(new THREE.CylinderGeometry(Rt * 1.06, Rt * 1.06, 9000, 40), mat("#1b1f24"), 0, L + 4500, 0);
-    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(160 * 3), 3)); geo.setDrawRange(0, 0);
-    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: "#a8e1ff", size: 2200, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
-    pts.frustumCulled = false; g.add(pts);
+    /* the electrons: tiny spheres in the rig's own units (2026-12-03: Points kept their size when the rig was shrunk) */
+    const pts = new THREE.InstancedMesh(new THREE.SphereGeometry(450, 8, 6), new THREE.MeshBasicMaterial({ color: "#a8e1ff" }), 160);
+    pts.count = 0; pts.frustumCulled = false; g.add(pts);
+    const geo = { pts, attributes: { position: { array: new Float32Array(160 * 3) } } };
     if (words) [["Photocathode: photon → electron", 2000], ["Dynodes: each frees 3–5 electrons", 38000], ["Anode: the pulse = the signal", 68000]]
       .forEach(([t, y]) => { const q = new THREE.Vector3(Rt + 30000, y, 0).applyQuaternion(g.quaternion).add(base); lab(t, q.x, q.y, q.z); });
     TPM.rigAnim.pmts.push({ geo, path, pm, cath, bursts: [], acc: 0, max: 160 });
@@ -13500,7 +13501,9 @@ function tpmRigAnim(dt){
         pos[n * 3] = a.x + (c.x - a.x) * f + (r1 - 0.5) * 2400 * sp; pos[n * 3 + 1] = a.y + (c.y - a.y) * f + (r2 - 0.5) * 1600 * sp; pos[n * 3 + 2] = a.z + (c.z - a.z) * f + (r1 * r2 - 0.25) * 2400 * sp; n++;
       }
     }
-    P.geo.setDrawRange(0, n); P.geo.attributes.position.needsUpdate = true;
+    { const I = P.geo.pts, M4 = tpmRigAnim.m || (tpmRigAnim.m = new THREE.Matrix4());
+      for (let j = 0; j < n; j++){ M4.makeTranslation(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]); I.setMatrixAt(j, M4); }
+      I.count = n; I.instanceMatrix.needsUpdate = true; }
     if (P.cath) P.cath.material.emissiveIntensity = on && run ? 0.6 + 0.4 * Math.sin(now * 9) : 0.25;
   }
 }
@@ -13951,7 +13954,7 @@ function tpmSetMode(k){
 }
 function tpmTabRig(P, g, X, Y, W){
   const G = TPM.game, BW = 142, BH = 84;
-  tpmLines(g, TPM.rig ? "The rig is assembled. Follow the light: laser → mouse (red), mouse → detectors (green). Press a filter or dichroic (≋) to see its spectrum." : "Build the light path: pick a part below, then the place where it belongs. Wrong places tell you what they need.", X, Y + 10, TPM.rig ? W : 760, 26, "#f6ecff", 2);
+  tpmLines(g, TPM.rig ? "The rig is assembled. Follow the light: laser → mouse (red), mouse → detectors (green). Press a filter or dichroic (≋) to see its spectrum; the Pockels cell, objective, scan mirrors or a PMT (›) to set them." : "Build the light path: pick a part below, then the place where it belongs. Wrong places tell you what they need.", X, Y + 10, TPM.rig ? W : 760, 26, "#f6ecff", 2);
   const pos = id => { const p = TPM_PARTS.find(q => q.id === id); return [X + p.x + BW / 2, Y + p.y - 40 + BH / 2]; };
   /* the beams through the placed parts */
   const exc = ["laser", "pockels", "expander", "scanners", "scanlens", "tubelens", "dichroic", "objective"];
@@ -13968,8 +13971,11 @@ function tpmTabRig(P, g, X, Y, W){
     const x = X + p.x, y = Y + p.y - 40, on = G.placed.has(p.id);
     if (on){ g.fillStyle = p.fixed ? "rgba(255,90,90,0.55)" : VRP_PC ? "#21262d" : "rgba(130,90,230,0.85)"; g.beginPath(); g.roundRect(x, y, BW, BH, 14); g.fill(); g.strokeStyle = VRP_PC ? "#8b949e" : "#f3e2ff"; g.lineWidth = 2; g.stroke();
       tpmLines(g, p.name, x + 10, y + 34, BW - 20, 23, "#fff", 2);
-      if (TPM.rig && /dichroic|irblock|splitter|pmt/.test(p.id)){ tpmTxt(g, "≋", x + BW - 30, y + BH - 10, 24, "#ffe9a0"); P.btns.push({ x, y, w: BW, h: BH, key: P.id + ":part" + p.id, act: () => { TPM.tab = "flt"; }, hold: null }); }
-      if (TPM.rig && p.id === "laser"){ P.btns.push({ x, y, w: BW, h: BH, key: P.id + ":partlaser", act: () => { TPM.tab = "laser"; }, hold: null }); } }
+      if (TPM.rig && /dichroic|irblock|splitter/.test(p.id)){ tpmTxt(g, "≋", x + BW - 30, y + BH - 10, 24, "#ffe9a0"); P.btns.push({ x, y, w: BW, h: BH, key: P.id + ":part" + p.id, act: () => { TPM.tab = "flt"; }, hold: null }); }
+      if (TPM.rig && p.id === "laser"){ P.btns.push({ x, y, w: BW, h: BH, key: P.id + ":partlaser", act: () => { TPM.tab = "laser"; }, hold: null }); }
+      /* links to their tabs (2026-12-03, Søren: "Here should be a link to the objective menu and here to the scan menu") */
+      { const go = { objective: "obj", scanners: "scan", pmtg: "pmt", pmtr: "pmt", pockels: "laser" }[p.id];
+        if (TPM.rig && go){ tpmTxt(g, "\u203a", x + BW - 26, y + BH - 10, 34, "#ffe9a0"); P.btns.push({ x, y, w: BW, h: BH, key: P.id + ":part" + p.id, act: () => { TPM.tab = go; }, hold: null }); } } }
     else vrpBtn(P, g, x, y, BW, BH, "?", () => tpmPlace(p), { key: "slot" + p.id, size: 40 });
   }
   /* the tray */
