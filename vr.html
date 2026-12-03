@@ -2838,6 +2838,7 @@ function applyClip(){
   if (typeof PVS !== "undefined" && PVS.mesh){ PVS.mesh.material.clippingPlanes = planes; PVS.mesh.material.needsUpdate = true; }
   if (typeof TRC !== "undefined" && TRC.group) TRC.group.children.forEach(m => { if (m.isMesh){ m.material.clippingPlanes = planes; m.material.needsUpdate = true; } });
   if (SKEL.group) SKEL.group.children.forEach(m => { if (m.material){ m.material.clippingPlanes = planes; m.material.needsUpdate = true; } });
+  try { tpmClipObj(); } catch (e){}                     // the microscope's objective and mount too (2026-12-03)
 }
 function knife(){
   if (!CUT.knife){
@@ -13297,12 +13298,27 @@ function tpmObjective(){
   const rBA = Math.max(2500, Math.min(thr - 1200, o.na * 180000 / o.mag)), dBA = 3500; TPM.objRBA = rBA; TPM.objDBA = dBA;
   const pts = [[1, 0], [rFront, 0], [rFront + 250, 250], [rBody, noseLen], [rBody, top - 7000], [thr, top - 7000], [thr, top], [rBA + 600, top], [rBA, top - 400], [rBA, top - dBA], [1, top - dBA]].map(([r, y]) => new THREE.Vector2(r, y));
   const grp = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), new THREE.MeshStandardMaterial({ color: "#c9ccd3", metalness: 0.65, roughness: 0.32, transparent: true, opacity: 0.9 }));
+  const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), new THREE.MeshStandardMaterial({ color: "#c9ccd3", metalness: 0.65, roughness: 0.32, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
   grp.add(body);
   { const bl = new THREE.Mesh(new THREE.CylinderGeometry(rBA - 80, rBA - 80, 400, 48), new THREE.MeshStandardMaterial({ color: "#8fc8ff", metalness: 0.3, roughness: 0.03, transparent: true, opacity: 0.85, emissive: "#1d4a7a", emissiveIntensity: 0.5 }));
     bl.position.y = top - dBA + 230; bl.renderOrder = 3; grp.add(bl);                       // the back lens
     const rr = new THREE.Mesh(new THREE.TorusGeometry(rBA - 60, 160, 8, 48), new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.6, roughness: 0.4 }));
     rr.rotation.x = Math.PI / 2; rr.position.y = top - dBA + 420; grp.add(rr); }
+  /* THE LENSES INSIDE (2026-12-03, Søren: "if the lenses in the objective were there, so that if I choose to use the cut
+     tool I would see them inside the objective and how the light passes through them"): a schematic stack, as in a
+     high-NA water objective -- a thick hemispherical lens behind the front lens, a meniscus, two cemented doublets
+     (crown + flint glass) and a singlet under the back lens; each as wide as the bore at its height */
+  { const bore = y => Math.max(1500, (y < noseLen ? rFront + (rBody - rFront) * y / Math.max(1, noseLen) : rBody) - 1300);
+    const crown = new THREE.MeshStandardMaterial({ color: "#bfe3ff", metalness: 0.1, roughness: 0.05, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const flint = new THREE.MeshStandardMaterial({ color: "#d6c6ff", metalness: 0.1, roughness: 0.05, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    const el = (y, th, m, f) => { const r = bore(y) * (f || 1), e = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), m); e.scale.set(r, th, r); e.position.y = y; e.renderOrder = 2; grp.add(e); return e; };
+    const H = top - dBA, hemi = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2), crown);
+    const rh = Math.min(bore(900) * 0.95, rFront * 1.25); hemi.scale.set(rh, Math.min(rh, H * 0.12), rh); hemi.rotation.x = Math.PI; hemi.position.y = 300 + Math.min(rh, H * 0.12); hemi.renderOrder = 2; grp.add(hemi);   // flat side down, on the front lens
+    el(H * 0.24, Math.max(600, H * 0.03), crown, 0.95);                              // meniscus
+    el(H * 0.42, Math.max(700, H * 0.035), crown); el(H * 0.42 + Math.max(700, H * 0.035) * 1.3, Math.max(450, H * 0.022), flint);   // doublet 1
+    el(H * 0.62, Math.max(700, H * 0.035), crown); el(H * 0.62 + Math.max(700, H * 0.035) * 1.3, Math.max(450, H * 0.022), flint);   // doublet 2
+    el(H * 0.82, Math.max(600, H * 0.03), crown, 0.9);                               // singlet
+  }
   /* THE FRONT LENS (2026-11-20, Søren: "the objectives don't have lenses ... I know they are flat lenses, as seen from
      the outside"): a flat glass disc in the tip, its dark rim around it -- it was a faint circle lost under the water */
   { const gl = new THREE.MeshStandardMaterial({ color: "#8fc8ff", metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.8, emissive: "#1d4a7a", emissiveIntensity: 0.45 });
@@ -13427,8 +13443,8 @@ function tpmRigBuild(){
      the laser visibly goes in through it (2026-12-03) */
   { const Ro = Math.max(24000, (TPM.objR || 20000) + 4000), ri = (TPM.objThr || 10160) + 250;
     const prof = [[ri, 0], [Ro, 0], [Ro, 9000], [ri, 9000], [ri, 0]].map(([r, y]) => new THREE.Vector2(r, y));
-    const m = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), mat("#3a3f47", { side: THREE.DoubleSide })); m.position.set(0, T, 0); grp.add(m);
-    for (let k = 0; k < 6; k++){ const t = new THREE.Mesh(new THREE.TorusGeometry(ri, 140, 6, 48), mat("#9aa3ad", { metalness: 0.8, roughness: 0.3 })); t.rotation.x = Math.PI / 2; t.position.set(0, T + 1200 + k * 1300, 0); grp.add(t); } }
+    const m = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), mat("#3a3f47", { side: THREE.DoubleSide })); m.position.set(0, T, 0); m.userData.cut = true; grp.add(m);
+    for (let k = 0; k < 6; k++){ const t = new THREE.Mesh(new THREE.TorusGeometry(ri, 140, 6, 48), mat("#9aa3ad", { metalness: 0.8, roughness: 0.3 })); t.rotation.x = Math.PI / 2; t.position.set(0, T + 1200 + k * 1300, 0); t.userData.cut = true; grp.add(t); } }
   /* the excitation path, straight up from the objective */
   const yD = T + 45000, yT = T + 110000, yS = T + 200000, yM = T + 265000, zL = 14000;   // zL: the laser line, beside the scan head (2026-12-03)
   plate(42000, 0, yD, 0, Math.PI / 4, "#ffe9a0"); lab("Primary dichroic", -60000, yD, 0);
@@ -13637,7 +13653,7 @@ function tpmRigAnim(dt){
       ox = (Rr.yM - Rr.yS) * Math.tan(2 * a1); oz = (Rr.yM - Rr.yS) * Math.tan(2 * a2);
       if (TPM.misalign){ bx = -0.75 * Rr.rBA * a1 / 0.12; bz = -0.75 * Rr.rBA * a2 / 0.12; }
     }
-    if (A.foot){ A.foot.position.set(bx, Rr.yBA, bz); A.foot.scale.set(A.footR, 1, A.footR); }
+    if (A.foot){ A.foot.position.set(bx, Rr.yBA, bz); A.foot.scale.set(A.footR, 1, A.footR); A.foot.visible = tpmShutter(); }   // light on the back lens only while the shutter is open
     /* THE RED BEAM MOVES TOO (2026-12-03, Søren: "if the whole red light path could move like the white one does, that
        would be a great learning"): every point of the beam below the y mirror is shifted sideways by the chief ray's
        offset at its height -- growing from the mirror to the scan lens, constant to the tube lens, back to the axis
@@ -13705,6 +13721,14 @@ function tpmBeam(){
   }
   return grp;
 }
+/* the cut tool through the objective (its lenses and the beam inside are seen in section) and its mount (2026-12-03) */
+function tpmClipObj(){
+  if (typeof TPM === "undefined") return;
+  const planes = cutActive() ? [CUT.plane] : null;
+  const set = o => { if ((o.isMesh) && o.material && !o.material.isSpriteMaterial){ o.material.clippingPlanes = planes; o.material.needsUpdate = true; } };
+  if (TPM.objMesh) TPM.objMesh.traverse(set);
+  if (TPM.rigMesh) TPM.rigMesh.traverse(o => { if (o.userData.cut) set(o); });
+}
 function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
@@ -13716,6 +13740,7 @@ function tpm3dBuild(){
     TPM.objMesh = tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
+    if (cutActive()) tpmClipObj();
     if (TPM.lsMesh){ TPM.grp.remove(TPM.lsMesh); TPM.lsMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM.lsMesh = null; }
     if (TPM.mode === "ls"){ TPM.lsMesh = lsBuild(); TPM.grp.add(TPM.lsMesh); lsPial(); }
     else if (TPM.lsPial && TPM.lsPial.parent) TPM.lsPial.parent.remove(TPM.lsPial);
