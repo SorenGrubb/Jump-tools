@@ -12408,7 +12408,7 @@ const TPM = {
   power: { "1p": 2, "2p": 40, "3p": 5, "ls": 10 }, ramp: false, rampZ0: 0,
   zt: { "1p": { pts: [], use: true }, "2p": { pts: [], use: true }, "3p": { pts: [], use: true } },
   depth: 150, cx: 0, cy: 0, zoom: 1, px: 256, avg: 1, slow: false,
-  obj: Object.assign({}, TPM_OBJ[0]), fill: false,
+  obj: Object.assign({}, TPM_OBJ[0]), fill: false, misalign: false, prechirp: true, scatter: false,
   pmt: [{ key: "g", name: "Green PMT · GCaMP6s", gain: 0.5, off: 0.02, lo: 0.004, hi: 0.08, on: true, hist: null, sat: 0 },
         { key: "r", name: "Red PMT · plasma dye", gain: 0.5, off: 0.02, lo: 0.004, hi: 0.08, on: true, hist: null, sat: 0 }],
   hilo: false, expr: (() => { try { return localStorage.getItem("jump_tpm_expr") || "exc"; } catch (e){ return "exc"; } })(), light: true, psfMag: 10,
@@ -12993,7 +12993,7 @@ function* tpmComputeGen(z){
   const O = tpmOpt(), P0 = tpmPower(zz) * O.TLr, att = Math.exp(-Math.max(0, zz) / M.ls), col = Math.pow(tpmNA() / 0.64, 2), dwell = TPM.scanner === "galvo" ? 7.7 : 256 / R, vig = beads ? 1 : tpmVignette(zz);   // galvo: 2 µs a pixel, ~8× the resonant's
   /* aberrations spread the focus at depth and weaken it (^n); adaptive optics takes them away */
   const ab = TPM.ao || beads ? 1 : Math.pow(1 / (1 + Math.max(0, zz) / 700), M.nph);
-  const Q = 6 * col * dwell * vig;
+  const Q = 6 * col * dwell * vig * tpmPulseGain();   // pulses stretched by the glass unless pre-chirped (2026-12-03)
   const S = !ok ? 0 : (M.nph === 1 ? Q * (P0 / M.pRef) * att : Q * Math.pow(P0 * att / M.pRef, M.nph)) * ab;
   const Bg = !ok || M.nph === 1 || beads ? 0 : Q * Math.pow(P0 / M.pRef, M.nph) * M.beta * Math.max(0, zz) / M.ls;
   const auto = beads ? 0.01 * S : 0.04 * S, n = O.n, e = O.e;
@@ -13026,6 +13026,15 @@ function* tpmComputeGen(z){
   }
   /* the resonant mirror slows at the line ends: more light per pixel there (bright edges), unless the Pockels cell blanks
      them; and the return lines land shifted by the bidirectional phase error until it is corrected */
+  /* MISALIGNED SCAN MIRRORS (2026-12-03): not imaged onto the back aperture, the beam walks across it with the scan
+     (0.75 aperture radii at the field's edge at zoom 1); the light that misses it is lost, ^n for n-photon excitation */
+  if (TPM.misalign && nph > 1){
+    const bR = TPM.fill ? 1.1 : 0.8, o0 = tpmCircOverlap(bR, 1, 0);
+    for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+      const u = (x + 0.5) / R * 2 - 1, v = (y + 0.5) / R * 2 - 1, f = Math.pow(tpmCircOverlap(bR, 1, 0.75 * Math.hypot(u, v) / TPM.zoom) / o0, nph), i = y * R + x;
+      lg[i] *= f; lr[i] *= f;
+    }
+  }
   if (!TPM.blank && TPM.scanner === "res") for (let x = 0; x < R; x++){ const u = (x + 0.5) / R * 2 - 1, b = 1 / Math.sqrt(1 - 0.92 * 0.92 * u * u); for (let y = 0; y < R; y++){ lg[y * R + x] *= b; lr[y * R + x] *= b; } }
   const ph = TPM.bidir && TPM.scanner === "res" ? (TPM.bidiErr - TPM.bidi) * R / 256 : 0;    // one-way scanning has no return lines to misalign
   if (Math.abs(ph) > 0.05) for (const a of [lg, lr]){ const row = new Float32Array(R);
@@ -13244,7 +13253,7 @@ function tpmObjective(){
      the light goes in"): the top is open, with the back lens at the bottom of a short recess inside the thread. Its
      radius is the back aperture's, NA x f with f = 180 mm / magnification (Olympus; others use 165-200 mm), kept inside
      the thread's rim. */
-  const rBA = Math.max(2500, Math.min(thr - 1200, o.na * 180000 / o.mag)), dBA = 3500;
+  const rBA = Math.max(2500, Math.min(thr - 1200, o.na * 180000 / o.mag)), dBA = 3500; TPM.objRBA = rBA; TPM.objDBA = dBA;
   const pts = [[1, 0], [rFront, 0], [rFront + 250, 250], [rBody, noseLen], [rBody, top - 7000], [thr, top - 7000], [thr, top], [rBA + 600, top], [rBA, top - 400], [rBA, top - dBA], [1, top - dBA]].map(([r, y]) => new THREE.Vector2(r, y));
   const grp = new THREE.Group();
   const body = new THREE.Mesh(new THREE.LatheGeometry(pts, 64), new THREE.MeshStandardMaterial({ color: "#c9ccd3", metalness: 0.65, roughness: 0.32, transparent: true, opacity: 0.9 }));
@@ -13329,6 +13338,39 @@ function beamEnvelope(path, lenses, h0, u0, col, opt){
   const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: opt.op || 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   return { mesh, at };
 }
+/* TEACHING THE LIGHT (2026-12-03): pulses, dwell, beam-on-aperture overlap, and scattered photons */
+function tpmPulse(){                 // a Gaussian pulse through the microscope's glass: t = t0 * sqrt(1 + (4 ln2 GDD / t0^2)^2)
+  const M = tpmM(), t0 = M.nph === 3 ? 50 : 100, gdd = M.nph === 3 ? 3000 : 8000, a = 4 * Math.LN2 * gdd / (t0 * t0), st = Math.round(t0 * Math.sqrt(1 + a * a));
+  return { t0, stretched: st, atFocus: TPM.prechirp ? t0 : st };
+}
+function tpmPulseGain(){ const M = tpmM(); if (M.nph < 2 || TPM.prechirp || TPM.mode === "ls") return 1; const q = tpmPulse(); return Math.pow(q.t0 / q.stretched, M.nph - 1); }   // n-photon signal ∝ 1/t^(n-1) at the same mean power
+function tpmDwell(){ return TPM.scanner === "galvo" ? 2e-6 : 2e-6 / 7.7 * 256 / TPM.px; }       // s per pixel, as in the image model
+function tpmCircOverlap(r1, r2, d){                                  // the area two discs share
+  if (d >= r1 + r2) return 0; if (d <= Math.abs(r1 - r2)) return Math.PI * Math.min(r1, r2) * Math.min(r1, r2);
+  return r1 * r1 * Math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1)) + r2 * r2 * Math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2))
+    - 0.5 * Math.sqrt((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+}
+/* one fluorescence photon from the focus: isotropic steps of mean length S.lsE until it leaves the tissue (y > S.ySf), then
+   straight on to the plane of the front lens (y = 0); true if it lands on the lens. W (optional) collects line segments. */
+function tpmPhoton(S, W){
+  let x = 0, y = S.yF, z = 0, dx = 0, dy = 1, dz = 0, out = false;
+  const seg = (a, b, c, d, e, f, col) => { if (!W || W.n >= S.max) return; const k = W.n * 6; W.p[k] = a; W.p[k + 1] = b; W.p[k + 2] = c; W.p[k + 3] = d; W.p[k + 4] = e; W.p[k + 5] = f; W.c.set(col, k); W.c.set(col, k + 3); W.n++; };
+  for (let st = 0; st < 400; st++){
+    const u = 2 * Math.random() - 1, t = 2 * Math.PI * Math.random(), q = Math.sqrt(1 - u * u); dx = q * Math.cos(t); dy = u; dz = q * Math.sin(t);
+    const L = -S.lsE * Math.log(1 - Math.random());
+    let nx = x + dx * L, ny = y + dy * L, nz = z + dz * L;
+    if (ny >= S.ySf){ const k = (S.ySf - y) / (ny - y); nx = x + (nx - x) * k; nz = z + (nz - z) * k; ny = S.ySf; out = true; }
+    if (W) seg(x, y, z, nx, ny, nz, W.dim);
+    x = nx; y = ny; z = nz;
+    if (out) break;
+    if (y < S.yF - 1500) return false;                                // lost deep in the brain
+  }
+  if (!out) return false;
+  const k = -y / dy, lx = x + dx * k, lz = z + dz * k, hit = Math.hypot(lx, lz) < S.rFront;
+  if (W){ const L2 = hit ? k : Math.min(k, 500); seg(x, y, z, x + dx * L2, y + dy * L2, z + dz * L2, hit ? W.hit : W.miss); }
+  return hit;
+}
+function tpmSeg(m, a, b){ const d = b.clone().sub(a), L = d.length(); if (L < 1){ m.visible = false; return; } m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(L)); m.scale.set(m.userData.r, L, m.userData.r); }
 function tpmRigBuild(){
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
@@ -13386,7 +13428,8 @@ function tpmRigBuild(){
      switched off. */
   if (M.nph > 1){
     box(50000, 40000, 40000, "#1f6feb", -220000, yM, zL); lab("Pockels cell", -220000, yM + 34000, zL);
-    box(16000, 16000, 16000, "#d8e6ff", -170000, yM, zL, { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }); lab("Polarising beam splitter", -170000, yM - 30000, zL);
+    box(16000, 16000, 16000, "#d8e6ff", -170000, yM, zL, { transparent: true, opacity: 0.25, metalness: 0.1, roughness: 0.05, depthWrite: false });
+    { const d = box(22600, 16000, 400, "#ffe9a0", -170000, yM, zL, { transparent: true, opacity: 0.55, metalness: 0.3, roughness: 0.1, depthWrite: false }); d.rotation.y = Math.PI / 4; }   // the diagonal coating that splits it lab("Polarising beam splitter", -170000, yM - 30000, zL);
     box(22000, 22000, 22000, "#0d0d0d", -170000, yM, zL - 62000); lab("Beam dump", -170000, yM + 24000, zL - 62000);
     box(2500, 26000, 26000, "#c9a227", -140000, yM + (tpmShutter() ? 24000 : 0), zL); lab(tpmShutter() ? "Shutter (open)" : TPM.laserOn ? "Shutter (closed: not acquiring)" : "Shutter (closed)", -140000, yM + 52000, zL);
   }
@@ -13473,6 +13516,52 @@ function tpmRigBuild(){
       const lk = [{ s: xC, f: 118000 }];
       if (opOf(pre) > 0.01) grp.add(beamEnvelope([[0, yD, 0], [xI, yD, 0]], lk, [hB * 1.15, hB * 1.15], null, ex, { op: opOf(pre) }).mesh);
       if (opOf(post) > 0.01) for (const end of [[xS + 35000, yD, 0], [xS, yD + 35000, 0]]) grp.add(beamEnvelope([[xI, yD, 0], [xS, yD, 0], end], [{ s: xC - xI, f: 118000 - (xI - xC) }], [hB * 1.15 * (1 - (xI - xC) / 118000), hB * 1.15 * (1 - (xI - xC) / 118000)], [-hB * 1.15 / 118000, -hB * 1.15 / 118000], ex, { op: opOf(post) }).mesh); } }
+  /* TEACHING THE LIGHT (2026-12-03, Søren: "Are there more features we could show for teaching how they affect the
+     light?" -> "do all of those"): the chief ray and the beam's footprint on the back aperture, the polarisation, the
+     pulses, the scattered fluorescence. tpmRigAnim moves them every drawn frame. */
+  if (M.nph > 1 && TPM.laserOn && TPM.rigAnim){
+    const A = TPM.rigAnim, rBA = TPM.objRBA || 7000, yBA = T - (TPM.objDBA || 3500) + 450;
+    A.yM = yM; A.zL = zL;
+    const seg = (c, r) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthWrite: false })); m.userData.r = r; m.visible = false; grp.add(m); return m; };
+    /* 1. the chief ray: mirror -> scan lens -> tube lens -> back aperture */
+    A.ray = { segs: [seg("#ffffff", 600), seg("#ffffff", 600), seg("#ffffff", 600)], yM, yS, yT, yBA, rBA };
+    /* 2. the beam's footprint on the back lens, inside the aperture's rim */
+    const fp = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 300, 48), new THREE.MeshBasicMaterial({ color: ex, transparent: true, opacity: 0.55, depthWrite: false }));
+    fp.position.set(0, yBA, 0); fp.renderOrder = 6; grp.add(fp); A.foot = fp; A.footR = rBA * (TPM.fill ? 1.1 : 0.8);
+    { const rim = new THREE.Mesh(new THREE.TorusGeometry(rBA, 300, 8, 64), new THREE.MeshBasicMaterial({ color: "#ffe9a0" })); rim.rotation.x = Math.PI / 2; rim.position.set(0, yBA + 200, 0); grp.add(rim); }
+    lab(TPM.misalign ? "Mirrors misaligned: the beam walks across the back aperture → dark image corners" : TPM.fill ? "Back aperture filled: the full NA, the smallest focus" : "Back aperture underfilled: NA ×0.8, a longer focus (but it forgives misalignment)", 0, T + 30000, 60000);
+    lab(TPM.misalign ? "The scan and tube lenses no longer image the mirrors onto the back aperture" : "The beam pivots here: the scan and tube lenses image the mirrors onto the back aperture", 0, T + 17000, 60000);
+    /* 4. polarisation: before / after the Pockels cell, on to the sample, into the dump */
+    const arrow = len => { const g2 = new THREE.Group(), m2 = new THREE.MeshBasicMaterial({ color: "#fff3a0" });
+      g2.add(new THREE.Mesh(new THREE.CylinderGeometry(700, 700, len * 0.7, 8), m2));
+      for (const sg of [1, -1]){ const c = new THREE.Mesh(new THREE.ConeGeometry(2200, len * 0.15, 12), m2); c.position.y = sg * len * 0.425; if (sg < 0) c.rotation.z = Math.PI; g2.add(c); }
+      grp.add(g2); return g2; };
+    A.pol = [arrow(26000), arrow(26000), arrow(26000), arrow(26000)];
+    A.pol[0].position.set(-258000, yM, zL); A.pol[1].position.set(-188000, yM, zL); A.pol[2].position.set(-152000, yM, zL); A.pol[3].position.set(-170000, yM, zL - 32000);
+    lab("Polarisation (arrows): the Pockels cell turns it; the splitter passes ↔ to the sample and sends ↕ to the dump", -200000, yM - 52000, zL);
+    /* 5. the pulses */
+    const pul = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.9 }), 10);
+    pul.count = 0; pul.frustumCulled = false; grp.add(pul); A.pulses = pul;
+    const tau = tpmPulse(), npp = (M.nph === 3 ? 1e6 : 80e6) * tpmDwell(); A.tauR = tau.stretched / tau.t0;
+    lab((M.nph === 3 ? "1 MHz" : "80 MHz") + " pulses of ~" + tau.t0 + " fs · ~" + (npp < 1.5 ? npp.toFixed(1) : Math.round(npp)) + " pulses per pixel" + (npp < 1 ? " (some pixels get none)" : ""), -420000, yM + 72000, zL);
+    lab(TPM.prechirp ? "Pre-chirped: stretched the other way in the laser, the glass squeezes it back to ~" + tau.atFocus + " fs at the focus"
+                     : "Not pre-chirped: the glass (Pockels cell, lenses, objective) stretches it to ~" + tau.atFocus + " fs: " + Math.round((1 - tpmPulseGain()) * 100) + " % less signal", -420000, yM - 75000, zL);
+    /* 6. scattered fluorescence, below the objective */
+    if (TPM.scatter && tpmShutter()){
+      const WDu = TPM.obj.wd * 1000, S = { yF: -WDu, ySf: -WDu + Math.max(0, TPM.depth), rFront: WDu * Math.tan(tpmTheta()) + 700, lsE: 60, max: 3000, t: 99 };
+      S.geo = new THREE.BufferGeometry();
+      S.geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(S.max * 6), 3)); S.geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(S.max * 6), 3)); S.geo.setDrawRange(0, 0);
+      const ls2 = new THREE.LineSegments(S.geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false })); ls2.frustumCulled = false; ls2.renderOrder = 7; grp.add(ls2);
+      A.scat = S;
+      let got = 0; const N = 1500; for (let i = 0; i < N; i++) if (tpmPhoton(S, null)) got++;
+      const bal = Math.exp(-Math.max(0, TPM.depth) / S.lsE);
+      if (TPM.rigLabels) try {
+        const sp = textSprite(["Scattered fluorescence (scattering length ~" + S.lsE + " µm): ~" + Math.round(got / N * 100) + " % of the photons reach the objective,",
+          "but only ~" + (bal * 100).toFixed(bal < 0.1 ? 1 : 0) + " % leave the brain unscattered. The PMTs sit just after the objective (non-descanned)",
+          "and count them all; a confocal pinhole would keep only the unscattered ones -- 2P needs none: only the focus glows."], { fit: true, border: "#3dff6a" });
+        const h = 70; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(h * sp.userData.aspect * 0.5 + 250, S.ySf + 140, 0); grp.add(sp); } catch (e){}
+    }
+  }
   return grp;
 }
 /* fly out to see the rig (the mouse comes on with it), or back to the cells */
@@ -13485,6 +13574,7 @@ function tpmRigAnim(dt){
     if (TPM.scanner === "galvo"){ const u = (p * TPM.px) % 1; a1 = (u * 2 - 1) * 0.12; a2 = (p * 2 - 1) * 0.12; }    // both galvos: a sawtooth each
     else { const ph = TPM.slow ? Math.PI * p * TPM.px : 2 * Math.PI * 2 * now; a1 = 0.12 * Math.sin(ph); a2 = (p * 2 - 1) * 0.12; }   // resonant: a sine; galvo: one step a line
   }
+  a1 /= TPM.zoom || 1; a2 /= TPM.zoom || 1;                    // zoom: the mirrors swing less, the field shrinks (2026-12-03)
   A.m1.holder.quaternion.setFromAxisAngle(A.m1.axis, a1); A.m2.holder.quaternion.setFromAxisAngle(A.m2.axis, a2);
   for (const P of A.pmts){
     const on = !!(P.pm && P.pm.on), gain = P.pm ? P.pm.gain : 0.5;
@@ -13505,6 +13595,45 @@ function tpmRigAnim(dt){
       for (let j = 0; j < n; j++){ M4.makeTranslation(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]); I.setMatrixAt(j, M4); }
       I.count = n; I.instanceMatrix.needsUpdate = true; }
     if (P.cath) P.cath.material.emissiveIntensity = on && run ? 0.6 + 0.4 * Math.sin(now * 9) : 0.25;
+  }
+  /* TEACHING THE LIGHT (2026-12-03) */
+  if (A.ray){                                                    // the chief ray and the footprint on the back aperture
+    const Rr = A.ray;
+    for (const m of Rr.segs) m.visible = run;
+    let bx = 0, bz = 0;
+    if (run){
+      const ox = (Rr.yM - Rr.yS) * Math.tan(2 * a1), oz = (Rr.yM - Rr.yS) * Math.tan(2 * a2);
+      if (TPM.misalign){ bx = -0.75 * Rr.rBA * a1 / 0.12; bz = -0.75 * Rr.rBA * a2 / 0.12; }
+      const P0 = new THREE.Vector3(0, Rr.yM, 0), P1 = new THREE.Vector3(ox, Rr.yS, oz), P2 = new THREE.Vector3(ox, Rr.yT, oz), P3 = new THREE.Vector3(bx, Rr.yBA, bz);
+      tpmSeg(Rr.segs[0], P0, P1); tpmSeg(Rr.segs[1], P1, P2); tpmSeg(Rr.segs[2], P2, P3);
+    }
+    if (A.foot){ A.foot.position.set(bx, Rr.yBA, bz); A.foot.scale.set(A.footR, 1, A.footR); }
+  }
+  if (A.pol){                                                    // polarisation: turned by the Pockels cell, split by the beam splitter
+    const M = tpmM(), Tr = tpmShutter() ? Math.max(0, Math.min(1, tpmPower(TPM.depth) / M.pMax)) : 0.02, phi = Math.asin(Math.sqrt(Tr));
+    A.pol[1].rotation.set(phi, 0, 0);
+    A.pol[2].rotation.set(Math.PI / 2, 0, 0); A.pol[2].scale.set(1, Math.max(0.05, Math.sqrt(Tr)), 1); A.pol[2].visible = Tr > 0.001;
+    A.pol[3].scale.set(1, Math.max(0.05, Math.sqrt(1 - Tr)), 1);
+  }
+  if (A.pulses){                                                 // the pulses, stretched (or squeezed back) by the glass on the way
+    const I = A.pulses, M4 = tpmRigAnim.m2 || (tpmRigAnim.m2 = new THREE.Matrix4()); let n = 0;
+    if (tpmShutter()){
+      const x0 = -270000, x1 = -14000, sp = 32000, off = (now * 50000) % sp, r = A.tauR;
+      for (let x = x0 + off; x < x1 && n < 10; x += sp, n++){
+        const f = (x - x0) / (x1 - x0), k = TPM.prechirp ? r + (1 - r) * f : 1 + (r - 1) * f, w = 2600 / Math.sqrt(k);
+        M4.makeScale(3500 * k, w, w); M4.setPosition(x, A.yM, A.zL); I.setMatrixAt(n, M4);
+      }
+    }
+    I.count = n; I.instanceMatrix.needsUpdate = true;
+  }
+  if (A.scat){                                                   // a new handful of scattered photons every second
+    const S = A.scat; S.t += dt;
+    if (S.t > 1){
+      S.t = 0; const W = { p: S.geo.attributes.position.array, c: S.geo.attributes.color.array, n: 0, dim: [0.12, 0.45, 0.18], hit: [0.35, 1, 0.5], miss: [0.45, 0.45, 0.45] };
+      for (let i = 0; i < 25; i++) tpmPhoton(S, W);
+      if (W.n < S.max){ const k = W.n * 6; W.p.set([0, S.yF, 0, 0, 0, 0], k); W.c.set([1, 1, 1, 1, 1, 1], k); W.n++; }     // one unscattered photon, straight up
+      S.geo.setDrawRange(0, W.n * 2); S.geo.attributes.position.needsUpdate = true; S.geo.attributes.color.needsUpdate = true;
+    }
   }
 }
 function tpmViewRig(back){
@@ -13549,7 +13678,7 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
@@ -13985,13 +14114,19 @@ function tpmTabRig(P, g, X, Y, W){
     left.forEach((p, i) => vrpBtn(P, g, X + (i % 6) * 173, ty + Math.floor(i / 6) * 64, 166, 56, p.name, () => { G.pick = p.id; G.msg = ""; }, { on: G.pick === p.id, key: "tray" + p.id, size: 22 }));
     vrpBtn(P, g, X + 800, Y + 40, 238, 52, "⚡ Assemble for me", () => { TPM_PARTS.forEach(p => G.placed.add(p.id)); tpmRigDone(true); }, { key: "auto", size: 24 });
   } else vrpBtn(P, g, X, ty, 300, 58, "↺ Play the set-up again", () => { G.placed = new Set(["laser"]); G.wrong = 0; G.t0 = 0; G.msg = ""; G.done = false; TPM.rig = false; try { localStorage.setItem("jump_tpm_rig", "0"); } catch (e){} }, { key: "again", size: 26 });
-  if (G.msg) tpmLines(g, G.msg, X, ty + (left.length ? 64 * Math.ceil(left.length / 6) + 32 : 100), left.length ? W : 740, 25, G.msg.startsWith("✓") || G.msg.startsWith("🎉") ? "#b9ffc8" : "#ffc29a", 3);
+  if (G.msg) tpmLines(g, G.msg, X, ty + (left.length ? 64 * Math.ceil(left.length / 6) + 32 : 136), left.length ? W : 740, 25, G.msg.startsWith("✓") || G.msg.startsWith("🎉") ? "#b9ffc8" : "#ffc29a", 3);
   if (!left.length){
     vrpBtn(P, g, X + 320, ty, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
     vrpBtn(P, g, X + 550, ty, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
     vrpBtn(P, g, X + 780, ty, 260, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the rig in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 24 });
     vrpBtn(P, g, X + 780, ty + 66, 125, 52, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
     vrpBtn(P, g, X + 915, ty + 66, 125, 52, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+    /* teaching the light (2026-12-03): see it in the 3D rig, and in the picture */
+    if (tpmM().nph > 1){
+      vrpBtn(P, g, X, ty + 66, 250, 52, (TPM.misalign ? "☑" : "☐") + " Misalign mirrors", () => { TPM.misalign = !TPM.misalign; TPM.built = ""; }, { on: TPM.misalign, key: "misalign", size: 21 });
+      vrpBtn(P, g, X + 260, ty + 66, 250, 52, (TPM.prechirp ? "☑" : "☐") + " Pre-chirp pulses", () => { TPM.prechirp = !TPM.prechirp; TPM.built = ""; }, { on: TPM.prechirp, key: "prechirp", size: 21 });
+      vrpBtn(P, g, X + 520, ty + 66, 250, 52, (TPM.scatter ? "☑" : "☐") + " Scattered light", () => { TPM.scatter = !TPM.scatter; TPM.built = ""; }, { on: TPM.scatter, key: "scatter", size: 21 });
+    }
   }
 }
 function tpmPlace(p){
