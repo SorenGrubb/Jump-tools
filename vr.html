@@ -13904,11 +13904,16 @@ function tpmFrame(dt){
     TPM.scanP = (TPM.scanP || 0) + (isFinite(T) ? dt / T : 0);
     if (!TPM.job && (!TPM.cur || TPM.scanP >= 1)){
       /* a frame is done: keep it, and start the next */
+      if (TPM.snap === 2 && TPM.cur){                       // the one image is scanned: keep it, close the shutter (2026-12-04)
+        TPM.snap = 0; TPM.live = false; TPM.snapPlane = tpmPlaneOf(TPM.cur);
+        flashWarn("📷 Acquired: one image at " + TPM.cur.z.toFixed(0) + " µm" + (renderer.xr.isPresenting ? "" : " — 💾 TIFF saves it"), 2500, "#5fdc8a");
+      }
       if (TPM.cur && TPM.stack.run) tpmStackKeep(TPM.cur);
       if (TPM.cur){ TPM.prev = TPM.cur; if (!TPM.stack.run) tpmRoiSample(TPM.cur); }
       if (TPM.stack.run && TPM.stack.run.i >= TPM.stack.run.n){ tpmStackEnd(); flashWarn("✓ Z-stack done: " + TPM.stack.planes.length + " planes — the objective is back at " + TPM.depth.toFixed(0) + " µm", 2500, "#5ff2ff"); }
       const z = TPM.stack.run ? TPM.stack.run.z0 + TPM.stack.run.i * TPM.stack.dz : TPM.depth;
       if (TPM.stack.run || TPM.live){
+        if (TPM.snap === 1) TPM.snap = 2;                     // this frame is the one image
         if (TPM.stack.run){ TPM.depth = Math.min(tpmMaxDepth(), z); tpmZtGains(TPM.depth); }
         if (VR) TPM.job = { g: tpmComputeGen(TPM.depth), T };                  // the headset: made a little at a time, below
         else { TPM.cur = tpmCompute(TPM.depth); TPM.cur.cv = tpmPaint(TPM.cur); TPM.scanP = 0; TPM.scanT = T; TPM.newFrame = true; }
@@ -13939,11 +13944,14 @@ function tpmFrame(dt){
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
 function tpmRealFrame(){ if (TPM.mode === "ls") return lsCamFrame(); return TPM.scanner === "galvo" ? (TPM.px * TPM.px * 2e-6 + TPM.px * 3e-4) * TPM.avg : TPM.px / (TPM.bidir ? 15000 : 8000) * TPM.avg; }                         // resonant scanner: ~15,000 lines a second (8 kHz, both ways)
 function tpmStackKeep(fr){
-  const S = TPM.stack, cv = document.createElement("canvas"); cv.width = fr.R; cv.height = fr.R; cv.getContext("2d").drawImage(fr.cv, 0, 0);
-  S.planes.push({ z: fr.z, f: fr.f, F: fr.F, R: fr.R, cv, psf: fr.psf, raw: fr.ag, rawR: fr.ar, off: TPM.pmt[0].off * 400,
+  const S = TPM.stack; S.planes.push(tpmPlaneOf(fr));
+  S.run.i++; TPM.xz = null;
+}
+function tpmPlaneOf(fr){
+  const cv = document.createElement("canvas"); cv.width = fr.R; cv.height = fr.R; cv.getContext("2d").drawImage(fr.cv, 0, 0);
+  return ({ z: fr.z, f: fr.f, F: fr.F, R: fr.R, cv, psf: fr.psf, raw: fr.ag, rawR: fr.ar, off: TPM.pmt[0].off * 400,
     on: TPM.pmt.map(p => p.on), mode: TPM.mode, lsCh: TPM.mode === "ls" ? TPM.ls.ch.map(c => Object.assign({}, c)) : null,
     rng: TPM.pmt.map(p => [p.lo, p.hi]), max: fr.max || 4095 });
-  S.run.i++; TPM.xz = null;
 }
 /* done or stopped: the objective goes back to where the stack started (2026-11-19, Søren) */
 /* where the stack starts (2026-11-19, Søren: "an option to center the z-stack on the current focus"): from the focus down,
@@ -14017,8 +14025,11 @@ function tpmDraw(P, g){
   /* the modes: 1P · 2P · 3P · light sheet */
   ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 640 + i * 88, 30, 82, 64, TPM_MODES[k].label, () => tpmSetMode(k), { on: TPM.mode === k, key: "mode" + k, size: 30 }));
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
-  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; }, { on: TPM.live, key: "live" });
-  if (renderer.xr.isPresenting) vrpBtn(P, g, 1360, 30, 170, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
+  /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
+  vrpBtn(P, g, 1358, 30, 180, 64, TPM.snap ? "📷 Acquiring" : "📷 Acquire", () => { if (TPM.snap && TPM.live && TPM.laserOn) return; TPM.snap = 1; TPM.live = true; TPM.scanP = 1; }, { on: !!TPM.snap, key: "snap", size: 26, off: !TPM.rig || !TPM.laserOn || !!TPM.stack.run });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  else vrpBtn(P, g, 1544, 30, 138, 64, "💾 TIFF", () => { if (TPM.snapPlane) tpmStackTiff([TPM.snapPlane], "image_" + Math.round(TPM.snapPlane.z) + "um"); }, { key: "snaptif", size: 24, off: !TPM.snapPlane || !!TPM.snap });
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = LSm ? [["rig", "Bench"], ["laser", "Sheet"], ["sample", "Sample"], ["obj", "Objective"], ["flt", "Filters"], ["pmt", "Camera"], ["scan", "Stage"], ["stack", "Z-stack"], ["ana", "Analysis"]]
                    : [["rig", "Rig"], ["laser", "Laser"], ["obj", "Objective"], ["flt", "Filters"], ["pmt", "Detectors"], ["depth", "Depth"], ["scan", "Scan"], ["stack", "Z-stack"], ["ana", "Analysis"]];
@@ -14469,16 +14480,25 @@ function tpmTabStack(P, g, X, Y, W){
     vrpBtn(P, g, X + 345, Y + 276, 200, 60, V3[Math.max(0, cur)][1], () => { const nx = V3[(Math.max(0, cur) + 1) % V3.length][0]; S.show = nx !== "off"; if (S.show) S.v3 = nx; tpmStack3d(); }, { on: S.show, key: "s3d", size: 20 }); }
   vrpBtn(P, g, X + 560, Y + 276, 210, 60, (S.psf ? "☑" : "☐") + " PSF in 3D", () => { S.psf = !S.psf; tpmStack3d(); }, { on: S.psf, key: "spsf", size: 25 });
   vrpBtn(P, g, X + 785, Y + 276, 110, 60, "Clear", () => { S.planes = []; S.run = null; TPM.xz = null; tpmStack3d(); }, { key: "sclr", size: 24 });
-  vrpBtn(P, g, X + 910, Y + 276, 110, 60, "💾 TIFF", () => tpmStackTiff(), { key: "stif", size: 24, off: !S.planes.length || !!S.run });
+  vrpBtn(P, g, X + 910, Y + 276, 110, 60, "💾 TIFF", () => tpmStackTiff(null), { key: "stif", size: 24, off: !S.planes.length || !!S.run });
   const xz = tpmXZ();
   if (xz){
     tpmTxt(g, "Side view (x against depth, true aspect)", X, Y + 381, 23, "#fff", 620);
     const bw = 620, sc = Math.min(bw / xz.cv.width, 400 / xz.cv.height), w = xz.cv.width * sc, h = xz.cv.height * sc;
+    /* THROUGH THE PLANES (2026-12-04, Søren: "After the stack has been aquired, it would be nice if you could scroll
+       through the different layers"): S.view -1 = the max projection, 0..n-1 = one plane */
+    const n = S.planes.length; S.view = Math.max(-1, Math.min(n - 1, S.view == null ? -1 : S.view));
+    const pl = S.view >= 0 ? S.planes[S.view] : null;
     g.fillStyle = "#000"; g.fillRect(X, Y + 396, bw, 420); g.imageSmoothingEnabled = false; g.drawImage(xz.cv, X + (bw - w) / 2, Y + 396, w, h);
-    tpmTxt(g, "Max projection", X + 650, Y + 381, 23, "#fff");
-    g.drawImage(xz.mx, X + 650, Y + 396, 370, 370); g.imageSmoothingEnabled = true;
-    tpmTxt(g, S.planes.length + " planes, " + S.planes[0].z.toFixed(0) + "–" + S.planes[S.planes.length - 1].z.toFixed(0) + " µm", X + 650, Y + 796, 24, "#e9d5ff");
-  } else { tpmStackSide(g, X, Y + 381, W, 330); tpmLines(g, "Acquire a stack: the focus steps down plane by plane, each raster scan is kept, and the objective goes back to where it was. In 3D the planes sit where they were taken, with the PSF in each (yellow: true height, width × " + TPM.psfMag + ") — when the z-step is bigger than the PSF is tall, you see the gaps.", X, Y + 735, W - 10, 22, "#e9d5ff", 4); }
+    if (pl){ const yk = Y + 396 + h * S.view / n + 2;   // each plane's strip starts at i·dz g.strokeStyle = "#5ff2ff"; g.lineWidth = 3; g.beginPath(); g.moveTo(X + (bw - w) / 2 - 12, yk); g.lineTo(X + (bw + w) / 2 + 12, yk); g.stroke(); }
+    tpmTxt(g, pl ? "Plane " + (S.view + 1) + " of " + n + " · " + pl.z.toFixed(1) + " µm" : "Max projection", X + 650, Y + 381, 23, "#fff", 370);
+    g.drawImage(pl ? pl.cv : xz.mx, X + 650, Y + 396, 370, 370); g.imageSmoothingEnabled = true;
+    tpmTxt(g, n + " planes, " + S.planes[0].z.toFixed(0) + "–" + S.planes[n - 1].z.toFixed(0) + " µm", X + 650, Y + 796, 24, "#e9d5ff");
+    vrpBtn(P, g, X + 650, Y + 836, 60, 54, "◀", () => { S.view = Math.max(-1, S.view - 1); }, { key: "sprev", size: 26 });
+    tpmSlider(P, g, X + 728, Y + 842, 214, S.view < 0 ? "Max proj." : "Plane " + (S.view + 1) + "/" + n, S.view + 1, 0, n, v => { S.view = Math.round(v) - 1; }, { step: 1, key: "sview" });
+    vrpBtn(P, g, X + 960, Y + 836, 60, 54, "▶", () => { S.view = Math.min(n - 1, S.view + 1); }, { key: "snext", size: 26 });
+    TPM.stackWheel = { x: X, y: Y + 396, w: 1020, h: 420 };
+  } else { TPM.stackWheel = null; tpmStackSide(g, X, Y + 381, W, 330); tpmLines(g, "Acquire a stack: the focus steps down plane by plane, each raster scan is kept, and the objective goes back to where it was. In 3D the planes sit where they were taken, with the PSF in each (yellow: true height, width × " + TPM.psfMag + ") — when the z-step is bigger than the PSF is tall, you see the gaps.", X, Y + 735, W - 10, 22, "#e9d5ff", 4); }
 }
 
 /* THE STACK AS AN IMAGEJ TIFF (2026-11-19, Søren: "download your stack as a tiff file as a z-stack with the channels
@@ -14487,8 +14507,8 @@ function tpmTabStack(P, g, X, Y, W){
    labelled (channel, depth), each channel its colour LUT and the display range it had on the rig, an "info" text with
    the settings, and a scale bar as an overlay (a filled bar + its text, on every slice; Image → Overlay → Hide to
    remove it) -- the pixels stay untouched. Written big-endian, as ImageJ itself writes them. */
-function tpmStackTiff(){
-  const Pl = TPM.stack.planes; if (!Pl.length){ flashWarn("Acquire a stack first", 2500, "#ffb070"); return; }
+function tpmStackTiff(PL, tag){
+  const Pl = PL || TPM.stack.planes; if (!Pl.length){ flashWarn("Acquire a stack first", 2500, "#ffb070"); return; }
   const p0 = Pl[0], R = p0.R, F = p0.F, px = F / R, ls = p0.mode === "ls";
   const dz = Pl.length > 1 ? Math.abs(Pl[1].z - Pl[0].z) : TPM.stack.dz;
   let chs = [0, 1].filter(i => p0.on[i]); if (!chs.length) chs = [0, 1];
@@ -14553,7 +14573,7 @@ function tpmStackTiff(){
   for (let z = 0; z < Z; z++) for (const c of chs){ const a = c ? Pl[z].rawR : Pl[z].raw, q = dataOff + k * img;
     for (let i = 0; i < R * R; i++) dv.setUint16(q + i * 2, a ? a[i] : 0); k++; }
   const blob = new Blob([buf], { type: "image/tiff" }), url = URL.createObjectURL(blob), aEl = document.createElement("a");
-  aEl.href = url; aEl.download = "jump_" + (ls ? "lightsheet" : p0.mode) + "_stack_" + Z + "z_" + C + "ch.tif"; document.body.appendChild(aEl); aEl.click(); aEl.remove();
+  aEl.href = url; aEl.download = "jump_" + (ls ? "lightsheet" : p0.mode) + "_" + (tag || "stack_" + Z + "z") + "_" + C + "ch.tif"; document.body.appendChild(aEl); aEl.click(); aEl.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   flashWarn("💾 Saved " + Z + " planes × " + C + " channel" + (C > 1 ? "s" : "") + " as a TIFF — open it in ImageJ/Fiji", 3000, "#5ff2ff");
 }
@@ -14951,6 +14971,8 @@ function tpmOverlay(){
   });
   body.addEventListener("pointerup", e => { e.stopPropagation(); TPM.drag = null; TPP.dirty = true; });
   body.addEventListener("wheel", e => { e.preventDefault(); const p = at(e);
+    const sw = TPM.tab === "stack" ? TPM.stackWheel : null, Sk = TPM.stack;    // the stack's planes, one per wheel step (2026-12-04)
+    if (sw && Sk.planes.length && p.x >= sw.x && p.x <= sw.x + sw.w && p.y >= sw.y && p.y <= sw.y + sw.h){ Sk.view = Math.max(-1, Math.min(Sk.planes.length - 1, (Sk.view == null ? -1 : Sk.view) + Math.sign(e.deltaY))); TPP.dirty = true; return; }
     if (p.x >= 1110 && p.x <= 1760 && p.y >= 112 && p.y <= 762){ TPM.depth = Math.max(tpmMinDepth(), Math.min(tpmMaxDepth(), TPM.depth + Math.sign(e.deltaY) * (e.shiftKey ? 10 : 1))); TPM.built = ""; TPP.dirty = true; } }, { passive: false });
   ["wheel", "contextmenu", "dblclick", "click", "mousedown", "mouseup"].forEach(ev => d.addEventListener(ev, e => e.stopPropagation()));
   TPM.ov = d; d.style.display = ""; layout(); d.style.display = "none";
