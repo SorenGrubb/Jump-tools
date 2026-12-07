@@ -35,6 +35,7 @@
 <script src="core/signin.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="core/tools.js"></script>
+<script src="core/jumplink.js"></script>
 <style>
   :root{
     --bg:#fbfaf8; --ink:#1b1e22; --mut:#5f6873; --line:#e4e1da; --card:#ffffff;
@@ -148,6 +149,7 @@
 "use strict";
 var ENDPOINT = "https://script.google.com/macros/s/AKfycby2n1bN6NzYJuQc_EwbZeLRxOW1p9_7bs0ljxs4CpL2FMsyXnXmwm2AFjeCME41eUVP/exec";
 var CLIENT_ID = "240227117082-gmiv0s37qdqngo3t3ph0lmthg4t4t47p.apps.googleusercontent.com";
+var CENTRES = {};
 var CRED = "", ME = null, INFO = null, EVENTS = [], PEOPLE = [], SHOWN = 300, TOOLS = [], SORT = { k: "last", dir: -1 };
 
 function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -231,12 +233,49 @@ function coordOf(o){
 }
 function linkOf(tool, sheet, o){
   var page = (tool && tool.page) || "ujump.html";
-  if (sheet === "Traced structures" && o.structureId) return page + "?trace=" + encodeURIComponent(o.structureId);
   /* the cell first, by its nucleus; the point as the fallback (2026-12-07: an organelle's point can be nearer another cell) */
   var c = coordOf(o), q = [], nid = String(o.nucleusId == null ? "" : o.nucleusId).trim();
   if (/^\d+$/.test(nid)) q.push("nucleus=" + nid);
   if (c) q.push("at=" + c);
   return page + (q.length ? "?" + q.join("&") : "");
+}
+/* an outline, or an organelle point registered from one: open it on the tracing pad, selected (2026-12-07, Søren:
+   "a link to open it in the tracing pad with that tracing selected, so they can be inspected immediately") */
+/* ── NEUROGLANCER, ON THE ORGANELLE (2026-12-07, Søren: "If it is an organelle location, there should be a link to open
+   it in neuroglancer. Also for the traced organelles, it would be nice with a neuroglancer link with that organelle in
+   center"). The same state core/jumplink.js writes for a coordinate in a forum post, from the tool's own entry in
+   core/tools.js: its EM and segmentation layers, the cell (root id) selected, the organelle as an annotation point --
+   both ends for a two-point organelle such as a cilium -- and the view centred on it. An outline has no centre in its
+   index row; its volumetric centre is the organelle point it registered (fromStructureId), when that row is loaded. */
+function triple(v){
+  var n = String(v == null ? "" : v).split(/[^0-9.\-]+/).filter(Boolean).map(Number);
+  return (n.length >= 3 && n.slice(0, 3).every(isFinite)) ? n.slice(0, 3) : null;
+}
+function ngLinkOf(e){
+  try {
+    if (!(window.UJ && UJ.jumplink && UJ.tools && UJ.tools.hostFor)) return "";
+    var host = UJ.tools.hostFor(e.tool.key), t = UJ.tools.byKey(e.tool.key), o = e.o;
+    if (!host || !t) return "";
+    var pts = [];
+    if (e.sheet === "Organelle locations"){ pts.push(triple(o.pointA) || triple(o.coord)); pts.push(triple(o.pointB)); }
+    else if (e.sheet === "Traced structures") pts.push(CENTRES[e.tool.key + "|" + o.structureId] || null);
+    pts = pts.filter(Boolean);
+    if (!pts.length) return "";
+    var volOf = function(p){
+      var nm = [p[0] * t.res[0], p[1] * t.res[1], p[2] * t.res[2]];
+      var v = host.volumes.filter(function(v){ var b = v.bb; return b && nm[0] >= b.xmin && nm[0] <= b.xmax && nm[1] >= b.ymin && nm[1] <= b.ymax && nm[2] >= b.zmin && nm[2] <= b.zmax; })[0];
+      return (v || host.volumes[0]).key;
+    };
+    var what = e.sheet === "Traced structures" ? (o.name || pretty(o.kind) || "outline") : pretty(o.kind || "organelle");
+    var hits = pts.map(function(p, i){ return { kind: "point", voxel: p, volume: volOf(p), label: what + (pts.length > 1 ? (i ? " (end)" : " (start)") : "") }; });
+    var root = String(o.rootId == null ? "" : o.rootId).trim();
+    if (/^\d{10,}$/.test(root)) hits.push({ kind: "root", id: root });
+    return UJ.jumplink.url(hits, { host: host }) || "";
+  } catch (_e){ return ""; }
+}
+function padLinkOf(tool, sheet, o){
+  var sid = String((sheet === "Traced structures" ? o.structureId : o.fromStructureId) || "").trim();
+  return sid ? ((tool && tool.page) || "ujump.html") + "?trace=" + encodeURIComponent(sid) : "";
 }
 function nameOf(email, o){
   var h = INFO && INFO.handles ? INFO.handles[email] : "";
@@ -276,6 +315,10 @@ async function loadAll(){
   say("Reading every tool — the first answer can take half a minute if the backend has been idle.");
   await Promise.all(TOOLS.map(function(t){ return loadTool(t, days); }));
   EVENTS.sort(function(a, b){ return (b.when ? b.when.getTime() : 0) - (a.when ? a.when.getTime() : 0); });
+  /* each outline's volumetric centre: the organelle point it registered */
+  CENTRES = {};
+  EVENTS.forEach(function(e){ var o = e.o, p = triple(o.pointA);
+    if (e.sheet === "Organelle locations" && o.fromStructureId && p) CENTRES[e.tool.key + "|" + o.fromStructureId] = p; });
   buildPeople(days); fillFilters(); drawKpis(days); drawChart(days); drawPeople(); render();
   say(EVENTS.length ? EVENTS.length.toLocaleString() + " contributions from " + PEOPLE.length + " people in " + document.getElementById("fDays").selectedOptions[0].text + "." : "No contributions in this period.");
 }
@@ -406,8 +449,9 @@ function render(){
       + '<div class="what">' + toolTag(e.tool.key) + '<span class="person" data-em="' + esc(e.email) + '" title="' + esc(e.email) + ' — only their reports">' + esc(e.who) + '</span>' + e.html
       + (cell.length ? '<div class="meta">' + cell.join(" · ") + '</div>' : '') + '</div>'
       + '<div class="acts">'
-      + '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(linkOf(e.tool, e.sheet, o)) + '" title="'
-        + (e.sheet === "Traced structures" ? "Open this outline on the tracing pad" : "Open the cell in " + esc(e.tool.label) + ", to check or change it") + '">Open in ' + esc(e.tool.label) + '</a>'
+      + '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(linkOf(e.tool, e.sheet, o)) + '" title="Open the cell in ' + esc(e.tool.label) + ', to check or change it">Open in ' + esc(e.tool.label) + '</a>'
+      + (function(){ var ng = ngLinkOf(e); return ng ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(ng) + '" title="Open in Neuroglancer, centred on this ' + (e.sheet === "Traced structures" ? "outline" : "organelle") + ', with the cell selected">◎ Neuroglancer</a>' : ""; })()
+      + (padLinkOf(e.tool, e.sheet, o) ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(padLinkOf(e.tool, e.sheet, o)) + '" title="Open this outline on the tracing pad, selected">✎ On the pad</a>' : '')
       + (canDel && !e.gone ? '<button class="btn del" data-del="' + idx + '" title="Delete from the dataset, for everyone (a copy is kept)">Delete</button>' : '')
       + '</div></div>';
   });
