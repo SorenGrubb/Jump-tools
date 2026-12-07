@@ -545,16 +545,47 @@ var TRACING_NOBODY = "(not named)";
 /* ── ?trace=<structureId>: OPEN THAT OUTLINE ON THE PAD (2026-11-03) ──────────────────────────
    The "Edit" link on mywork.html. The pad's own opener, after the page has wired itself; tried for
    up to half a minute while the card and the pad come up. */
+/* ── AND ?traceCell= / ?traceNg=: THE CELL IT IS IN, ON IT (2026-12-07) ─────────────────────────
+   Søren, from the admin page: "I actually wanted to have the cell with all its traced organelles shown, but with that
+   particular organelle in center. Also ... open it in the tracing in the pad directly with the organelle selected."
+   ?traceCell=<sid> is the cell's "Open all in the pad" with that structure first (structure 1, selected, the pad on
+   it); ?traceNg=<sid> is the cell's "Neuroglancer" centred on that structure, in this tab (a tab opened at page load
+   is what pop-up blockers stop). The cell is the group the list makes, by tracingCellKeyOf. */
+var TRACING_OPEN_HERE = false;
+async function tracingCellSidsOf(sid){
+  var list = [];
+  try { list = await tracingIndexFetch(); } catch (_e){ list = TRACING_SHARED || []; }
+  var nucOf = function(t){ var v = String(t.nucleusId || ""); return /:$/.test(v) ? "" : v; };
+  var me = (list || []).filter(function(t){ return t.structureId === sid; })[0];
+  if (!me) return [sid];
+  var k = tracingCellKeyOf(nucOf(me), me.rootId, me.cellCoord);
+  if (!k) return [sid];
+  return [sid].concat(list.filter(function(t){
+    return t.structureId !== sid && tracingCellKeyOf(nucOf(t), t.rootId, t.cellCoord) === k;
+  }).map(function(t){ return t.structureId; }));
+}
 (function(){
-  var sid = "";
-  try { sid = new URLSearchParams(location.search).get("trace") || ""; } catch (_e){}
+  var sid = "", mode = "one";
+  try {
+    var q = new URLSearchParams(location.search);
+    sid = q.get("trace") || "";
+    if (!sid && q.get("traceCell")){ sid = q.get("traceCell"); mode = "cell"; }
+    if (!sid && q.get("traceNg")){ sid = q.get("traceNg"); mode = "ng"; }
+  } catch (_e){}
   if (!sid) return;
   var tries = 0;
   function go(){
     tries++;
     if (typeof tracingOpenShared === "function" && document.getElementById("tracePad")
         && typeof REPORT_ENDPOINT !== "undefined" && REPORT_ENDPOINT){
-      try { tracingOpenShared(sid, null); } catch (e){ console.warn("[?trace]", e); }
+      try {
+        if (mode === "one") tracingOpenShared(sid, null);
+        else tracingCellSidsOf(sid).then(function(sids){
+          if (mode === "cell") return tracingOpenCellShared(sids, null);
+          TRACING_OPEN_HERE = true;
+          return tracingCellSharedInViewer(sids, null, sid);
+        }).catch(function(e){ console.warn("[?" + (mode === "cell" ? "traceCell" : "traceNg") + "]", e); });
+      } catch (e){ console.warn("[?trace]", e); }
       return;
     }
     if (tries < 60) setTimeout(go, 500);
@@ -2341,6 +2372,8 @@ function tracingHeldTab(){ var w = TRACING_HELD_WIN; TRACING_HELD_WIN = null; re
    the browser refused -- pop-ups off -- so the caller can say so rather than look like it did
    nothing. */
 function tracingOpenUrl(url){
+  /* a ?traceNg= link: this tab becomes the viewer (2026-12-07) */
+  if (TRACING_OPEN_HERE){ TRACING_OPEN_HERE = false; try { location.href = url; return true; } catch (_e){} }
   var held = tracingHeldTab();
   if (held){
     try { held.opener = null; } catch (_e){}
@@ -2513,13 +2546,15 @@ function tracingViewerOpen(structs, say, ids){
   else {
     /* The tab reserved at the click, or one opened now -- either way it is taken BEFORE the
        community's root IDs are fetched, for the same reason. */
-    let win = tracingHeldTab();
-    if (!win) try { win = window.open("", "_blank"); } catch (_e){}
-    if (!win){ tracingSayBlocked(st); return; }
+    const here = TRACING_OPEN_HERE; TRACING_OPEN_HERE = false;      // a ?traceNg= link: this tab (2026-12-07)
+    let win = here ? null : tracingHeldTab();
+    if (!win && !here) try { win = window.open("", "_blank"); } catch (_e){}
+    if (!win && !here){ tracingSayBlocked(st); return; }
     tracingExtraRootsFor(nucId, rootId).then(function(extra){
       let u = url;
       if (tracingAddRootsTo(st, extra)) u = base + "#!" + encodeURIComponent(JSON.stringify(st));
       if (win){ try { win.opener = null; } catch (_e){} win.location.href = u; }
+      else if (here) location.href = u;
       else window.open(u, "_blank", "noopener");
       if (extra.length && !wasLong) tracingSay((say || ("Opened in the viewer at " + pos.join(", ") + ".")) + " The cell "
         + "is shown with its " + extra.length + " community-proposed root ID" + (extra.length === 1 ? "" : "s")
@@ -5638,9 +5673,9 @@ function tracingFailedSay(got){
     return x.sid + ": " + x.error; }).join("; ") + ")." : "";
 }
 
-async function tracingCellSharedInViewer(sids, btn){
+async function tracingCellSharedInViewer(sids, btn, focusSid){
   if (!sids.length) return;
-  tracingReserveTab("Reading this cell\u2019s tracings from the dataset, then opening the viewer\u2026");
+  if (!TRACING_OPEN_HERE) tracingReserveTab("Reading this cell\u2019s tracings from the dataset, then opening the viewer\u2026");
   const got = await tracingFetchCell(sids, btn);
   const good = got.filter(function(x){ return !x.error; });
   if (!good.length){
@@ -5655,6 +5690,12 @@ async function tracingCellSharedInViewer(sids, btn){
     coord = coord || x.t.cellCoord || x.st.cellCoord || "";
   });
   ids.centre = tracingCellCentre(coord, ids.nuc);
+  /* centred on one of them, when asked (?traceNg=, 2026-12-07) */
+  if (focusSid){
+    const f = good.filter(function(x){ return String(x.st.structureId || x.sid) === String(focusSid); })[0];
+    const c = f ? tracingCentreOf([f.st]) : null;
+    if (c) ids.centre = c;
+  }
   tracingViewerOpen(good.map(function(x){
       return { name: x.st.name || x.t.name || x.sid, color: x.t.color || x.st.color || "#40e28c", rings: x.st.rings }; }),
     "Opened all " + good.length + " of this cell’s tracings in the viewer, each in its own colour. "

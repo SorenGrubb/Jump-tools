@@ -252,6 +252,10 @@ function triple(v){
   return (n.length >= 3 && n.slice(0, 3).every(isFinite)) ? n.slice(0, 3) : null;
 }
 function ngLinkOf(e){
+  /* an outline: the cell's own Neuroglancer view, every tracing of it, centred on this one (2026-12-07, Søren: "the cell
+     with all its traced organelles shown, but with that particular organelle in center") -- built by the tool itself */
+  var sid = sidOf(e.sheet, e.o);
+  if (sid) return ((e.tool && e.tool.page) || "ujump.html") + "?traceNg=" + encodeURIComponent(sid);
   try {
     if (!(window.UJ && UJ.jumplink && UJ.tools && UJ.tools.hostFor)) return "";
     var host = UJ.tools.hostFor(e.tool.key), t = UJ.tools.byKey(e.tool.key), o = e.o;
@@ -273,9 +277,11 @@ function ngLinkOf(e){
     return UJ.jumplink.url(hits, { host: host }) || "";
   } catch (_e){ return ""; }
 }
+function sidOf(sheet, o){ return String((sheet === "Traced structures" ? o.structureId : o.fromStructureId) || "").trim(); }
+/* the cell's whole set on the pad, this one first and selected (2026-12-07) */
 function padLinkOf(tool, sheet, o){
-  var sid = String((sheet === "Traced structures" ? o.structureId : o.fromStructureId) || "").trim();
-  return sid ? ((tool && tool.page) || "ujump.html") + "?trace=" + encodeURIComponent(sid) : "";
+  var sid = sidOf(sheet, o);
+  return sid ? ((tool && tool.page) || "ujump.html") + "?traceCell=" + encodeURIComponent(sid) : "";
 }
 function nameOf(email, o){
   var h = INFO && INFO.handles ? INFO.handles[email] : "";
@@ -450,8 +456,8 @@ function render(){
       + (cell.length ? '<div class="meta">' + cell.join(" · ") + '</div>' : '') + '</div>'
       + '<div class="acts">'
       + '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(linkOf(e.tool, e.sheet, o)) + '" title="Open the cell in ' + esc(e.tool.label) + ', to check or change it">Open in ' + esc(e.tool.label) + '</a>'
-      + (function(){ var ng = ngLinkOf(e); return ng ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(ng) + '" title="Open in Neuroglancer, centred on this ' + (e.sheet === "Traced structures" ? "outline" : "organelle") + ', with the cell selected">◎ Neuroglancer</a>' : ""; })()
-      + (padLinkOf(e.tool, e.sheet, o) ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(padLinkOf(e.tool, e.sheet, o)) + '" title="Open this outline on the tracing pad, selected">✎ On the pad</a>' : '')
+      + (function(){ var ng = ngLinkOf(e); return ng ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(ng) + '" title="' + (sidOf(e.sheet, o) ? 'Neuroglancer: the cell with all its traced organelles, centred on this one' : 'Neuroglancer, centred on this organelle, with the cell selected') + '">◎ Neuroglancer</a>' : ""; })()
+      + (padLinkOf(e.tool, e.sheet, o) ? '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(padLinkOf(e.tool, e.sheet, o)) + '" title="The tracing pad: all of this cell’s tracings, this one first and selected">✎ On the pad</a>' : '')
       + (canDel && !e.gone ? '<button class="btn del" data-del="' + idx + '" title="Delete from the dataset, for everyone (a copy is kept)">Delete</button>' : '')
       + '</div></div>';
   });
