@@ -3831,6 +3831,32 @@ function jumpToVoxel(x,y,z){
   document.getElementById("go").click();
 }
 function jumpToNucleusIndex(i){jumpToVoxel(NX[i],NY[i],NZ[i]);}
+/* ── ?nucleus=<id> and ?at=x,y,z: a cell named in a link, opened here ─────────  2026-12-07
+   As µJump's (which had ?at= since 2026-10-19; this page was built from it before then). The nucleus first -- its centre
+   from this page's own table, through jumpToNucleusIndex, as the nucleus search does -- then the point. Shown on the Jump
+   tab with the coordinate panel open. Runs once even if a rebuild from µJump brings µJump's own copy in as well. */
+(function(){
+  function run(){
+    if(window.__atOpened)return; window.__atOpened=true;
+    var raw=null,nid=null;
+    try{ var q=new URLSearchParams(location.search); raw=q.get("at"); nid=q.get("nucleus"); }catch(e){}
+    var ni=(nid&&typeof nidToIndex==="function")?nidToIndex(String(nid).trim()):-1, p=null;
+    if(ni<0&&raw){ p=String(raw).split(/[^0-9.\-]+/).filter(function(v){return v!=="";}).map(Number);
+      if(p.length!==3||p.some(function(v){return !isFinite(v);}))p=null; }
+    if(ni<0&&!p)return;
+    try{
+      var jt=document.querySelector('#mainTabs .tabbtn[data-tab="jump"]');
+      if(jt&&!jt.classList.contains("active"))jt.click();
+      var panel=document.getElementById("coordPanel");
+      if(panel)panel.open=true;
+      if(ni>=0)jumpToNucleusIndex(ni); else jumpToVoxel(p[0],p[1],p[2]);
+      if(panel&&panel.scrollIntoView)panel.scrollIntoView({block:"start"});
+    }catch(err){ console.warn("[?nucleus/?at] could not open that cell",err); }
+  }
+  function later(){ setTimeout(run,0); }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",later);
+  else later();
+})();
 
 /* 2026-08-10 (Søren: two separate requests, handled together since they're the same UI pattern) --
    (1) "a search function for a root ID or a nucleus ID below the coordinates input, which is
