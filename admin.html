@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<script>
+/* Same theme key as every tool, resolved before the first paint. */
+(function(){
+  var t = null;
+  try { t = localStorage.getItem("ujump_theme"); } catch(e){}
+  if (t !== "light" && t !== "dark")
+    t = (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
+<title>Admin · Jump tools</title>
+<!--
+  THE ADMINISTRATORS' DASHBOARD (2026-12-07). Søren: "For Jump, it would be nice with a dashboard or an admin
+  profile just for me where I can see who is active and what they are reporting. ... where I can go directly
+  to their reports and edit them in Jump. It should be only me who can do this with my Google login:
+  soren@grubb.dk but there should be the option that I can add more people."
+
+  READS: ?adminInfo=<ID token> (am I an administrator, who else is, everybody's handle) and
+  ?adminReports=<ID token>&ds=<tool>&days=<n> for every tool in core/tools.js, in parallel -- every person's
+  rows from the same sheets "My contributions" reads for one person. Admin.gs refuses both to anybody who is
+  not an administrator; this page only shows what the backend lets through, so it holds no secret itself.
+  OPEN goes to the cell in its tool, where an administrator can change things (restore an identification,
+  remove a root ID, delete an organelle or outline). DELETE here does the same as on "My contributions", and
+  is allowed for administrators for anybody's organelle report or outline.
+  ADMINISTRATORS: the owner (soren@grubb.dk) adds and removes them at the bottom of the page.
+  Activity here means contributions: a visit that saves nothing leaves no trace and is not counted.
+-->
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='38' fill='none' stroke='%2327c9a3' stroke-width='9'/><circle cx='50' cy='50' r='12' fill='%2327c9a3'/></svg>">
+<script src="core/signin.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="core/tools.js"></script>
+<style>
+  :root{
+    --bg:#fbfaf8; --ink:#1b1e22; --mut:#5f6873; --line:#e4e1da; --card:#ffffff;
+    --accent:#0f766e; --on-accent:#ffffff; --bad:#c62828; --chip:#eef2f1; --bar:#0f766e;
+  }
+  [data-theme="dark"]{
+    --bg:#0d1117; --ink:#e6edf3; --mut:#8b949e; --line:#30363d; --card:#161b22;
+    --accent:#27e0b3; --on-accent:#0d1117; --bad:#f85149; --chip:#1f2a2e; --bar:#27e0b3;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:0 16px 60px}
+  a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+  header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:22px 0 10px;border-bottom:1px solid var(--line)}
+  header h1{font-size:22px;margin:0;flex:1 1 auto}
+  header .home{font-size:13px}
+  h2{font-size:16px;margin:26px 0 8px}
+  .status{font-size:13px;color:var(--mut);margin:6px 0}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 6px}
+  .bar select,.bar input[type=search],.bar input[type=email]{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;font-size:13px}
+  .bar input[type=search]{flex:1 1 200px;min-width:0}
+  .bar label{font-size:13px;color:var(--mut);display:flex;gap:5px;align-items:center}
+  .btn{background:var(--accent);color:var(--on-accent);border:0;border-radius:8px;padding:7px 12px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--line)}
+  .btn.del{background:transparent;color:var(--bad);border:1px solid var(--line);font-weight:500}
+  .btn:disabled{opacity:.5;cursor:default}
+  .tools{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+  .tools span{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 9px;color:var(--mut)}
+  .tools span.ok{color:var(--ink)} .tools span.err{color:var(--bad)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  .kpi .n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+  .kpi .l{font-size:12px;color:var(--mut)}
+  .chart{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .chart svg{display:block;width:100%;height:140px}
+  .chart .ax{font-size:11px;color:var(--mut);display:flex;justify-content:space-between}
+  .tbl{width:100%;border-collapse:collapse;font-size:13px}
+  .tbl th{text-align:left;font-weight:600;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line);padding:6px 6px;white-space:nowrap;cursor:pointer;user-select:none}
+  .tbl td{border-bottom:1px solid var(--line);padding:6px 6px;vertical-align:top}
+  .tbl td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .tbl tr.pick{background:var(--chip)}
+  .tbl .who b{font-weight:600} .tbl .who .em{color:var(--mut);font-size:12px;overflow-wrap:anywhere}
+  .scroll{overflow-x:auto}
+  h3.day{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:20px 0 6px;border-bottom:1px solid var(--line);padding-bottom:4px}
+  .ev{display:grid;grid-template-columns:62px 1fr auto;gap:4px 10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--line)}
+  .ev .t{font-size:12px;color:var(--mut);padding-top:2px;font-variant-numeric:tabular-nums}
+  .ev .what{min-width:0}
+  .ev .what b{font-weight:600}
+  .ev .meta{font-size:12px;color:var(--mut);overflow-wrap:anywhere}
+  .ev .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .ev .acts .btn{padding:4px 9px;font-size:12px}
+  .tag{display:inline-block;font-size:11px;border-radius:6px;padding:0 6px;margin-right:6px;background:var(--chip);color:var(--ink);vertical-align:1px;border-left:3px solid var(--tc,var(--accent))}
+  .person{font-size:12px;font-weight:600;margin-right:6px;cursor:pointer}
+  .gone{opacity:.45;text-decoration:line-through}
+  .more{margin:16px 0;text-align:center}
+  .admins li{margin:4px 0;font-size:14px}
+  .admins li .m{color:var(--mut);font-size:12px}
+  #signin{margin:16px 0}
+  @media (max-width:560px){ .ev{grid-template-columns:54px 1fr} .ev .acts{grid-column:2;justify-content:flex-start} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Admin</h1>
+    <a class="home" href="mywork.html">My contributions</a>
+    <a class="home" href="index.html">← All tools</a>
+  </header>
+  <div id="signin"></div>
+  <div class="status" id="status">Sign in with Google. This page is for the Jump administrators.</div>
+
+  <div id="main" style="display:none">
+    <div class="bar">
+      <label>Period <select id="fDays">
+        <option value="7">last 7 days</option><option value="30" selected>last 30 days</option>
+        <option value="90">last 90 days</option><option value="365">last year</option><option value="3650">everything</option>
+      </select></label>
+      <button class="btn ghost" id="reload" title="Read everything again">↻ Reload</button>
+    </div>
+    <div class="tools" id="tools"></div>
+    <div class="kpis" id="kpis"></div>
+    <div class="chart"><div class="status" id="chartTitle" style="margin:0 0 4px">Contributions per day</div><svg id="chart" preserveAspectRatio="none"></svg><div class="ax" id="chartAx"></div></div>
+
+    <h2>Who is active</h2>
+    <div class="status">Click a person to see only their reports below.</div>
+    <div class="scroll"><table class="tbl" id="people"></table></div>
+
+    <h2 id="feedH">What they report</h2>
+    <div class="bar">
+      <select id="fPerson"><option value="">Everybody</option></select>
+      <select id="fTool"><option value="">All tools</option></select>
+      <select id="fType"><option value="">Everything</option></select>
+      <input type="search" id="fText" placeholder="Search: cell id, type, organelle, comment…">
+      <label title="Answers to the AI's organelle suggestions on the tracing pad — there can be a great many"><input type="checkbox" id="fAi"> AI training answers</label>
+    </div>
+    <div id="list"></div>
+
+    <div id="adminBox" style="display:none">
+      <h2>Administrators</h2>
+      <div class="status">Administrators see this page, and in the tools they can delete anybody's organelle report or outline, restore an older identification and remove a proposed root ID. Only the owner can add or remove them.</div>
+      <ul class="admins" id="admins"></ul>
+      <div class="bar" id="addBar" style="display:none">
+        <input type="email" id="addEmail" placeholder="their Google e-mail address" style="flex:1 1 240px">
+        <button class="btn" id="addBtn">Add administrator</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+"use strict";
+var ENDPOINT = "https://script.google.com/macros/s/AKfycby2n1bN6NzYJuQc_EwbZeLRxOW1p9_7bs0ljxs4CpL2FMsyXnXmwm2AFjeCME41eUVP/exec";
+var CLIENT_ID = "240227117082-gmiv0s37qdqngo3t3ph0lmthg4t4t47p.apps.googleusercontent.com";
+var CRED = "", ME = null, INFO = null, EVENTS = [], PEOPLE = [], SHOWN = 300, TOOLS = [], SORT = { k: "last", dir: -1 };
+
+function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function say(t, bad){ var el = document.getElementById("status"); el.textContent = t; el.style.color = bad ? "var(--bad)" : ""; }
+function jwt(c){
+  try { return JSON.parse(decodeURIComponent(atob(c.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")).split("").map(function(ch){
+    return "%" + ("00" + ch.charCodeAt(0).toString(16)).slice(-2); }).join(""))); } catch (_e){ return null; }
+}
+function dark(){ return document.documentElement.getAttribute("data-theme") === "dark"; }
+
+/* ── SIGN-IN, AND AM I AN ADMINISTRATOR ───────────────────────────────────────────── */
+function onCred(resp){
+  var p = jwt(resp && resp.credential);
+  if (!p || !p.email){ say("That sign-in could not be read — try again.", true); return; }
+  CRED = resp.credential; ME = p;
+  document.getElementById("signin").innerHTML = '<span class="status">Signed in as <b>' + esc(p.name || p.email) + '</b></span>';
+  checkAdmin();
+}
+function gsiReady(){
+  if (!(window.google && google.accounts && google.accounts.id)){ setTimeout(gsiReady, 200); return; }
+  google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCred, auto_select: true });
+  google.accounts.id.renderButton(document.getElementById("signin"), { theme: "filled_blue", size: "large", text: "signin_with" });
+  try { google.accounts.id.prompt(); } catch (_e){}
+}
+async function checkAdmin(){
+  say("Checking that this account is an administrator…");
+  try {
+    var r = await fetch(ENDPOINT + "?adminInfo=" + encodeURIComponent(CRED));
+    var d = await r.json();
+    if (!d.ok){
+      if (d.error === "not_admin"){ say(ME.email + " is not a Jump administrator. Ask the owner to add you."); return; }
+      if (d.error === "unauthenticated"){ say("Your Google sign-in could not be checked (it may have expired) — sign in again.", true); return; }
+      throw new Error(d.error || "no answer");
+    }
+    INFO = d;
+    document.getElementById("main").style.display = "";
+    drawAdmins();
+    loadAll();
+  } catch (e){ say("Could not reach the backend: " + (e && e.message || e), true); }
+}
+
+/* ── WHAT EACH ROW IS (as on "My contributions") ─────────────────────────────────── */
+function obj(headers, row){ var o = {}; headers.forEach(function(h, i){ o[h] = row[i]; }); return o; }
+function pretty(s){ s = String(s || "").replace(/_/g, " "); return s.charAt(0).toUpperCase() + s.slice(1); }
+var TYPES = {
+  "New identifications": { cat: "Identifications", say: function(o){ return "identified the cell as <b>" + esc(o.identified || "?") + "</b>"; } },
+  "Confirmations": { cat: "Identifications", say: function(o){ return "confirmed <b>" + esc(o.identified || "?") + "</b>"; } },
+  "Discrepancies": { cat: "Identifications", say: function(o){ return "disagreed with the prediction: <b>" + esc(o.identified || "?") + "</b>"; } },
+  "Merged splits": { cat: "Identifications", say: function(o){ return "split a merged nucleus: <b>" + esc(o.identified || "?") + "</b>"; } },
+  "New cells (no nucleus)": { cat: "New cells", say: function(o){ return "found a new cell: <b>" + esc(o.identified || "?") + "</b>"; } },
+  "Not a nucleus": { cat: "New cells", say: function(){ return "flagged a detection as <b>not a nucleus</b>"; } },
+  "Organelle locations": { cat: "Organelles", say: function(o){
+      if (o.path === "ai-correction") return "AI training answer: <b>" + esc(pretty(o.kind)) + "</b>";
+      if (o.source === "segmentation") return "outline centre registered: <b>" + esc(pretty(o.kind)) + "</b>";
+      return "added an organelle: <b>" + esc(pretty(o.kind)) + "</b>"; } },
+  "Traced structures": { cat: "Outlines", say: function(o){
+      return "traced <b>" + esc(o.name || pretty(o.kind) || "a structure") + "</b> — " + (o.contours || 0) + " contours on " + (o.sections || 0) + " sections"; } },
+  "Computed volumes": { cat: "Volumes", say: function(o){ return "computed the cell's volume: <b>" + esc(o.volumeUm3) + " µm³</b>"; } },
+  "Root ID proposals": { cat: "Root IDs", say: function(o){ return "proposed root ID <b>" + esc(o.rootId) + "</b>"; } },
+  "Root ID votes": { cat: "Votes", say: function(o){ return "voted " + (Number(o.vote) >= 0 ? "for" : "against") + " root ID " + esc(o.rootId); } },
+  "Identity votes": { cat: "Votes", say: function(o){ return "voted on an identity" + (o.identity ? ": " + esc(o.identity) : ""); } },
+  "Favourites": { cat: "Favourites", say: function(){ return "starred a cell"; } },
+  "Mesh contacts": { cat: "Cell contacts", say: function(){ return "checked cell contacts"; } },
+  "Mesh proximity": { cat: "Cell contacts", say: function(){ return "checked cell proximity"; } }
+};
+function describe(sheet, o){
+  var t = TYPES[sheet];
+  if (t) return { cat: t.cat, html: t.say(o) };
+  var main = o.identified || o.name || o.kind || o.cellType || "";
+  return { cat: sheet, html: esc(sheet) + (main ? ": <b>" + esc(main) + "</b>" : "") };
+}
+function whenOf(o){
+  var v = o.timestamp || o.updated || o.at || o.time || o.date || "";
+  var d = new Date(v);
+  return isNaN(d) ? null : d;
+}
+function coordOf(o){
+  var c = String(o.coord || o.cellCoord || o.pointA || o.position || "").trim();
+  var n = c.split(/[^0-9.\-]+/).filter(Boolean).map(Number);
+  return (n.length >= 3 && n.slice(0, 3).every(isFinite)) ? n.slice(0, 3).map(Math.round).join(",") : "";
+}
+function linkOf(tool, sheet, o){
+  var page = (tool && tool.page) || "ujump.html";
+  if (sheet === "Traced structures" && o.structureId) return page + "?trace=" + encodeURIComponent(o.structureId);
+  var c = coordOf(o);
+  return page + (c ? "?at=" + c : "");
+}
+function nameOf(email, o){
+  var h = INFO && INFO.handles ? INFO.handles[email] : "";
+  return h || o.reporterName || o.proposedByName || email.split("@")[0];
+}
+
+/* ── READ EVERY TOOL ─────────────────────────────────────────────────────────────── */
+async function loadTool(t, days){
+  var chip = document.getElementById("tool_" + t.key);
+  try {
+    var r = await fetch(ENDPOINT + "?adminReports=" + encodeURIComponent(CRED) + "&ds=" + encodeURIComponent(t.key) + "&days=" + days);
+    var d = await r.json();
+    if (!d || !d.ok || !d.sheets) throw new Error((d && d.error) || "no answer");
+    var n = 0;
+    Object.keys(d.sheets).forEach(function(sheet){
+      var s = d.sheets[sheet], iE = s.headers.indexOf(s.emailCol);
+      (s.rows || []).forEach(function(row){
+        var o = obj(s.headers, row), email = String(row[iE] || "").trim().toLowerCase();
+        if (!email) return;
+        var dsc = describe(sheet, o);
+        EVENTS.push({ tool: t, sheet: sheet, o: o, when: whenOf(o), email: email, who: nameOf(email, o), cat: dsc.cat, html: dsc.html,
+                      ai: sheet === "Organelle locations" && o.path === "ai-correction",
+                      text: (Object.keys(o).map(function(k){ return o[k]; }).join(" ") + " " + sheet + " " + t.label + " " + email).toLowerCase() });
+        n++;
+      });
+    });
+    chip.className = "ok"; chip.textContent = t.label + " · " + n.toLocaleString();
+  } catch (e){
+    chip.className = "err"; chip.textContent = t.label + " · could not be read"; chip.title = String(e && e.message || e);
+  }
+}
+async function loadAll(){
+  EVENTS = []; SHOWN = 300;
+  var days = Number(document.getElementById("fDays").value) || 30;
+  TOOLS = (window.UJ && UJ.tools && UJ.tools.all) ? UJ.tools.all() : [{ key: "ujump", label: "µJump", page: "ujump.html" }];
+  document.getElementById("tools").innerHTML = TOOLS.map(function(t){ return '<span id="tool_' + esc(t.key) + '">' + esc(t.label) + ' · …</span>'; }).join("");
+  say("Reading every tool — the first answer can take half a minute if the backend has been idle.");
+  await Promise.all(TOOLS.map(function(t){ return loadTool(t, days); }));
+  EVENTS.sort(function(a, b){ return (b.when ? b.when.getTime() : 0) - (a.when ? a.when.getTime() : 0); });
+  buildPeople(days); fillFilters(); drawKpis(days); drawChart(days); drawPeople(); render();
+  say(EVENTS.length ? EVENTS.length.toLocaleString() + " contributions from " + PEOPLE.length + " people in " + document.getElementById("fDays").selectedOptions[0].text + "." : "No contributions in this period.");
+}
+
+/* ── PEOPLE ──────────────────────────────────────────────────────────────────────── */
+function buildPeople(days){
+  var now = Date.now(), m = {};
+  EVENTS.forEach(function(e){
+    var p = m[e.email] || (m[e.email] = { email: e.email, who: e.who, n: 0, n7: 0, n1: 0, ai: 0, last: null, tools: {}, cats: {} });
+    if (e.ai){ p.ai++; } else { p.n++; p.cats[e.cat] = (p.cats[e.cat] || 0) + 1; }
+    var t = e.when ? e.when.getTime() : 0;
+    if (t && now - t < 7 * 864e5 && !e.ai) p.n7++;
+    if (t && now - t < 864e5 && !e.ai) p.n1++;
+    if (t && (!p.last || t > p.last)) p.last = t;
+    p.tools[e.tool.key] = (p.tools[e.tool.key] || 0) + 1;
+  });
+  PEOPLE = Object.keys(m).map(function(k){ return m[k]; });
+}
+function ago(t){
+  if (!t) return "—";
+  var s = (Date.now() - t) / 1000;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  if (s < 86400 * 14){ var dd = Math.round(s / 86400); return dd + (dd === 1 ? " day ago" : " days ago"); }
+  return new Date(t).toLocaleDateString();
+}
+function toolTag(key){
+  var t = TOOLS.filter(function(x){ return x.key === key; })[0] || { label: key };
+  var c = dark() ? (t.dark || "") : (t.light || "");
+  return '<span class="tag" style="--tc:' + esc(c || "var(--accent)") + '">' + esc(t.label) + '</span>';
+}
+function drawPeople(){
+  var cols = [["who", "Person"], ["last", "Last active"], ["n1", "24 h"], ["n7", "7 days"], ["n", "Period"], ["tools", "Tools"], ["cats", "Mostly"]];
+  var L = PEOPLE.slice().sort(function(a, b){
+    var k = SORT.k, va = k === "who" ? String(a.who).toLowerCase() : k === "tools" ? Object.keys(a.tools).length : a[k] || 0,
+        vb = k === "who" ? String(b.who).toLowerCase() : k === "tools" ? Object.keys(b.tools).length : b[k] || 0;
+    return va < vb ? -SORT.dir : va > vb ? SORT.dir : 0;
+  });
+  var pick = document.getElementById("fPerson").value;
+  var h = "<tr>" + cols.map(function(c){ return '<th data-k="' + c[0] + '">' + c[1] + (SORT.k === c[0] ? (SORT.dir < 0 ? " ▾" : " ▴") : "") + "</th>"; }).join("") + "</tr>";
+  L.forEach(function(p){
+    var cats = Object.keys(p.cats).sort(function(a, b){ return p.cats[b] - p.cats[a]; }).slice(0, 2).map(function(c){ return esc(c) + " " + p.cats[c]; }).join(", ");
+    h += '<tr data-em="' + esc(p.email) + '"' + (pick === p.email ? ' class="pick"' : "") + ' style="cursor:pointer">'
+      + '<td class="who"><b>' + esc(p.who) + '</b><div class="em">' + esc(p.email) + '</div></td>'
+      + '<td>' + esc(ago(p.last)) + '</td><td class="num">' + p.n1 + '</td><td class="num">' + p.n7 + '</td>'
+      + '<td class="num" title="' + (p.ai ? p.ai + " AI training answers not counted" : "") + '">' + p.n + (p.ai ? ' <span class="em" style="color:var(--mut)">+' + p.ai + ' AI</span>' : "") + '</td>'
+      + '<td>' + Object.keys(p.tools).map(toolTag).join("") + '</td><td>' + cats + '</td></tr>';
+  });
+  var tb = document.getElementById("people");
+  tb.innerHTML = L.length ? h : '<tr><td class="status">Nobody in this period.</td></tr>';
+  [].slice.call(tb.querySelectorAll("th")).forEach(function(th){ th.onclick = function(){ var k = th.dataset.k; SORT = { k: k, dir: SORT.k === k ? -SORT.dir : (k === "who" ? 1 : -1) }; drawPeople(); }; });
+  [].slice.call(tb.querySelectorAll("tr[data-em]")).forEach(function(tr){ tr.onclick = function(){ showPerson(tr.dataset.em); }; });
+}
+function showPerson(em){
+  var f = document.getElementById("fPerson");
+  f.value = f.value === em ? "" : em; SHOWN = 300; drawPeople(); render();
+  if (f.value) document.getElementById("feedH").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* ── NUMBERS AND THE CHART ───────────────────────────────────────────────────────── */
+function drawKpis(days){
+  var now = Date.now(), act = function(ms){ var s = {}; EVENTS.forEach(function(e){ if (!e.ai && e.when && now - e.when.getTime() < ms) s[e.email] = 1; }); return Object.keys(s).length; };
+  var real = EVENTS.filter(function(e){ return !e.ai; });
+  var k = [[act(864e5), "active in the last 24 h"], [act(7 * 864e5), "active in the last 7 days"], [PEOPLE.length, "active in the period"],
+           [real.length, "contributions in the period"], [EVENTS.length - real.length, "AI training answers"]];
+  document.getElementById("kpis").innerHTML = k.map(function(x){ return '<div class="kpi"><div class="n">' + x[0].toLocaleString() + '</div><div class="l">' + x[1] + '</div></div>'; }).join("");
+}
+function drawChart(days){
+  var nd = Math.min(days, 365), day0 = new Date(); day0.setHours(0, 0, 0, 0);
+  var start = day0.getTime() - (nd - 1) * 864e5, n = new Array(nd).fill(0), ppl = [];
+  for (var i = 0; i < nd; i++) ppl.push({});
+  EVENTS.forEach(function(e){
+    if (e.ai || !e.when) return;
+    var i = Math.floor((e.when.getTime() - start) / 864e5);
+    if (i >= 0 && i < nd){ n[i]++; ppl[i][e.email] = 1; }
+  });
+  var mx = Math.max(1, Math.max.apply(null, n)), W = nd, svg = "";
+  for (var j = 0; j < nd; j++){
+    var h = n[j] / mx * 100, d = new Date(start + j * 864e5);
+    svg += '<rect x="' + (j + 0.1) + '" y="' + (100 - h) + '" width="0.8" height="' + Math.max(h, n[j] ? 1.5 : 0) + '" fill="var(--bar)"><title>'
+      + esc(d.toLocaleDateString()) + ": " + n[j] + " contributions, " + Object.keys(ppl[j]).length + " people</title></rect>";
+  }
+  var el = document.getElementById("chart"); el.setAttribute("viewBox", "0 0 " + W + " 100"); el.innerHTML = svg;
+  document.getElementById("chartTitle").textContent = "Contributions per day (highest " + mx + ") — hover a bar for the number of people";
+  document.getElementById("chartAx").innerHTML = "<span>" + esc(new Date(start).toLocaleDateString()) + "</span><span>today</span>";
+}
+
+/* ── THE FEED ────────────────────────────────────────────────────────────────────── */
+function fillFilters(){
+  var fP = document.getElementById("fPerson"), fT = document.getElementById("fTool"), fY = document.getElementById("fType");
+  var keepP = fP.value, keepT = fT.value, keepY = fY.value, tools = {}, cats = {};
+  EVENTS.forEach(function(e){ tools[e.tool.key] = e.tool.label; cats[e.cat] = (cats[e.cat] || 0) + 1; });
+  fP.innerHTML = '<option value="">Everybody</option>' + PEOPLE.slice().sort(function(a, b){ return String(a.who).localeCompare(String(b.who)); })
+    .map(function(p){ return '<option value="' + esc(p.email) + '">' + esc(p.who) + ' — ' + esc(p.email) + '</option>'; }).join("");
+  fT.innerHTML = '<option value="">All tools</option>' + Object.keys(tools).map(function(k){ return '<option value="' + esc(k) + '">' + esc(tools[k]) + '</option>'; }).join("");
+  fY.innerHTML = '<option value="">Everything</option>' + Object.keys(cats).sort().map(function(c){ return '<option value="' + esc(c) + '">' + esc(c) + ' (' + cats[c] + ')</option>'; }).join("");
+  fP.value = keepP; fT.value = keepT; fY.value = keepY;
+}
+function visible(){
+  var who = document.getElementById("fPerson").value, tool = document.getElementById("fTool").value, cat = document.getElementById("fType").value;
+  var q = document.getElementById("fText").value.trim().toLowerCase(), ai = document.getElementById("fAi").checked;
+  return EVENTS.filter(function(e){
+    if (e.ai && !ai) return false;
+    if (who && e.email !== who) return false;
+    if (tool && e.tool.key !== tool) return false;
+    if (cat && e.cat !== cat) return false;
+    if (q && e.text.indexOf(q) < 0) return false;
+    return true;
+  });
+}
+function dayOf(d){ return d ? d.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "short", day: "numeric" }) : "Undated"; }
+function timeOf(d){ return d ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : ""; }
+function render(){
+  var L = visible(), host = document.getElementById("list"), html = "", day = null;
+  L.slice(0, SHOWN).forEach(function(e){
+    var dd = dayOf(e.when);
+    if (dd !== day){ html += '<h3 class="day">' + esc(dd) + '</h3>'; day = dd; }
+    var o = e.o, cell = [];
+    if (o.nucleusId) cell.push("nucleus " + esc(o.nucleusId));
+    if (o.rootId && e.sheet !== "Root ID proposals") cell.push("root " + esc(o.rootId));
+    var c = coordOf(o); if (c) cell.push("at " + esc(c));
+    if (o.certainty) cell.push("certainty " + esc(o.certainty));
+    if (o.comment) cell.push("“" + esc(String(o.comment).slice(0, 160)) + "”");
+    var canDel = e.sheet === "Organelle locations" || (e.sheet === "Traced structures" && o.structureId);
+    var idx = EVENTS.indexOf(e);
+    html += '<div class="ev' + (e.gone ? ' gone' : '') + '">'
+      + '<div class="t">' + esc(timeOf(e.when)) + '</div>'
+      + '<div class="what">' + toolTag(e.tool.key) + '<span class="person" data-em="' + esc(e.email) + '" title="' + esc(e.email) + ' — only their reports">' + esc(e.who) + '</span>' + e.html
+      + (cell.length ? '<div class="meta">' + cell.join(" · ") + '</div>' : '') + '</div>'
+      + '<div class="acts">'
+      + '<a class="btn ghost" target="_blank" rel="noopener" href="' + esc(linkOf(e.tool, e.sheet, o)) + '" title="'
+        + (e.sheet === "Traced structures" ? "Open this outline on the tracing pad" : "Open the cell in " + esc(e.tool.label) + ", to check or change it") + '">Open in ' + esc(e.tool.label) + '</a>'
+      + (canDel && !e.gone ? '<button class="btn del" data-del="' + idx + '" title="Delete from the dataset, for everyone (a copy is kept)">Delete</button>' : '')
+      + '</div></div>';
+  });
+  if (!L.length) html = '<p class="status">' + (EVENTS.length ? "Nothing matches." : "Nothing in this period.") + '</p>';
+  if (L.length > SHOWN) html += '<div class="more"><button class="btn ghost" id="more">Show more (' + (L.length - SHOWN) + ' left)</button></div>';
+  host.innerHTML = html;
+  var m = document.getElementById("more"); if (m) m.onclick = function(){ SHOWN += 300; render(); };
+  [].slice.call(host.querySelectorAll(".person")).forEach(function(s){ s.onclick = function(){ showPerson(s.dataset.em); }; });
+  [].slice.call(host.querySelectorAll("[data-del]")).forEach(function(b){
+    b.onclick = function(){
+      if (b.dataset.armed){ del(EVENTS[Number(b.dataset.del)], b); return; }
+      b.dataset.armed = "1"; b.textContent = "Delete for everyone?";
+      setTimeout(function(){ if (b.isConnected && b.dataset.armed){ delete b.dataset.armed; b.textContent = "Delete"; } }, 4000);
+    };
+  });
+}
+async function del(e, b){
+  if (!e || !CRED) return;
+  b.disabled = true; b.textContent = "Deleting…";
+  var o = e.o, body = e.sheet === "Traced structures"
+    ? { type: "traced_structure_delete", structureId: o.structureId }
+    : { type: "my_report_delete", sheet: e.sheet, timestamp: String(o.timestamp || ""), kind: o.kind || "", pointA: o.pointA || "" };
+  body.credential = CRED; body.ds = e.tool.key;
+  try {
+    var r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body) });
+    var d = JSON.parse(await r.text());
+    if (!d.ok) throw new Error(d.error || "the backend said no");
+    e.gone = true; render();
+    say(d.removed === false ? "That one was already gone from the dataset." : "Deleted from the dataset. A copy is kept in “Deleted reports” in case it was a mistake.");
+  } catch (err){
+    b.disabled = false; b.textContent = "Delete";
+    say(String(err && err.message || err), true);
+  }
+}
+
+/* ── ADMINISTRATORS ──────────────────────────────────────────────────────────────── */
+function drawAdmins(){
+  document.getElementById("adminBox").style.display = "";
+  var owner = INFO.owner, L = INFO.admins || [];
+  var h = '<li><b>' + esc(owner) + '</b> <span class="m">owner</span></li>';
+  L.forEach(function(a){
+    h += '<li>' + esc(a.email) + ' <span class="m">added ' + esc(a.added ? new Date(a.added).toLocaleDateString() : "") + '</span>'
+      + (INFO.isOwner ? ' <button class="btn del" data-rm="' + esc(a.email) + '" style="padding:2px 8px;font-size:12px">Remove</button>' : '') + '</li>';
+  });
+  var ul = document.getElementById("admins"); ul.innerHTML = h;
+  document.getElementById("addBar").style.display = INFO.isOwner ? "" : "none";
+  [].slice.call(ul.querySelectorAll("[data-rm]")).forEach(function(b){ b.onclick = function(){ setAdmin("remove", b.dataset.rm, b); }; });
+}
+async function setAdmin(action, email, btn){
+  if (btn) btn.disabled = true;
+  try {
+    var r = await fetch(ENDPOINT, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ type: "admin_set", action: action, email: email, credential: CRED }) });
+    var d = JSON.parse(await r.text());
+    if (!d.ok) throw new Error(d.error || "the backend said no");
+    INFO.admins = d.admins; drawAdmins();
+    say(action === "add" ? email + " is now an administrator. They sign in here with that Google account." : email + " is no longer an administrator.");
+    if (action === "add") document.getElementById("addEmail").value = "";
+  } catch (err){ say(String(err && err.message || err), true); }
+  if (btn) btn.disabled = false;
+}
+document.getElementById("addBtn").addEventListener("click", function(){
+  var em = document.getElementById("addEmail").value.trim();
+  if (em) setAdmin("add", em, this);
+});
+
+["fPerson", "fTool", "fType", "fAi"].forEach(function(id){ document.getElementById(id).addEventListener("change", function(){ SHOWN = 300; if (id === "fPerson") drawPeople(); render(); }); });
+document.getElementById("fText").addEventListener("input", function(){ SHOWN = 300; render(); });
+document.getElementById("fDays").addEventListener("change", function(){ if (CRED) loadAll(); });
+document.getElementById("reload").addEventListener("click", function(){ if (CRED) loadAll(); });
+window.__admin = { onCred: onCred, events: function(){ return EVENTS; }, people: function(){ return PEOPLE; } };
+gsiReady();
+</script>
+</body>
+</html>
