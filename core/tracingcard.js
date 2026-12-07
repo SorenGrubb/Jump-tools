@@ -560,9 +560,24 @@ async function tracingCellSidsOf(sid){
   if (!me) return [sid];
   var k = tracingCellKeyOf(nucOf(me), me.rootId, me.cellCoord);
   if (!k) return [sid];
-  return [sid].concat(list.filter(function(t){
-    return t.structureId !== sid && tracingCellKeyOf(nucOf(t), t.rootId, t.cellCoord) === k;
-  }).map(function(t){ return t.structureId; }));
+  /* in the list's own order, the one "Open all in the pad" uses, so the drawing numbers match (2026-12-07) */
+  var all = list.filter(function(t){ return tracingCellKeyOf(nucOf(t), t.rootId, t.cellCoord) === k; })
+                .map(function(t){ return t.structureId; });
+  if (all.indexOf(sid) < 0) all.unshift(sid);
+  return all;
+}
+/* the drawing that came from `sid`: chosen and gone to through its chip, as a person does (first click chooses,
+   second goes) -- and said by name, since the pad numbers drawings by position, not by their names */
+function tracingPadFocus(sid){
+  var k = Object.keys(PAD_EDIT_IDS || {}).filter(function(i){ return String(PAD_EDIT_IDS[i]) === String(sid); })[0];
+  if (k == null) return;
+  var chip = function(){ return document.querySelector('#tracePadInsts .padinst[data-inst="' + k + '"]'); };
+  try { if (chip()) chip().click(); } catch (_a){}
+  try { if (chip()) chip().click(); } catch (_b){}
+  var row = (TRACING_SHARED || []).filter(function(t){ return t.structureId === sid; })[0];
+  var n = Object.keys(PAD_EDIT_IDS).length;
+  try { tracingSay("\u201c" + ((row && row.name) || sid) + "\u201d is drawing " + (Number(k) + 1) + " of " + n
+    + " on the pad, selected (outlined in the Drawing strip). The others are this cell\u2019s other tracings."); } catch (_s){}
 }
 (function(){
   var sid = "", mode = "one";
@@ -593,7 +608,8 @@ async function tracingCellSidsOf(sid){
       try {
         if (mode === "one") Promise.resolve(tracingOpenShared(sid, null)).then(onPad);
         else tracingCellSidsOf(sid).then(function(sids){
-          if (mode === "cell") return Promise.resolve(tracingOpenCellShared(sids, null)).then(onPad);
+          if (mode === "cell") return Promise.resolve(tracingOpenCellShared(sids, null)).then(function(){
+            setTimeout(function(){ tracingPadFocus(sid); }, 300); onPad(); });
           TRACING_OPEN_HERE = true;
           return tracingCellSharedInViewer(sids, null, sid);
         }).catch(function(e){ console.warn("[?" + (mode === "cell" ? "traceCell" : "traceNg") + "]", e);
