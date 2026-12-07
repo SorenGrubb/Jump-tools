@@ -578,13 +578,26 @@ async function tracingCellSidsOf(sid){
     tries++;
     if (typeof tracingOpenShared === "function" && document.getElementById("tracePad")
         && typeof REPORT_ENDPOINT !== "undefined" && REPORT_ENDPOINT){
+      /* SAY SO AT ONCE (2026-12-07, Søren: "Now they all just jump to this window"): the section opened and in view,
+         and what is being read -- a cell's tracings are one Drive file each, so half a minute is normal. */
+      var tp = document.getElementById("tracingPanel");
+      try { if (tp && !tp.open) tp.open = true; } catch (_o){}
+      try { tracingSay(mode === "ng" ? "Reading this cell\u2019s tracings from the dataset, then opening Neuroglancer in this tab \u2014 this can take half a minute\u2026"
+                     : mode === "cell" ? "Reading all of this cell\u2019s tracings from the dataset onto the pad \u2014 this can take half a minute\u2026"
+                     : "Reading this tracing from the dataset onto the pad\u2026"); } catch (_s){}
+      try { if (tp && tp.scrollIntoView) tp.scrollIntoView({ block: "start" }); } catch (_v){}
+      var onPad = function(){ setTimeout(function(){
+        var w = document.getElementById("tracePadWrap");
+        try { if (w && w.style.display !== "none" && w.scrollIntoView) w.scrollIntoView({ block: "start" }); } catch (_w){}
+      }, 700); };
       try {
-        if (mode === "one") tracingOpenShared(sid, null);
+        if (mode === "one") Promise.resolve(tracingOpenShared(sid, null)).then(onPad);
         else tracingCellSidsOf(sid).then(function(sids){
-          if (mode === "cell") return tracingOpenCellShared(sids, null);
+          if (mode === "cell") return Promise.resolve(tracingOpenCellShared(sids, null)).then(onPad);
           TRACING_OPEN_HERE = true;
           return tracingCellSharedInViewer(sids, null, sid);
-        }).catch(function(e){ console.warn("[?" + (mode === "cell" ? "traceCell" : "traceNg") + "]", e); });
+        }).catch(function(e){ console.warn("[?" + (mode === "cell" ? "traceCell" : "traceNg") + "]", e);
+          try { tracingSay("Could not open that tracing: " + String(e && e.message || e), true); } catch (_s2){} });
       } catch (e){ console.warn("[?trace]", e); }
       return;
     }
