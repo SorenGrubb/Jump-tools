@@ -12531,13 +12531,40 @@ function tpmSetInst(k){
 }
 /* the headpiece, the tether and the far end, in µm (as tpmRigBuild); y up, the objective's front lens at y = 0 */
 function mpmRigBuild(){
+  /* v2 (2026-12-11, Søren on v1: "The dental cement is larger than the mouse head", "All the lightpaths tube structures
+     are visible where they are reflected, we should fix that like the 2p", "There is just a transparent box around the
+     whole miniscope, whereas the one in the paper is much more detailed", "some bars that are visible through the
+     scanning mirror", "The green light cone looks weird", "The fiber optics cable has some weird bends where it enters
+     the Launch and where it exits the commutator", "The darker orange cable seems to go nowhere"):
+     - the baseplate fits the 4 × 4 mm window: ~9 mm across, not 13;
+     - every beam is one beamEnvelope (paraxial, mitred at each mirror), as on the bench rig: the fibre's cone, the
+       collimated beam, the relay widening it to fill the objective, the cone to the focus; the fluorescence cone from
+       the focus, made parallel by the objective and focused by the collection lens onto each SiPM;
+     - the housing is a resin body shaped around the optics (objective barrel, dichroic tower, scan arm, MEMS block,
+       ETL/collimator tower, detector head with its boards and connector, screws), not one box;
+     - the MEMS hinges and the gimbal's torsion bars stop at the mirror's edge;
+     - the fibre goes straight up into the commutator and out of its top, over to the rack and down into the launch;
+       the wires go from the commutator to the rack's electronics. */
   const grp = new THREE.Group(), mm = 1000, A = { mini: true, beams: [], glow: [] };
   const live = tpmShutter();
   const mat = (c, op, e, mt) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: mt != null ? mt : 0.1, transparent: op < 1,
     opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
   const glass = c => mat(c || 0xcfe8ff, 0.42, 0x0b1a24);
+  const resin = new THREE.MeshStandardMaterial({ color: 0x3b4250, roughness: 0.7, metalness: 0.05, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
+  const edgeM = new THREE.LineBasicMaterial({ color: 0x8b97a8, transparent: true, opacity: 0.55 });
   const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
   const lab = (t, x, y, z, h) => { if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const H = h || 1100; sp.scale.set(H * sp.userData.aspect, H, 1); sp.position.set(x * mm, y * mm, z * mm); grp.add(sp); } catch (e){} };
+  /* LABELS NEXT TO THEIR PARTS (2026-12-11, Søren: "All the labels seem far away from what they are representing"): a
+     label's near edge sits just outside the housing, level with its part (left or right; 0 = under it), with a thin
+     leader line from the part to the label */
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h, ax) => { if (!TPM.rigLabels) return; try {
+    const [px, py, pz] = [part[0], part[1], part[2] || 0], H = h || 1000;
+    const qx = side < 0 ? (ax != null ? ax : -8.5) : side > 0 ? (ax != null ? ax : 20) : px, qy = side ? py : (ax != null ? ax : py - 3);
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1);
+    sp.center.set(side < 0 ? 1 : side > 0 ? 0 : 0.5, side ? 0.5 : 1); sp.position.set(qx * mm, qy * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, qy * mm, pz * mm)]), leadM));
+  } catch (e){} };
   function lens(r, t, c){
     const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.CylinderGeometry(r * mm, r * mm, t * mm, 40), glass(c)));
     [1, -1].forEach(sg => { const cap = new THREE.Mesh(new THREE.SphereGeometry(r * 1.6 * mm, 40, 12, 0, 2 * Math.PI, 0, 0.67), glass(c));
@@ -12546,86 +12573,131 @@ function mpmRigBuild(){
     return g;
   }
   const plate = (w, h, t, m) => new THREE.Mesh(new THREE.BoxGeometry(w * mm, t * mm, h * mm), m);
+  /* a piece of the resin body: a box (x0..x1, y0..y1, z ±hz) or a cylinder (r, y0..y1) with its edges drawn */
+  const shell = (geo, x, y, z) => { const m = new THREE.Mesh(geo, resin); m.renderOrder = 2; m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), edgeM)); return add(m, x, y, z); };
+  const rbox = (x0, x1, y0, y1, hz) => shell(new THREE.BoxGeometry((x1 - x0) * mm, (y1 - y0) * mm, 2 * hz * mm), (x0 + x1) / 2, (y0 + y1) / 2, 0);
+  const rcyl = (r, x, y0, y1, seg) => shell(new THREE.CylinderGeometry(r * mm, r * mm, (y1 - y0) * mm, seg || 32), x, (y0 + y1) / 2, 0);
+  const screw = (x, y, z, ax) => { const s = new THREE.Mesh(new THREE.CylinderGeometry(0.45 * mm, 0.45 * mm, 0.5 * mm, 12), mat(0xb8c0cc, 1, 0, 0.8)); if (ax === "z") s.rotation.x = Math.PI / 2; if (ax === "x") s.rotation.z = Math.PI / 2; add(s, x, y, z); };
   const yD = 11, xS = 15;
-  /* housing (see-through resin) and the baseplate cemented to the skull */
-  { const hb = new THREE.BoxGeometry(24 * mm, 23 * mm, 10 * mm), house = new THREE.Mesh(hb, mat(0x3a3f4a, 0.14)); house.renderOrder = 2;
-    house.add(new THREE.LineSegments(new THREE.EdgesGeometry(hb), new THREE.LineBasicMaterial({ color: 0x9aa6b8 }))); add(house, 6, 14.5, 0); }
-  add(new THREE.Mesh(new THREE.CylinderGeometry(5.5 * mm, 6.5 * mm, 1.2 * mm, 48, 1, true), mat(0x9097a3, 1)), 0, 1.4, 0);
-  { const r = new THREE.Mesh(new THREE.RingGeometry(3.4 * mm, 6.5 * mm, 48), mat(0x9097a3, 1)); r.rotation.x = -Math.PI / 2; add(r, 0, 0.8, 0); }
-  lab("Baseplate (cemented to the skull)", -14, 1, 0);
-  /* objective: 6 mm doublet + 3 elements */
-  add(new THREE.Mesh(new THREE.CylinderGeometry(3.4 * mm, 2.2 * mm, 8.5 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 4.45, 0);
-  [[2.0, 0.9, 0.8], [2.4, 1.1, 2.4], [2.8, 1.2, 4.3], [3.0, 1.6, 6.6]].forEach(([r, t, y], i) => add(lens(r, t, i === 3 ? 0xd6c6ff : 0xbfe3ff), 0, y, 0));
-  lab("Objective NA 0.36 / 0.6", -12, 5, 0);
-  { const d = plate(6, 6, 0.5, mat(0xffb3c8, 0.5, 0x220510)); d.rotation.z = Math.PI / 4; add(d, 0, yD, 0); lab("2P dichroic ZT775sp", -12, yD, 0); }
-  { const t = lens(3, 1.4); t.rotation.z = Math.PI / 2; add(t, 4.5, yD, 0); }
+
+  /* ── the resin body, shaped around the optics ── */
+  rcyl(4.0, 0, 1.0, 8.6, 40);                       // lower housing: the objective's barrel, into the baseplate
+  rbox(-3.6, 3.6, 8.6, 17.2, 3.8);                  // dichroic tower: 2P dichroic, the two filters, collection lens
+  rbox(3.6, 12.2, 8.2, 13.8, 3.4);                  // scan arm: tube lens and scan lens
+  rbox(12.2, 18.4, 7.4, 13.8, 4.0);                 // MEMS block
+  rcyl(3.9, xS, 13.8, 20.2, 32);                    // ETL and collimator tower
+  rcyl(1.6, xS, 20.2, 23.8, 20);                    // fibre ferrule clamp
+  rbox(-7.0, 3.6, 17.2, 25.2, 4.0);                 // detector head: 550 dichroic and the two SiPMs
+  rbox(-1.2, 6.0, 25.2, 27.0, 2.6);                 // connector for the SiPM, MEMS and ETL wires
+  [[-3.2, 9.4, 3.85], [3.2, 9.4, 3.85], [-3.2, 16.4, 3.85], [3.2, 16.4, 3.85], [17.6, 8.2, 4.05], [17.6, 13, 4.05], [-6.2, 24.4, 4.05], [2.8, 24.4, 4.05]].forEach(([x, y, z]) => screw(x, y, z, "z"));
+  screw(4.05, 4.5, 0, "x");                         // set screw: the scope locked in the baseplate at the chosen focus
+  /* the baseplate, cemented over the 4 × 4 mm window */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(4.0 * mm, 4.5 * mm, 1.0 * mm, 48, 1, true), mat(0x9097a3, 1)), 0, 0.8, 0);
+  { const r = new THREE.Mesh(new THREE.RingGeometry(2.9 * mm, 4.5 * mm, 48), mat(0x9097a3, 1)); r.rotation.x = -Math.PI / 2; add(r, 0, 0.3, 0); }
+  tag("Baseplate on the 4 × 4 mm window", [-4.3, 0.6], -1);
+
+  /* ── the optics ── */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 2.0 * mm, 8.2 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 4.3, 0);
+  [[1.8, 0.9, 0.8], [2.2, 1.1, 2.4], [2.6, 1.2, 4.3], [2.9, 1.6, 6.6]].forEach(([r, t, y], i) => add(lens(r, t, i === 3 ? 0xd6c6ff : 0xbfe3ff), 0, y, 0));
+  tag("Objective NA 0.36 / 0.6", [-3.1, 5], -1);
+  { const d = plate(5.6, 5.6, 0.5, mat(0xffb3c8, 0.5, 0x220510)); d.rotation.z = Math.PI / 4; add(d, 0, yD, 0); tag("2P dichroic ZT775sp", [-1.6, yD - 1.4], -1); }
+  { const t = lens(2.8, 1.4); t.rotation.z = Math.PI / 2; add(t, 4.5, yD, 0); }
   [8.5, 10.5].forEach((x, i) => { const l = lens(2.5, 1.2, i ? 0xd6c6ff : 0xbfe3ff); l.rotation.z = Math.PI / 2; add(l, x, yD, 0); });
-  lab("Tube lens · scan lens", 7.5, yD - 4.2, 0);
-  /* MEMS: a 2 mm mirror on hinges in a gimbal, on its ceramic package, at 45° */
+  tag("Tube lens · scan lens", [7.5, yD - 2.6], 0, 1000, 5.4);
+  /* MEMS: a 2 mm mirror on two torsion hinges inside a gimbal ring, itself on two hinges -- the bars stop at the edges */
   { const m = new THREE.Group(), pkg = new THREE.Mesh(new THREE.BoxGeometry(5 * mm, 0.8 * mm, 5 * mm), mat(0xd8cfc0, 1)); pkg.position.y = -0.6 * mm; m.add(pkg);
     const gim = new THREE.Group(); m.add(gim);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.5 * mm, 0.12 * mm, 8, 40), mat(0x8a8f99, 1, 0x111111)); ring.rotation.x = Math.PI / 2; gim.add(ring);
-    gim.add(new THREE.Mesh(new THREE.BoxGeometry(0.12 * mm, 0.05 * mm, 3.2 * mm), mat(0x8a8f99, 1)));
+    [-1, 1].forEach(sg => { const h = new THREE.Mesh(new THREE.BoxGeometry(0.12 * mm, 0.05 * mm, 0.7 * mm), mat(0x8a8f99, 1)); h.position.z = sg * 1.95 * mm; gim.add(h); });     // gimbal hinges: ring → frame
     const mir = new THREE.Group(); gim.add(mir);
     mir.add(new THREE.Mesh(new THREE.CylinderGeometry(1 * mm, 1 * mm, 0.06 * mm, 40), mat(0xe8eef5, 1, 0x30363d, 0.3)));
-    mir.add(new THREE.Mesh(new THREE.BoxGeometry(2.8 * mm, 0.05 * mm, 0.12 * mm), mat(0x8a8f99, 1)));
+    [-1, 1].forEach(sg => { const h = new THREE.Mesh(new THREE.BoxGeometry(0.42 * mm, 0.04 * mm, 0.1 * mm), mat(0x8a8f99, 1)); h.position.x = sg * 1.22 * mm; mir.add(h); });   // mirror hinges: mirror → ring
     m.rotation.z = Math.PI / 4; add(m, xS, yD, 0); A.gim = gim; A.mir = mir;
-    lab("MEMS mirror 2 mm, 1.65 kHz", xS + 9, yD - 2, 0); }
-  /* the electrotunable lens: liquid in a ring */
-  { const e = new THREE.Group(); e.add(new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 3.2 * mm, 1.6 * mm, 40, 1, true), mat(0x4a5060, 1)));
-    const liq = new THREE.Mesh(new THREE.SphereGeometry(2.6 * mm, 32, 10, 0, 2 * Math.PI, 0, 0.5), glass(0x9fe0d0)); liq.scale.y = 0.4; e.add(liq); A.liq = liq;
-    add(e, xS, 15, 0); lab("Electrotunable lens ±75 µm", xS + 9, 15, 0); }
-  add(new THREE.Mesh(new THREE.CylinderGeometry(1.6 * mm, 1.6 * mm, 3 * mm, 32), mat(0x6b7280, 1)), xS, 18.5, 0); add(lens(1.4, 0.8), xS, 17.2, 0);
-  lab("Collimator", xS + 6, 18.5, 0);
+    tag("MEMS mirror 2 mm, 1.65 kHz", [xS + 0.8, yD - 0.6], 1); }
+  { const e = new THREE.Group(); e.add(new THREE.Mesh(new THREE.CylinderGeometry(3.0 * mm, 3.0 * mm, 1.6 * mm, 40, 1, true), mat(0x4a5060, 1)));
+    const liq = new THREE.Mesh(new THREE.SphereGeometry(2.4 * mm, 32, 10, 0, 2 * Math.PI, 0, 0.5), glass(0x9fe0d0)); liq.scale.y = 0.4; e.add(liq); A.liq = liq;
+    add(e, xS, 15, 0); tag("Electrotunable lens ±75 µm", [xS + 2.8, 15], 1); }
+  add(new THREE.Mesh(new THREE.CylinderGeometry(1.5 * mm, 1.5 * mm, 2.6 * mm, 32, 1, true), mat(0x6b7280, 1)), xS, 18.4, 0); add(lens(1.3, 0.8), xS, 17.4, 0);
+  tag("Collimator", [xS + 1.5, 18.4], 1);
   add(new THREE.Mesh(new THREE.CylinderGeometry(0.65 * mm, 0.65 * mm, 4 * mm, 24), mat(0xe9e4d8, 1)), xS, 22, 0);
-  /* emission: the filters, the collection lens, the 550 nm dichroic, the two SiPMs -- or the prototype's fibre bundle */
-  [13.2, 14.2].forEach(y => add(plate(5, 5, 0.6, mat(0x6d3b8f, 0.55, 0x12051c)), 0, y, 0));
-  lab("2 × ET750sp", -10, 13.7, 0);
+  [13.2, 14.2].forEach(y => add(plate(4.6, 4.6, 0.6, mat(0x6d3b8f, 0.55, 0x12051c)), 0, y, 0));
+  tag("2 × ET750sp", [-2.3, 13.7], -1);
   add(lens(2.4, 1.2), 0, 16, 0);
   if (MPM.bundleOn){
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.83 * mm, 0.83 * mm, 30 * mm, 24), mat(0x3a3a3a, 1)); add(b, 0, 31.5, 0);
-    lab("Fibre bundle → PMTs on the bench (prototype, 15.8 %)", -16, 21, 0);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.83 * mm, 0.83 * mm, 12 * mm, 24), mat(0x3a3a3a, 1)), 0, 23, 0);
+    tag("Fibre bundle → PMTs on the bench (prototype, 15.8 %)", [-0.8, 22], -1);
   } else {
-    { const d = plate(5, 5, 0.5, mat(0xa8f0b8, 0.5, 0x04200a)); d.rotation.z = -Math.PI / 4; add(d, 0, 19.5, 0); }
+    { const d = plate(4.6, 4.6, 0.5, mat(0xa8f0b8, 0.5, 0x04200a)); d.rotation.z = -Math.PI / 4; add(d, 0, 19.5, 0); }
     const sipm = c => { const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.BoxGeometry(6 * mm, 0.8 * mm, 6 * mm), mat(0x1f6f43, 1)));
       const chip = new THREE.Mesh(new THREE.BoxGeometry(3 * mm, 0.3 * mm, 3 * mm), mat(0x223355, 1, 0x000000)); chip.position.y = -0.5 * mm; g.add(chip); A.glow.push({ m: chip, col: c }); return g; };
-    const sG = sipm(0x2aff60); sG.rotation.z = Math.PI / 2; add(sG, -4.2, 19.5, 0);
-    add(sipm(0xff4040), 0, 23.2, 0);
-    lab("T550lpxr · green SiPM", -16, 19.5, 0); lab("Red SiPM", -7, 24.6, 0);
+    const sG = sipm(0x2aff60); sG.rotation.z = Math.PI / 2; add(sG, -4.4, 19.5, 0);
+    add(sipm(0xff4040), 0, 23.4, 0);
+    tag("T550lpxr · green SiPM", [-4.8, 19.5], -1); tag("Red SiPM", [-1.5, 23.4], -1, 1000, -8.5);
   }
-  /* the tether: fibre + wires up to the commutator, ~25 cm above */
-  const fibCol = MPM.solid ? 0x9aa3ad : 0xf2c14e, top = new THREE.Vector3(xS * 0.4 * mm, 250 * mm, 0);
-  { const cv = new THREE.CatmullRomCurve3([new THREE.Vector3(xS * mm, 24 * mm, 0), new THREE.Vector3(xS * mm, 60 * mm, 2 * mm), new THREE.Vector3(xS * 0.8 * mm, 140 * mm, -8 * mm), top]);
-    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cv, 64, 0.45 * mm, 10), mat(fibCol, 1)));
-    const cw = new THREE.CatmullRomCurve3([new THREE.Vector3(4 * mm, 26 * mm, -3 * mm), new THREE.Vector3(5 * mm, 70 * mm, -6 * mm), new THREE.Vector3(xS * 0.6 * mm, 150 * mm, -10 * mm), top.clone().add(new THREE.Vector3(-1500, 0, 0))]);
-    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cw, 64, 0.7 * mm, 10), mat(0xc98a2b, 1)));
-    lab(MPM.solid ? "Solid-core fibre: pulses stretched to ~2 ps" : "Hollow-core fibre HC-920 + SiPM/MEMS/ETL wires", xS + 60, 90, 0, 9000); }
-  { const c = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 22 * mm, 40), mat(0x5a6270, 1, 0, 0.5)); c.position.copy(top).add(new THREE.Vector3(0, 11 * mm, 0)); grp.add(c);
-    lab("Commutator (the mouse can turn)", top.x / mm + 90, 262, 0, 12000); }
-  /* the far end, on a rack beside the arena */
-  { const R0 = new THREE.Vector3(260 * mm, 120 * mm, -120 * mm), box = (w, h, d, c, x, y, z, t) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), mat(c, 1, 0, 0.3));
-      m.position.set(R0.x + x * mm, R0.y + y * mm, R0.z + z * mm); grp.add(m); if (t) lab(t, R0.x / mm + x, R0.y / mm + y + h / 2 + 18, R0.z / mm + z, 18000); return m; };
-    box(320, 10, 240, 0x30363d, 0, -6, 0);
-    box(200, 90, 150, 0xdfe5ec, -40, 45, 0, "Fibre laser 920 nm (Coherent Axon)");
-    box(60, 40, 50, 0x4a5568, 120, 20, 0, "Launch: 3-axis stage + lens");
-    box(130, 120, 140, 0x1f2937, -60, -90, 20); lab("PC · ScanImage · DAQ (MBF Bioscience)", R0.x / mm - 60, R0.y / mm - 160, R0.z / mm + 110, 18000);
-    box(60, 25, 50, 0x8b5cf6, 90, -60, 40, "MEMS amp (PicoAmp)");
-    box(55, 20, 40, 0x0ea5e9, 90, -105, 40, "ETL controller");
-    const coil = new THREE.Mesh(new THREE.TorusGeometry(40 * mm, 0.45 * mm, 8, 64), mat(fibCol, 1)); coil.position.set(R0.x + 120 * mm, R0.y + 60 * mm, R0.z + 60 * mm); grp.add(coil);
-    const run = new THREE.CatmullRomCurve3([new THREE.Vector3(R0.x + 150 * mm, R0.y + 20 * mm, R0.z), new THREE.Vector3(R0.x + 160 * mm, R0.y + 150 * mm, R0.z / 2), new THREE.Vector3(top.x + 40 * mm, top.y + 40 * mm, 0), top.clone().add(new THREE.Vector3(0, 22 * mm, 0))]);
-    grp.add(new THREE.Mesh(new THREE.TubeGeometry(run, 64, 0.45 * mm, 8), mat(fibCol, 1))); }
-  /* the light, while acquiring: the collimated beam, the cone into the brain, the fluorescence back up */
+
+  /* ── the tether: the fibre and the wires, straight up into the commutator, 25 cm above ── */
+  const fibCol = MPM.solid ? 0x9aa3ad : 0xf2c14e, wireCol = 0xc98a2b, V = (x, y, z) => new THREE.Vector3(x * mm, y * mm, z * mm);
+  const tube = (pts, r, col) => grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), 96, r * mm, 10), mat(col, 1)));
+  const CX = 6, CY = 250;                                                        // the commutator's axis, over the scope
+  tube([V(xS, 24, 0), V(xS, 40, 0), V(xS - 2, 90, 0), V(CX + 1.2, 180, 0), V(CX + 1.2, CY - 12, 0)], 0.45, fibCol);
+  tube([V(2.4, 27, 0), V(2.4, 45, 0), V(3, 100, 0), V(CX - 1.2, 180, 0), V(CX - 1.2, CY - 12, 0)], 0.7, wireCol);
+  tag(MPM.solid ? "Solid-core fibre: pulses stretched to ~2 ps" : "Hollow-core fibre HC-920 + SiPM/MEMS/ETL wires", [12.5, 120], 1, 7000, 30);
+  { const c = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 22 * mm, 40), mat(0x5a6270, 1, 0, 0.5)); c.position.copy(V(CX, CY, 0)); grp.add(c);
+    const k = new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 8 * mm, 24), mat(0x8b949e, 1, 0, 0.6)); k.position.copy(V(CX, CY + 15, 0)); grp.add(k);
+    tag("Commutator (the mouse can turn)", [CX + 14, CY], 1, 10000, CX + 40); }
+  /* ── the far end, on a rack beside the arena: two shelves on four posts (2026-12-11, Søren: "Why are these boxes not
+     connected to anything?" and, of v1's slack loop, "What is this weird orange ring?" -- the loop is gone; the laser
+     shines into the launch; cables join the PC, the MEMS amplifier, the ETL controller and the wires from the mouse) ── */
+  const R0 = V(260, 120, -120), at = (x, y, z) => V(R0.x / mm + x, R0.y / mm + y, R0.z / mm + z);
+  const box = (w, h, d, c, x, y, z, t) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), mat(c, 1, 0, 0.3));
+    m.position.copy(at(x, y, z)); grp.add(m); if (t) lab(t, R0.x / mm + x, R0.y / mm + y + h / 2 + 18, R0.z / mm + z, 18000); return m; };
+  box(340, 8, 240, 0x30363d, 0, -4, 0); box(340, 8, 240, 0x30363d, 0, -164, 0);                       // the two shelves
+  [[-165, -115], [165, -115], [-165, 115], [165, 115]].forEach(([x, z]) => box(8, 300, 8, 0x6e7681, x, -30, z));   // the posts
+  box(200, 90, 150, 0xdfe5ec, -50, 45, 0, "Fibre laser 920 nm (Coherent Axon)");
+  box(60, 40, 50, 0x4a5568, 110, 20, 0, "Launch: 3-axis stage + lens");
+  box(130, 120, 140, 0x1f2937, -60, -100, 0); lab("PC · ScanImage · DAQ (MBF Bioscience)", R0.x / mm - 60, R0.y / mm - 175, R0.z / mm + 120, 18000);
+  box(60, 25, 50, 0x8b5cf6, 70, -147, 40, "MEMS amp (PicoAmp)");
+  box(55, 20, 40, 0x0ea5e9, 140, -150, 40, "ETL controller (NI USB-8451)");
+  /* the laser's output into the launch: a short free-space beam */
+  if (TPM.laserOn){ const b = new THREE.Mesh(new THREE.CylinderGeometry(1.2 * mm, 1.2 * mm, 30 * mm, 12), new THREE.MeshBasicMaterial({ color: 0xd0303a, transparent: true, opacity: 0.8 }));
+    b.rotation.z = Math.PI / 2; b.position.copy(at(65, 20, 0)); grp.add(b); }
+  /* the fibre: out of the commutator's top, up, over to the rack and down into the launch's top */
+  tube([V(CX, CY + 19, 0), V(CX, CY + 60, 0), V(CX + 60, CY + 110, -30), at(60, 190, -5), at(110, 110, 0), at(110, 41, 0)], 0.45, fibCol);
+  /* the wires from the mouse: out of the commutator's side, down to the PC (SiPMs), the MEMS amplifier and the ETL controller */
+  tube([V(CX + 14, CY + 4, 0), V(CX + 60, CY - 10, -20), at(-200, -20, 60), at(-125, -100, 60), at(-125, -110, 40)], 0.8, wireCol);
+  tube([at(-200, -20, 60), at(30, -130, 75), at(70, -134, 66)], 0.5, wireCol);
+  tube([at(-200, -20, 60), at(100, -138, 80), at(140, -139, 61)], 0.5, wireCol);
+  /* the PC drives the amplifier and the controller (USB / analogue out) */
+  tube([at(5, -120, 40), at(40, -148, 40)], 0.6, 0x111111);
+  tube([at(5, -130, 50), at(80, -158, 60), at(112, -150, 40)], 0.6, 0x111111);
+
+  /* ── the light (while acquiring): paraxial envelopes, mitred at every mirror, as on the bench rig ── */
   if (live){
-    const beam = (pts, r0, r1, c, op) => { for (let i = 1; i < pts.length; i++){
-      const a = new THREE.Vector3(...pts[i - 1]).multiplyScalar(mm), b = new THREE.Vector3(...pts[i]).multiplyScalar(mm), L = a.distanceTo(b);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry((r1 != null ? r1 : r0) * mm, r0 * mm, L, 24, 1, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-      m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); m.userData.cut = true; grp.add(m); A.beams.push(m); } };
-    beam([[xS, 20, 0], [xS, yD, 0], [0, yD, 0]], 1.0, null, 0xd0303a, 0.45);
-    beam([[0, yD, 0], [0, 0.4, 0]], 2.0, 2.0, 0xd0303a, 0.3);
-    beam([[0, 0.4, 0], [0, -0.72, 0]], 0.02, 2.0, 0xd0303a, 0.45);
-    beam([[0, 0.4, 0], [0, 16, 0]], 2.6, 1.8, 0x40d060, 0.22);
-    if (!MPM.bundleOn){ beam([[0, 16, 0], [0, 19.5, 0]], 0.6, 1.8, 0x40d060, 0.3); beam([[0, 19.5, 0], [-3.8, 19.5, 0]], 0.6, null, 0x40d060, 0.4); beam([[0, 19.5, 0], [0, 22.8, 0]], 0.6, null, 0xe04040, 0.3); }
-    else beam([[0, 16, 0], [0, 17, 0]], 0.8, 1.8, 0x40d060, 0.3);
+    const P = a => a.map(([x, y, z]) => [x * mm, y * mm, (z || 0) * mm]);
+    const sAlong = (pts, q) => { let s = 0; for (let i = 1; i < pts.length; i++){ const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const t = ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / (L * L); if (t >= -1e-6 && t <= 1 + 1e-6 && Math.abs((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / L < 1e-3) return (s + t * L) * mm; s += L; } return 0; };
+    /* excitation: the fibre's NA cone → collimator → (ETL) → MEMS → scan lens + tube lens widen it 1 → 2 mm → dichroic → objective → focus */
+    const off = TPM.depth - MPM.base, ex = [[xS, 20, 0], [xS, yD, 0], [0, yD, 0], [0, -0.72, 0]];
+    const lx = [{ s: sAlong(ex, [xS, 17.4]), f: 2.6 * mm }, { s: sAlong(ex, [9.5, yD]), f: -5 * mm }, { s: sAlong(ex, [4.5, yD]), f: 10 * mm }, { s: sAlong(ex, [0, 6.6]), f: 7.32 * mm }];
+    if (Math.abs(off) > 0.5) lx.push({ s: sAlong(ex, [xS, 15]), f: -300 * mm * 75 / off });          // the liquid lens: weak, ± with the focus offset
+    const e1 = beamEnvelope(P(ex), lx, [20, 20], [0.36, 0.36], 0xd0303a, { op: 0.42, wmin: 3, ref: [0, 0, 1] }); e1.mesh.userData.cut = true; grp.add(e1.mesh); A.beams.push(e1.mesh);
+    /* fluorescence: from the focus, collected at NA ~0.6, made parallel by the objective, focused by the collection lens
+       onto the SiPMs (the 550 nm dichroic sends green sideways, red straight on). Schematic spacing: f 8.5 mm here. */
+    const up = [[0, -0.72, 0], [0, 19.5, 0]], gp = MPM.bundleOn ? [[0, -0.72, 0], [0, 17, 0]] : up.concat([[-3.9, 19.5, 0]]), rp = up.concat([[0, 23.0, 0]]);
+    const lf = pts => [{ s: sAlong(pts, [0, 6.6]), f: 7.32 * mm }, { s: sAlong(pts, [0, 16]), f: 8.5 * mm }];
+    const g1 = beamEnvelope(P(gp), lf(gp), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] }); g1.mesh.userData.cut = true; grp.add(g1.mesh); A.beams.push(g1.mesh);
+    if (!MPM.bundleOn){
+      /* red: the same cone straight on through the 550 nm dichroic, cut off by the dichroic's own plane so it starts on
+         the mirror's surface, as the green does (2026-12-11, Søren: "The red cone should follow the angle of the mirror
+         (can we cut it by the mirror or something?)") */
+      /* started just under the dichroic with the green envelope's height and slope there (so the cut is only a sliver) */
+      const s0 = sAlong(gp, [0, 17.0]), h0 = g1.at(s0), h1 = g1.at(s0 + 50), u0 = [(h1[0] - h0[0]) / 50, (h1[1] - h0[1]) / 50];
+      const r1 = beamEnvelope(P([[0, 17.0, 0], [0, 23.0, 0]]), [], h0, u0, 0xe04040, { op: 0.3, wmin: 5, ref: [0, 0, 1] });
+      const pa = r1.mesh.geometry.getAttribute("position"), cY = 19.5 * mm, n = [Math.SQRT1_2, Math.SQRT1_2];   // the T550's plane: normal (1, 1)/√2 through (0, 19.5 mm)
+      for (let i = 0; i < pa.count; i++){ const x = pa.getX(i), y = pa.getY(i), sd = n[0] * x + n[1] * (y - cY);
+        if (sd < 0) pa.setY(i, y - sd / n[1]); }                                                                       // below the mirror: onto it, along the beam (+y)
+      pa.needsUpdate = true; r1.mesh.geometry.computeBoundingSphere();
+      r1.mesh.userData.cut = true; grp.add(r1.mesh); A.beams.push(r1.mesh); }
   }
   TPM.objTop = 9000; TPM.rigAnim = A;
   return grp;
