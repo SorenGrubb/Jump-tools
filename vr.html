@@ -12598,7 +12598,10 @@ function mpmRigBuild(){
 
   /* ── the optics ── */
   add(new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 2.0 * mm, 8.2 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 4.3, 0);
-  [[1.8, 0.9, 0.8], [2.2, 1.1, 2.4], [2.6, 1.2, 4.3], [2.9, 1.6, 6.6]].forEach(([r, t, y], i) => add(lens(r, t, i === 3 ? 0xd6c6ff : 0xbfe3ff), 0, y, 0));
+  /* each lens as wide as the barrel's bore at its lower face, less 0.25 mm, so none shows through the tapered wall
+     (2026-12-11, Søren: "The lenses in the objective seems to be visible through the objective wall") */
+  const bore = y => 2.0 + (3.2 - 2.0) * (y - 0.2) / 8.2;
+  [[0.9, 0.8], [1.1, 2.4], [1.2, 4.3], [1.6, 6.6]].forEach(([t, y], i) => add(lens(bore(y - t / 2) - 0.25, t, i === 3 ? 0xd6c6ff : 0xbfe3ff), 0, y, 0));
   tag("Objective NA 0.36 / 0.6", [-3.1, 5], -1);
   { const d = plate(5.6, 5.6, 0.5, mat(0xffb3c8, 0.5, 0x220510)); d.rotation.z = Math.PI / 4; add(d, 0, yD, 0); tag("2P dichroic ZT775sp", [-1.6, yD - 1.4], -1); }
   { const t = lens(2.8, 1.4); t.rotation.z = Math.PI / 2; add(t, 4.5, yD, 0); }
@@ -12684,24 +12687,50 @@ function mpmRigBuild(){
     const off = TPM.depth - MPM.base, ex = [[xS, 20, 0], [xS, yD, 0], [0, yD, 0], [0, -0.72, 0]];
     const lx = [{ s: sAlong(ex, [xS, 17.4]), f: 2.6 * mm }, { s: sAlong(ex, [9.5, yD]), f: -5 * mm }, { s: sAlong(ex, [4.5, yD]), f: 10 * mm }, { s: sAlong(ex, [0, 6.6]), f: 7.32 * mm }];
     if (Math.abs(off) > 0.5) lx.push({ s: sAlong(ex, [xS, 15]), f: -300 * mm * 75 / off });          // the liquid lens: weak, ± with the focus offset
-    const e1 = beamEnvelope(P(ex), lx, [20, 20], [0.36, 0.36], 0xd0303a, { op: 0.42, wmin: 3, ref: [0, 0, 1] }); e1.mesh.userData.cut = true; grp.add(e1.mesh); A.beams.push(e1.mesh);
+    /* the mitred joint flattens the rings that pass the mirror onto it; drawn, those flat rings make a filled oval on the
+       mirror bigger than the beam's own section (2026-12-11, Søren: "there is an oval red and green shape at the mirror
+       that is larger than the cut light"). Triangles lying flat in a mirror's plane are dropped. */
+    const MIRRORS = [[[xS, yD], [-Math.SQRT1_2, Math.SQRT1_2]], [[0, yD], [-Math.SQRT1_2, Math.SQRT1_2]], [[0, 19.5], [Math.SQRT1_2, Math.SQRT1_2]]];
+    const dropFlat = mesh => { const g = mesh.geometry, pa = g.getAttribute("position"), ix = g.getIndex(); if (!ix) return;
+      const on = i => MIRRORS.findIndex(([c, n]) => Math.abs(n[0] * (pa.getX(i) - c[0] * mm) + n[1] * (pa.getY(i) - c[1] * mm)) < 2);
+      const a = ix.array, keep = [];
+      for (let k = 0; k < a.length; k += 3){ const m0 = on(a[k]); if (m0 >= 0 && on(a[k + 1]) === m0 && on(a[k + 2]) === m0) continue; keep.push(a[k], a[k + 1], a[k + 2]); }
+      g.setIndex(keep); };
+    const e1 = beamEnvelope(P(ex), lx, [20, 20], [0.36, 0.36], 0xd0303a, { op: 0.42, wmin: 3, ref: [0, 0, 1] }); dropFlat(e1.mesh); e1.mesh.userData.cut = true; grp.add(e1.mesh); A.beams.push(e1.mesh);
     /* fluorescence: from the focus, collected at NA ~0.6, made parallel by the objective, focused by the collection lens
        onto the SiPMs (the 550 nm dichroic sends green sideways, red straight on). Schematic spacing: f 8.5 mm here. */
-    const up = [[0, -0.72, 0], [0, 19.5, 0]], gp = MPM.bundleOn ? [[0, -0.72, 0], [0, 17, 0]] : up.concat([[-3.9, 19.5, 0]]), rp = up.concat([[0, 23.0, 0]]);
+    /* FLUORESCENCE AT THE 550 nm DICHROIC (2026-12-11, Søren: "there is an oval red and green shape at the mirror that is
+       larger than the cut light"): a mitred joint pulls the rings past the mirror straight along the axis onto it, and
+       in a converging cone those rings are wider than the cone where it meets the mirror -- an oval bigger than the
+       light. So at this mirror each cone is drawn straight and cut by the mirror's plane along its own lines: every
+       point past the plane slides along its line of the cone (apex-ward or away) until it lies on the mirror. The
+       reflected green is the mirror image of the straight-on cone, drawn as its own cone leaving the mirror. */
+    const cutCone = (mesh, c0, d, h0, u0, cm, nm, side) => {         // c0, d: a point on the axis (µm) and the axis; h0, u0: radius and slope at c0
+      const pa = mesh.geometry.getAttribute("position"), v = new THREE.Vector3(), C0 = new THREE.Vector3(...c0), D = new THREE.Vector3(...d).normalize(),
+        CM = new THREE.Vector3(...cm), N = new THREE.Vector3(...nm).normalize(), r = new THREE.Vector3();
+      for (let i = 0; i < pa.count; i++){ v.fromBufferAttribute(pa, i); if (side * N.dot(v.clone().sub(CM)) >= 0) continue;
+        const t = v.clone().sub(C0).dot(D); r.copy(v).sub(C0).addScaledVector(D, -t); const hv = Math.max(1e-6, h0 + u0 * t), e = r.clone().divideScalar(hv);
+        const tt = -(N.dot(C0.clone().sub(CM)) + N.dot(e) * h0) / (N.dot(D) + N.dot(e) * u0), q = C0.clone().addScaledVector(D, tt).addScaledVector(e, h0 + u0 * tt);
+        pa.setXYZ(i, q.x, q.y, q.z); }
+      pa.needsUpdate = true; mesh.geometry.computeBoundingSphere(); dropFlat(mesh); };
     const lf = pts => [{ s: sAlong(pts, [0, 6.6]), f: 7.32 * mm }, { s: sAlong(pts, [0, 16]), f: 8.5 * mm }];
-    const g1 = beamEnvelope(P(gp), lf(gp), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] }); g1.mesh.userData.cut = true; grp.add(g1.mesh); A.beams.push(g1.mesh);
-    if (!MPM.bundleOn){
-      /* red: the same cone straight on through the 550 nm dichroic, cut off by the dichroic's own plane so it starts on
-         the mirror's surface, as the green does (2026-12-11, Søren: "The red cone should follow the angle of the mirror
-         (can we cut it by the mirror or something?)") */
-      /* started just under the dichroic with the green envelope's height and slope there (so the cut is only a sliver) */
-      const s0 = sAlong(gp, [0, 17.0]), h0 = g1.at(s0), h1 = g1.at(s0 + 50), u0 = [(h1[0] - h0[0]) / 50, (h1[1] - h0[1]) / 50];
-      const r1 = beamEnvelope(P([[0, 17.0, 0], [0, 23.0, 0]]), [], h0, u0, 0xe04040, { op: 0.3, wmin: 5, ref: [0, 0, 1] });
-      const pa = r1.mesh.geometry.getAttribute("position"), cY = 19.5 * mm, n = [Math.SQRT1_2, Math.SQRT1_2];   // the T550's plane: normal (1, 1)/√2 through (0, 19.5 mm)
-      for (let i = 0; i < pa.count; i++){ const x = pa.getX(i), y = pa.getY(i), sd = n[0] * x + n[1] * (y - cY);
-        if (sd < 0) pa.setY(i, y - sd / n[1]); }                                                                       // below the mirror: onto it, along the beam (+y)
-      pa.needsUpdate = true; r1.mesh.geometry.computeBoundingSphere();
-      r1.mesh.userData.cut = true; grp.add(r1.mesh); A.beams.push(r1.mesh); }
+    const keep = m => { m.userData.cut = true; grp.add(m); A.beams.push(m); };
+    if (MPM.bundleOn){ const gp = [[0, -0.72, 0], [0, 17, 0]]; keep(beamEnvelope(P(gp), lf(gp), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] }).mesh); }
+    else {
+      const up = [[0, -0.72, 0], [0, 23.0, 0]], CM = [0, 19.5 * mm, 0], NM = [Math.SQRT1_2, Math.SQRT1_2, 0];
+      const g1 = beamEnvelope(P(up), lf(up), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] });
+      /* the cone after the collection lens: radius and slope at y 17 mm */
+      const s0 = sAlong(up, [0, 17.0]), h0 = g1.at(s0)[0], u0 = (g1.at(s0 + 50)[0] - h0) / 50;
+      /* green, up to the mirror (the part past it is cut away) */
+      cutCone(g1.mesh, [0, 17.0 * mm, 0], [0, 1, 0], h0, u0, CM, NM, -1); keep(g1.mesh);
+      /* green, reflected to the left: the same cone, mirrored -- a point 2.5 mm before the mirror along the reflected axis
+         is the mirror image of y 17 */
+      const gR = beamEnvelope(P([[2.5, 19.5, 0], [-3.9, 19.5, 0]]), [], [h0, h0], [u0, u0], 0x40d060, { op: 0.3, wmin: 5, ref: [0, 0, 1] });
+      cutCone(gR.mesh, [2.5 * mm, 19.5 * mm, 0], [-1, 0, 0], h0, u0, CM, NM, -1); keep(gR.mesh);
+      /* red, straight on through the mirror: starts on its surface */
+      const r1 = beamEnvelope(P([[0, 17.0, 0], [0, 23.0, 0]]), [], [h0, h0], [u0, u0], 0xe04040, { op: 0.3, wmin: 5, ref: [0, 0, 1] });
+      cutCone(r1.mesh, [0, 17.0 * mm, 0], [0, 1, 0], h0, u0, CM, NM, 1); keep(r1.mesh);
+    }
   }
   TPM.objTop = 9000; TPM.rigAnim = A;
   return grp;
