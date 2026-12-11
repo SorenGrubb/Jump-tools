@@ -12469,6 +12469,216 @@ const TPM = {
 try { TPM.rig = localStorage.getItem("jump_tpm_rig") === "1"; } catch (e){}
 if (TPM.rig) TPM_PARTS.forEach(p => TPM.game.placed.add(p.id));
 TPM.game.done = TPM.rig;
+TPM.inst = "bench";
+
+/* ── MINI2P: THE TWO-PHOTON MINISCOPE (2026-12-11) ──────────────────────────────────────────────────────────────
+   Søren: "we should build a 2p miniscope for the VR viewer ... it should be possible to look inside to see the lenses
+   and filters and lightpath. The resolution limits and the scanning etc should be realistic. The fiber optics should
+   also be shown and the other end of the fiber optics." Then: "Not CA1, use cortex. Do it like in the paper."
+   Madruga et al., Nat Commun 16:7125 (2025), doi 10.1038/s41467-025-62534-y (PMC12318034). A ~4 g head-mounted 2P
+   microscope for freely moving mice. Its numbers, as published: 920 nm fixed fibre laser (Coherent Axon 920) through a
+   hollow-core fibre (NKT HC-920); collimator (Newport KGA170-B) -> electrotunable lens (Varioptic A-25H1, ±75 µm) ->
+   2 mm MEMS mirror (Mirrorcle A7M20.2-2000AL, resonant ~1.65 kHz, bidirectional) -> scan lens (2 × AC050-010-B) ->
+   tube lens -> 2P dichroic (ZT775sp-2p) -> objective (NA ~0.36 excitation, ~0.6 collection, WD 720 µm). Emission:
+   2 × ET750sp -> 4.5 mm collection lens -> T550lpxr -> two SiPMs (S13360-3075PE) on the head. FOV 445 × 380 µm,
+   7.9-8.6 Hz frames, beads 0.98 µm lateral, 10.18 µm axial (FWHM). The prototype sent the light back through a fibre
+   bundle to PMTs: 15.8 % collected vs 71.4 % with SiPMs on the head. Cortex: RSC, GCaMP6f in L2/3, cFos-mCherry in red.
+   The paper gives no spacings in the headpiece: parts are real size, the layout is schematic. */
+const MPM = { fov: 445, fovH: 380, psf: { xy: 0.98, z: 10.18 }, base: 200, etl: 75, lineRate: 3300, collect: 0.714, bundle: 0.158,
+  solid: false, bundleOn: false, unmix: true, info: "", kx: 0, bench: null, solidGain: 0.0515 };
+const MPM_OBJ = { name: "MINI2P objective (custom, NA 0.36 / 0.6)", na: 0.36, mag: 40, wd: 0.72, imm: "water", mini: true };
+const MPM_FLT = { pd: 775, blk: 750, sp: 550, gc: 475, gw: 150, rc: 650, rw: 200 };   // ZT775sp · ET750sp · T550lpxr; no band filters
+const MPM_PARTS = [
+  ["laser", "Fibre laser (rack)", "Coherent Axon 920: one wavelength, 920 nm, for GCaMP. Fixed-wavelength fibre lasers are smaller and cheaper than a tunable Ti:sapphire."],
+  ["fibre", "Hollow-core fibre", "NKT HC-920: the light travels in air inside a photonic-bandgap fibre, 6 µm mode. Almost no dispersion and no nonlinear effects, so the ~100 fs pulses arrive short. In solid glass they would be stretched to ~2 ps (try the switch)."],
+  ["commutator", "Commutator", "A rotating joint above the arena: the mouse can turn without twisting the fibre and the wires."],
+  ["collimator", "Collimator", "Newport KGA170-B, a moulded asphere: makes the light leaving the fibre a parallel beam."],
+  ["etl", "Electrotunable lens", "Varioptic A-25H1: a liquid lens whose curvature changes with voltage. It moves the focus ±75 µm with nothing moving -- the only focus control once the scope is on the mouse."],
+  ["mems", "MEMS mirror", "Mirrorcle A7M20.2-2000AL: one 2 mm mirror on hinges that tilts in two axes. The fast axis resonates at ~1.65 kHz and draws a line each way: 3,300 lines/s, ~8 frames/s at 400 lines."],
+  ["scanlens", "Scan lens", "Two 10 mm doublets (Thorlabs AC050-010-B): turn the mirror's tilt into a sideways shift."],
+  ["tubelens", "Tube lens", "With the scan lens, images the MEMS mirror onto the objective's back aperture, so tilting moves the focus, not the beam off the objective."],
+  ["dichroic2p", "2P dichroic", "Chroma ZT775sp-2p: reflects the 920 nm laser down into the objective, passes the green and red fluorescence up."],
+  ["objective", "Objective", "Custom: a 6 mm doublet + 3 elements. NA ~0.36 for the laser (focus 0.98 × 10.2 µm), ~0.6 for collecting light, 720 µm working distance."],
+  ["irblock", "2 × ET750sp", "Short-pass filters: block what is left of the laser, a million times brighter than the fluorescence."],
+  ["collect", "Collection lens", "Edmund 47-895, 4.5 mm: puts the light from the objective onto the small detectors."],
+  ["dichroic1p", "T550lpxr", "Splits the light at 550 nm: green (GCaMP6f) to one SiPM, red (cFos-mCherry) to the other."],
+  ["sipm", "2 × SiPM", "Hamamatsu S13360-3075PE silicon photomultipliers, 3 × 3 mm, on the head: they collect 71 % of the light, 4× the fibre-bundle prototype (15.8 %)."],
+  ["rack", "DAQ · PicoAmp · ETL", "ScanImage on a PC with a DAQ (MBF Bioscience) drives the MEMS through its amplifier (Mirrorcle PicoAmp) and the ETL (NI USB-8451), and digitises the SiPMs."]
+];
+function mpmOn(){ return TPM.inst === "mini"; }
+function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
+/* the mouse runs in bouts (5 s of every 12): the brain moves more then */
+function mpmRunning(t){ return (t % 12) < 5; }
+function tpmSetInst(k){
+  if ((TPM.inst || "bench") === k) return;
+  if (k === "mini"){
+    if (TPM.mode !== "2p") tpmSetMode("2p");
+    MPM.bench = { obj: TPM.obj, lam: TPM.lam["2p"], flt: TPM.flt["2p"], scanner: TPM.scanner, bidir: TPM.bidir, motion: TPM.motion, zoom: TPM.zoom, px: TPM.px, depth: TPM.depth, names: TPM.pmt.map(q => q.name), tab: TPM.tab };
+    TPM.obj = Object.assign({}, MPM_OBJ); TPM.lam["2p"] = 920; TPM.flt["2p"] = Object.assign({}, MPM_FLT);
+    TPM.scanner = "mems"; TPM.bidir = true; TPM.motion = true; TPM.zoom = 1; TPM.px = 400;
+    TPM.pmt[0].name = "Green SiPM · GCaMP6f"; TPM.pmt[1].name = "Red SiPM · cFos-mCherry";
+    TPM.depth = MPM.base; TPM.tab = "rig";
+  } else {
+    const b = MPM.bench || {};
+    TPM.obj = b.obj || Object.assign({}, TPM_OBJ[0]); TPM.lam["2p"] = b.lam || 920; TPM.flt["2p"] = b.flt || Object.assign({}, TPM_FLT0["2p"]);
+    TPM.scanner = b.scanner || "res"; TPM.bidir = b.bidir != null ? b.bidir : true; TPM.motion = !!b.motion; TPM.zoom = b.zoom || 1; TPM.px = b.px || 256;
+    if (b.names) TPM.pmt.forEach((q, i) => { q.name = b.names[i]; });
+    if (b.depth != null) TPM.depth = b.depth;
+  }
+  TPM.inst = k; TPM.built = ""; TPM.cur = TPM.prev = null; TPM._opt = null; TPM.park = null; TPM.job = null;
+  TPM.stack.planes = []; TPM.stack.run = null; try { tpmStack3d(); } catch (e){}
+  MPM.info = ""; TPM.dirty = true;
+}
+/* the headpiece, the tether and the far end, in µm (as tpmRigBuild); y up, the objective's front lens at y = 0 */
+function mpmRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { mini: true, beams: [], glow: [] };
+  const live = tpmShutter();
+  const mat = (c, op, e, mt) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: mt != null ? mt : 0.1, transparent: op < 1,
+    opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const glass = c => mat(c || 0xcfe8ff, 0.42, 0x0b1a24);
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const lab = (t, x, y, z, h) => { if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const H = h || 1100; sp.scale.set(H * sp.userData.aspect, H, 1); sp.position.set(x * mm, y * mm, z * mm); grp.add(sp); } catch (e){} };
+  function lens(r, t, c){
+    const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.CylinderGeometry(r * mm, r * mm, t * mm, 40), glass(c)));
+    [1, -1].forEach(sg => { const cap = new THREE.Mesh(new THREE.SphereGeometry(r * 1.6 * mm, 40, 12, 0, 2 * Math.PI, 0, 0.67), glass(c));
+      cap.scale.set(1, 0.35, 1); cap.position.y = sg * (t / 2 - r * 1.6 * 0.35 * Math.cos(0.67)) * mm; if (sg < 0) cap.rotation.x = Math.PI; g.add(cap); });
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(r * mm, 0.08 * mm, 8, 40), mat(0x222831, 1)); rim.rotation.x = Math.PI / 2; g.add(rim);
+    return g;
+  }
+  const plate = (w, h, t, m) => new THREE.Mesh(new THREE.BoxGeometry(w * mm, t * mm, h * mm), m);
+  const yD = 11, xS = 15;
+  /* housing (see-through resin) and the baseplate cemented to the skull */
+  { const hb = new THREE.BoxGeometry(24 * mm, 23 * mm, 10 * mm), house = new THREE.Mesh(hb, mat(0x3a3f4a, 0.14)); house.renderOrder = 2;
+    house.add(new THREE.LineSegments(new THREE.EdgesGeometry(hb), new THREE.LineBasicMaterial({ color: 0x9aa6b8 }))); add(house, 6, 14.5, 0); }
+  add(new THREE.Mesh(new THREE.CylinderGeometry(5.5 * mm, 6.5 * mm, 1.2 * mm, 48, 1, true), mat(0x9097a3, 1)), 0, 1.4, 0);
+  { const r = new THREE.Mesh(new THREE.RingGeometry(3.4 * mm, 6.5 * mm, 48), mat(0x9097a3, 1)); r.rotation.x = -Math.PI / 2; add(r, 0, 0.8, 0); }
+  lab("Baseplate (cemented to the skull)", -14, 1, 0);
+  /* objective: 6 mm doublet + 3 elements */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(3.4 * mm, 2.2 * mm, 8.5 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 4.45, 0);
+  [[2.0, 0.9, 0.8], [2.4, 1.1, 2.4], [2.8, 1.2, 4.3], [3.0, 1.6, 6.6]].forEach(([r, t, y], i) => add(lens(r, t, i === 3 ? 0xd6c6ff : 0xbfe3ff), 0, y, 0));
+  lab("Objective NA 0.36 / 0.6", -12, 5, 0);
+  { const d = plate(6, 6, 0.5, mat(0xffb3c8, 0.5, 0x220510)); d.rotation.z = Math.PI / 4; add(d, 0, yD, 0); lab("2P dichroic ZT775sp", -12, yD, 0); }
+  { const t = lens(3, 1.4); t.rotation.z = Math.PI / 2; add(t, 4.5, yD, 0); }
+  [8.5, 10.5].forEach((x, i) => { const l = lens(2.5, 1.2, i ? 0xd6c6ff : 0xbfe3ff); l.rotation.z = Math.PI / 2; add(l, x, yD, 0); });
+  lab("Tube lens · scan lens", 7.5, yD - 4.2, 0);
+  /* MEMS: a 2 mm mirror on hinges in a gimbal, on its ceramic package, at 45° */
+  { const m = new THREE.Group(), pkg = new THREE.Mesh(new THREE.BoxGeometry(5 * mm, 0.8 * mm, 5 * mm), mat(0xd8cfc0, 1)); pkg.position.y = -0.6 * mm; m.add(pkg);
+    const gim = new THREE.Group(); m.add(gim);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.5 * mm, 0.12 * mm, 8, 40), mat(0x8a8f99, 1, 0x111111)); ring.rotation.x = Math.PI / 2; gim.add(ring);
+    gim.add(new THREE.Mesh(new THREE.BoxGeometry(0.12 * mm, 0.05 * mm, 3.2 * mm), mat(0x8a8f99, 1)));
+    const mir = new THREE.Group(); gim.add(mir);
+    mir.add(new THREE.Mesh(new THREE.CylinderGeometry(1 * mm, 1 * mm, 0.06 * mm, 40), mat(0xe8eef5, 1, 0x30363d, 0.3)));
+    mir.add(new THREE.Mesh(new THREE.BoxGeometry(2.8 * mm, 0.05 * mm, 0.12 * mm), mat(0x8a8f99, 1)));
+    m.rotation.z = Math.PI / 4; add(m, xS, yD, 0); A.gim = gim; A.mir = mir;
+    lab("MEMS mirror 2 mm, 1.65 kHz", xS + 9, yD - 2, 0); }
+  /* the electrotunable lens: liquid in a ring */
+  { const e = new THREE.Group(); e.add(new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 3.2 * mm, 1.6 * mm, 40, 1, true), mat(0x4a5060, 1)));
+    const liq = new THREE.Mesh(new THREE.SphereGeometry(2.6 * mm, 32, 10, 0, 2 * Math.PI, 0, 0.5), glass(0x9fe0d0)); liq.scale.y = 0.4; e.add(liq); A.liq = liq;
+    add(e, xS, 15, 0); lab("Electrotunable lens ±75 µm", xS + 9, 15, 0); }
+  add(new THREE.Mesh(new THREE.CylinderGeometry(1.6 * mm, 1.6 * mm, 3 * mm, 32), mat(0x6b7280, 1)), xS, 18.5, 0); add(lens(1.4, 0.8), xS, 17.2, 0);
+  lab("Collimator", xS + 6, 18.5, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.65 * mm, 0.65 * mm, 4 * mm, 24), mat(0xe9e4d8, 1)), xS, 22, 0);
+  /* emission: the filters, the collection lens, the 550 nm dichroic, the two SiPMs -- or the prototype's fibre bundle */
+  [13.2, 14.2].forEach(y => add(plate(5, 5, 0.6, mat(0x6d3b8f, 0.55, 0x12051c)), 0, y, 0));
+  lab("2 × ET750sp", -10, 13.7, 0);
+  add(lens(2.4, 1.2), 0, 16, 0);
+  if (MPM.bundleOn){
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.83 * mm, 0.83 * mm, 30 * mm, 24), mat(0x3a3a3a, 1)); add(b, 0, 31.5, 0);
+    lab("Fibre bundle → PMTs on the bench (prototype, 15.8 %)", -16, 21, 0);
+  } else {
+    { const d = plate(5, 5, 0.5, mat(0xa8f0b8, 0.5, 0x04200a)); d.rotation.z = -Math.PI / 4; add(d, 0, 19.5, 0); }
+    const sipm = c => { const g = new THREE.Group(); g.add(new THREE.Mesh(new THREE.BoxGeometry(6 * mm, 0.8 * mm, 6 * mm), mat(0x1f6f43, 1)));
+      const chip = new THREE.Mesh(new THREE.BoxGeometry(3 * mm, 0.3 * mm, 3 * mm), mat(0x223355, 1, 0x000000)); chip.position.y = -0.5 * mm; g.add(chip); A.glow.push({ m: chip, col: c }); return g; };
+    const sG = sipm(0x2aff60); sG.rotation.z = Math.PI / 2; add(sG, -4.2, 19.5, 0);
+    add(sipm(0xff4040), 0, 23.2, 0);
+    lab("T550lpxr · green SiPM", -16, 19.5, 0); lab("Red SiPM", -7, 24.6, 0);
+  }
+  /* the tether: fibre + wires up to the commutator, ~25 cm above */
+  const fibCol = MPM.solid ? 0x9aa3ad : 0xf2c14e, top = new THREE.Vector3(xS * 0.4 * mm, 250 * mm, 0);
+  { const cv = new THREE.CatmullRomCurve3([new THREE.Vector3(xS * mm, 24 * mm, 0), new THREE.Vector3(xS * mm, 60 * mm, 2 * mm), new THREE.Vector3(xS * 0.8 * mm, 140 * mm, -8 * mm), top]);
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cv, 64, 0.45 * mm, 10), mat(fibCol, 1)));
+    const cw = new THREE.CatmullRomCurve3([new THREE.Vector3(4 * mm, 26 * mm, -3 * mm), new THREE.Vector3(5 * mm, 70 * mm, -6 * mm), new THREE.Vector3(xS * 0.6 * mm, 150 * mm, -10 * mm), top.clone().add(new THREE.Vector3(-1500, 0, 0))]);
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cw, 64, 0.7 * mm, 10), mat(0xc98a2b, 1)));
+    lab(MPM.solid ? "Solid-core fibre: pulses stretched to ~2 ps" : "Hollow-core fibre HC-920 + SiPM/MEMS/ETL wires", xS + 60, 90, 0, 9000); }
+  { const c = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 22 * mm, 40), mat(0x5a6270, 1, 0, 0.5)); c.position.copy(top).add(new THREE.Vector3(0, 11 * mm, 0)); grp.add(c);
+    lab("Commutator (the mouse can turn)", top.x / mm + 90, 262, 0, 12000); }
+  /* the far end, on a rack beside the arena */
+  { const R0 = new THREE.Vector3(260 * mm, 120 * mm, -120 * mm), box = (w, h, d, c, x, y, z, t) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), mat(c, 1, 0, 0.3));
+      m.position.set(R0.x + x * mm, R0.y + y * mm, R0.z + z * mm); grp.add(m); if (t) lab(t, R0.x / mm + x, R0.y / mm + y + h / 2 + 18, R0.z / mm + z, 18000); return m; };
+    box(320, 10, 240, 0x30363d, 0, -6, 0);
+    box(200, 90, 150, 0xdfe5ec, -40, 45, 0, "Fibre laser 920 nm (Coherent Axon)");
+    box(60, 40, 50, 0x4a5568, 120, 20, 0, "Launch: 3-axis stage + lens");
+    box(130, 120, 140, 0x1f2937, -60, -90, 20); lab("PC · ScanImage · DAQ (MBF Bioscience)", R0.x / mm - 60, R0.y / mm - 160, R0.z / mm + 110, 18000);
+    box(60, 25, 50, 0x8b5cf6, 90, -60, 40, "MEMS amp (PicoAmp)");
+    box(55, 20, 40, 0x0ea5e9, 90, -105, 40, "ETL controller");
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(40 * mm, 0.45 * mm, 8, 64), mat(fibCol, 1)); coil.position.set(R0.x + 120 * mm, R0.y + 60 * mm, R0.z + 60 * mm); grp.add(coil);
+    const run = new THREE.CatmullRomCurve3([new THREE.Vector3(R0.x + 150 * mm, R0.y + 20 * mm, R0.z), new THREE.Vector3(R0.x + 160 * mm, R0.y + 150 * mm, R0.z / 2), new THREE.Vector3(top.x + 40 * mm, top.y + 40 * mm, 0), top.clone().add(new THREE.Vector3(0, 22 * mm, 0))]);
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(run, 64, 0.45 * mm, 8), mat(fibCol, 1))); }
+  /* the light, while acquiring: the collimated beam, the cone into the brain, the fluorescence back up */
+  if (live){
+    const beam = (pts, r0, r1, c, op) => { for (let i = 1; i < pts.length; i++){
+      const a = new THREE.Vector3(...pts[i - 1]).multiplyScalar(mm), b = new THREE.Vector3(...pts[i]).multiplyScalar(mm), L = a.distanceTo(b);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry((r1 != null ? r1 : r0) * mm, r0 * mm, L, 24, 1, true), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+      m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); m.userData.cut = true; grp.add(m); A.beams.push(m); } };
+    beam([[xS, 20, 0], [xS, yD, 0], [0, yD, 0]], 1.0, null, 0xd0303a, 0.45);
+    beam([[0, yD, 0], [0, 0.4, 0]], 2.0, 2.0, 0xd0303a, 0.3);
+    beam([[0, 0.4, 0], [0, -0.72, 0]], 0.02, 2.0, 0xd0303a, 0.45);
+    beam([[0, 0.4, 0], [0, 16, 0]], 2.6, 1.8, 0x40d060, 0.22);
+    if (!MPM.bundleOn){ beam([[0, 16, 0], [0, 19.5, 0]], 0.6, 1.8, 0x40d060, 0.3); beam([[0, 19.5, 0], [-3.8, 19.5, 0]], 0.6, null, 0x40d060, 0.4); beam([[0, 19.5, 0], [0, 22.8, 0]], 0.6, null, 0xe04040, 0.3); }
+    else beam([[0, 16, 0], [0, 17, 0]], 0.8, 1.8, 0x40d060, 0.3);
+  }
+  TPM.objTop = 9000; TPM.rigAnim = A;
+  return grp;
+}
+function mpmRigAnim(dt, A){
+  const run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), now = performance.now() / 1000, p = run ? (TPM.prog || 0) : 0;
+  let a1 = 0, a2 = 0;
+  if (run){ const ph = TPM.slow ? Math.PI * p * TPM.px : 2 * Math.PI * 2 * now; a1 = 0.12 * Math.sin(ph); a2 = (p * 2 - 1) * 0.1; }
+  a1 /= TPM.zoom || 1; a2 /= TPM.zoom || 1;
+  if (A.mir) A.mir.rotation.x = a1;           // fast axis: the mirror on its hinges, resonant
+  if (A.gim) A.gim.rotation.z = a2;           // slow axis: the gimbal
+  if (A.liq) A.liq.scale.y = 0.4 + 0.25 * (TPM.depth - MPM.base) / MPM.etl;
+  for (const q of A.glow) q.m.material.emissive.setHex(run ? q.col : 0x000000), q.m.material.emissiveIntensity = run ? 0.4 + 0.4 * Math.random() : 0;
+}
+function mpmTabRig(P, g, X, Y, W){
+  const t = tpmNow(), runs = TPM.motion && mpmRunning(t);
+  tpmLines(g, "MINI2P (Madruga et al. 2025): a 4 g two-photon microscope on the mouse's head, imaging layer 2/3 of cortex while it moves. Press a part to see what it does; compare everything with the bench 2P (⇄ above).", X, Y + 10, W, 25, "#f6ecff", 3);
+  MPM_PARTS.forEach(([id, name], i) => vrpBtn(P, g, X + (i % 3) * 346, Y + 100 + Math.floor(i / 3) * 62, 336, 54, name, () => { MPM.info = MPM.info === id ? "" : id; }, { on: MPM.info === id, key: "mpp" + id, size: 22 }));
+  let y = Y + 100 + Math.ceil(MPM_PARTS.length / 3) * 62 + 14;
+  const part = MPM_PARTS.find(q => q[0] === MPM.info);
+  y = tpmLines(g, part ? part[1] + ": " + part[2] : "The laser and the computer stay on the rack; only light and wires reach the mouse.", X, y + 20, W, 24, part ? "#ffe9a0" : "#8b949e", 4) + 8;
+  tpmSlider(P, g, X, y + 10, 600, "Baseplate set for a focus " + MPM.base.toFixed(0) + " µm deep (glued at surgery)", MPM.base, 0, 600, v => { MPM.base = Math.round(v); TPM.depth = MPM.base; TPM.built = ""; }, { step: 5, key: "mpmbase" });
+  tpmLines(g, "After that, only the liquid lens moves the focus: " + (TPM.depth - MPM.base >= 0 ? "+" : "") + (TPM.depth - MPM.base).toFixed(0) + " of ±75 µm.", X + 630, y + 30, W - 640, 22, "#e9d5ff", 2);
+  y += 100;
+  const sw = (x, w, on, label, act, key) => vrpBtn(P, g, X + x, y, w, 54, (on ? "☑ " : "☐ ") + label, act, { on, key, size: 21 });
+  sw(0, 250, MPM.solid, "Solid-core fibre", () => { MPM.solid = !MPM.solid; TPM.built = ""; }, "mpmsolid");
+  sw(260, 250, MPM.bundleOn, "Bundle prototype", () => { MPM.bundleOn = !MPM.bundleOn; TPM.built = ""; }, "mpmbundle");
+  sw(520, 250, MPM.unmix, "Unmix green→red", () => { MPM.unmix = !MPM.unmix; }, "mpmunmix");
+  sw(780, 260, TPM.reg, "Motion correction", () => { TPM.reg = !TPM.reg; }, "mpmreg");
+  y += 66;
+  const lines = TPM.px, hz = MPM.lineRate / lines / TPM.avg;
+  tpmLines(g, (TPM.motion ? (runs ? "🐭 Running: the brain moves several µm" : "🐭 Resting") : "🐭 Still") + " · " + lines + " lines at 3,300 lines/s = " + hz.toFixed(1) + " frames/s · field " + (MPM.fov / TPM.zoom).toFixed(0) + " × " + (MPM.fovH / TPM.zoom).toFixed(0) + " µm" +
+    (MPM.solid ? " · solid fibre: 2P signal ×" + MPM.solidGain.toFixed(2) : "") + (MPM.bundleOn ? " · bundle: light ×" + (MPM.bundle / MPM.collect).toFixed(2) : "") + (MPM.unmix && MPM.kx ? " · unmixing " + MPM.kx.toFixed(2) + " of green from red (paper: 0.318)" : ""), X, y + 20, W, 23, "#b9ffc8", 3);
+  y += 100;
+  vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the miniscope in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+  tpmLines(g, "Use the cut tool on the headpiece to see the light path inside. Source: Madruga et al., Nat Commun 16:7125 (2025).", X, y + 100, W, 21, "#8b949e", 2);
+}
+function mpmTabObj(P, g, X, Y, W){
+  const ideal = (() => { const k = Math.SQRT2, NA = 0.36, n = 1.33, lam = 0.92; return { xy: 1.177 * 0.320 * lam / (k * NA), z: 1.177 * 0.532 * lam / k / (n - Math.sqrt(n * n - NA * NA)) }; })();
+  let y = Y + 10;
+  const L = (s, c, sz) => { y = tpmLines(g, s, X, y + 6, W, sz || 26, c || "#fff", 4) + 10; };
+  L("MINI2P objective: custom, a 6 mm doublet + 3 elements. Fixed -- it is part of the headpiece.", "#f6ecff", 28);
+  L("NA ~0.36 for the laser, ~0.6 for collecting the light (the detectors see a wider cone than the laser fills). Working distance 720 µm.");
+  L("Focus measured on 0.2 µm beads: " + MPM.psf.xy.toFixed(2) + " µm wide × " + MPM.psf.z.toFixed(1) + " µm tall (FWHM). An ideal NA 0.36 lens would give " + ideal.xy.toFixed(2) + " × " + ideal.z.toFixed(1) + " µm: aberrations of small optics make it ~1.4× wider, ~1.2× taller.");
+  L("Compare: the bench 25×/1.05 gives ~0.35 × 1.4 µm. 10 µm tall means a cell body and the neuropil above and below it are in one optical section: fine for somata, blurred for spines.", "#e9d5ff");
+  L("Field: " + MPM.fov + " × " + MPM.fovH + " µm at full MEMS swing (≈308 × 308 µm was used during free behaviour). Zoom shrinks the swing, not the pixels' count.", "#e9d5ff");
+  L("Depth: the baseplate sets the plane at surgery (Rig tab); the electrotunable lens moves it ±75 µm (150 µm measured). Deeper or shallower means re-mounting.", "#e9d5ff");
+  y += 10; tpmTxt(g, "Measure it: Scan → beads, then a fine z-stack and Analysis → PSF.", X, y + 20, 24, "#b9ffc8", W);
+}
 
 /* ── the physics ── */
 /* the mode's numbers at the laser's chosen wavelength */
@@ -12480,7 +12690,7 @@ function tpmM(){
   const b = TPM_MODES[TPM.mode], L = TPM.lam[TPM.mode];
   const ls = TPM.sample === "beads" ? 1e6 : TPM.mode === "ls" ? lsMedium().ls : tpmInterp(TPM_LS, L);
   return Object.assign({}, b, { lam: L / 1000, ls, lsT: tpmInterp(TPM_LS, L), heat: TPM.mode === "ls" ? 0 : b.nph === 1 ? 0.004 : tpmInterp(TPM_HEAT, L),
-    laser: TPM.mode === "ls" ? "laser line, " + L + " nm" : b.nph === 1 ? "LED, " + L + " nm" : b.nph === 2 ? "Ti:sapphire, " + L + " nm, 80 MHz, ~100 fs" : "OPA, " + L + " nm, 1 MHz, ~50 fs" });
+    laser: TPM.inst === "mini" ? "Coherent Axon fibre laser, fixed 920 nm, via hollow-core fibre" : TPM.mode === "ls" ? "laser line, " + L + " nm" : b.nph === 1 ? "LED, " + L + " nm" : b.nph === 2 ? "Ti:sapphire, " + L + " nm, 80 MHz, ~100 fs" : "OPA, " + L + " nm, 1 MHz, ~50 fs" });
 }
 /* ── spectra (approximate, smooth) and the filters ── */
 function tpmSg(l, p, a, b){ const w = l < p ? a : b; return Math.exp(-0.5 * Math.pow((l - p) / w, 2)); }
@@ -12525,9 +12735,9 @@ function tpmOpt(){
   TPM._opt = o; TPM._optKey = key; return o;
 }
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
-function tpmNA(){ return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
+function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
-function tpmFov(){ if (TPM.mode === "ls") return lsFov(); return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
+function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
@@ -12538,11 +12748,12 @@ function tpmFov(){ if (TPM.mode === "ls") return lsFov(); return Math.min(5000, 
    reaches the brain or the block only during ▶ Live, a z-stack or a parked beam; otherwise the shutter is closed and
    the beam ends in the dump. "Laser ON/off" is the laser itself (and its key, which stays on all session). */
 function tpmShutter(){ return !!(TPM.laserOn && TPM.rig && (TPM.live || TPM.stack.run || TPM.park)); }
-function tpmMinDepth(){ return TPM.mode === "ls" ? 0 : -55; }
-function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); return Math.max(0, TPM.obj.wd * 1000 - 260); }              // the objective's tip must stay over the glass (150 µm + 60 µm + water)
+function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(-55, MPM.base - MPM.etl); return TPM.mode === "ls" ? 0 : -55; }
+function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); if (TPM.inst === "mini") return MPM.base + MPM.etl; return Math.max(0, TPM.obj.wd * 1000 - 260); }              // the objective's tip must stay over the glass (150 µm + 60 µm + water)
 function tpmPsf(z){
   const M = tpmM(), NA = tpmNA(), n = 1.33, ab = TPM.ao || TPM.sample === "beads" ? 1 : 1 + Math.max(0, z) / 700;
   if (TPM.mode === "ls") return { xy: 0.61 * M.lamEm / Math.max(0.05, TPM.obj.na) / TPM.ls.E, z: lsW(0) / TPM.ls.E };
+  if (TPM.inst === "mini" && M.nph === 2) return { xy: MPM.psf.xy * ab, z: MPM.psf.z * ab };      // MINI2P: measured on beads (2026-12-11)
   if (M.nph === 1) return { xy: 0.61 * M.lamEm / NA * ab, z: Infinity };
   const k = Math.sqrt(M.nph);
   const wxy = NA > 0.7 ? 0.325 * M.lam / (k * Math.pow(NA, 0.91)) : 0.320 * M.lam / (k * NA);
@@ -12803,6 +13014,10 @@ function tpmDetect(lam, pm, avg, R){
 /* breathing and the heartbeat move the brain under the objective (µm, along e1, e2 and the axis) */
 function tpmMotion(t){
   if (!TPM.motion) return { x: 0, y: 0, z: 0 };
+  if (TPM.inst === "mini"){ const k = mpmRunning(t) ? 1 : 0.2;      // freely moving: several µm while running, little at rest
+    return { x: k * (4.0 * Math.sin(2 * Math.PI * 1.3 * t) + 1.2 * Math.sin(2 * Math.PI * 6.5 * t + 0.4)) + 0.6 * Math.sin(2 * Math.PI * 2.2 * t),
+             y: k * (3.0 * Math.sin(2 * Math.PI * 1.1 * t + 1.1) + 1.0 * Math.sin(2 * Math.PI * 5.3 * t)) + 0.4 * Math.sin(2 * Math.PI * 2.2 * t + 1.1),
+             z: k * 2.5 * Math.sin(2 * Math.PI * 0.9 * t + 0.5) + 0.5 * Math.sin(2 * Math.PI * 2.2 * t + 0.5) }; }
   return { x: 2.0 * Math.sin(2 * Math.PI * 2.2 * t) + 0.6 * Math.sin(2 * Math.PI * 9 * t + 0.7),
            y: 1.2 * Math.sin(2 * Math.PI * 2.2 * t + 1.1) + 0.4 * Math.sin(2 * Math.PI * 9 * t),
            z: 1.5 * Math.sin(2 * Math.PI * 2.2 * t + 0.5) };
@@ -12967,7 +13182,7 @@ function* tpmComputeGen(z){
     ? [[0, 1], [-8, 0.7], [8, 0.7], [-20, 0.5], [20, 0.5], [-45, 0.4], [45, 0.4], [-90, 0.3], [90, 0.3]].map(([o, w]) => ({ o, w: w / 1.6, s: Math.abs(o) * Math.tan(tpmTheta()) * 0.5 }))
     : [{ o: -0.45 * psf.z, w: 0.25, s: 0 }, { o: 0, w: 0.5, s: 0 }, { o: 0.45 * psf.z, w: 0.25, s: 0 }];
   const G = new Float32Array(R * R), Rd = new Float32Array(R * R), Sw = new Float32Array(R * R);
-  const vess = TPM.pmt[1].on ? tpmVesselMeshes() : [];
+  const vess = TPM.pmt[1].on && TPM.inst !== "mini" ? tpmVesselMeshes() : [];
  if (ok && beads) tpmBeads(G, R, F, zz, psf, { x: TPM.cx, y: -TPM.cy });
   if (ok && !beads) for (const sp of subs){
     if (z + sp.o < tpmMinDepth() - 5) continue;                   // in the glass or the water over it: nothing fluoresces
@@ -12976,7 +13191,7 @@ function* tpmComputeGen(z){
       if (!tpmExpressing(c)) continue;
       const dmg = c.tpmDmg || 0;
       const b = dmg > 0 ? 0 : 0.22 + 0.8 * tpmActivity(c);
-      items.push({ mesh: c.mesh, nuc: dmg > 0 ? null : c.nucMesh || null, fillNuc: dmg > 0, c: [b * sp.w, 0, dmg > 0 ? sp.w : 0] });
+      items.push({ mesh: c.mesh, nuc: dmg > 0 ? null : c.nucMesh || null, fillNuc: dmg > 0, c: [b * sp.w, TPM.inst === "mini" && dmg <= 0 && mpmCfos(c) ? 0.8 * sp.w : 0, dmg > 0 ? sp.w : 0] });
     }
     for (const v of vess) items.push({ mesh: v, nuc: null, fillNuc: true, c: [0, sp.w, 0] });
     const buf = yield* tpmPassGen(B, f.clone().addScaledVector(B.n, sp.o), F, R, items);
@@ -13032,10 +13247,10 @@ function* tpmComputeGen(z){
   /* registration undoes the sideways motion (rigid shift; the edges it brings in are empty) -- not the depth one */
   if (TPM.motion && TPM.reg){ const sx = mo.x / px, sy = -mo.y / px; const G2 = tpmShift(G, R, sx, sy), R2 = tpmShift(Rd, R, sx, sy); G.set(G2); Rd.set(R2); }
   /* photons per pixel per frame: (power at the focus)^n, collection ∝ NA², dwell ∝ 1/pixels per line */
-  const O = tpmOpt(), P0 = tpmPower(zz) * O.TLr, att = Math.exp(-Math.max(0, zz) / M.ls), col = Math.pow(tpmNA() / 0.64, 2), dwell = TPM.scanner === "galvo" ? 7.7 : 256 / R, vig = beads ? 1 : tpmVignette(zz);   // galvo: 2 µs a pixel, ~8× the resonant's
+  const O = tpmOpt(), P0 = tpmPower(zz) * O.TLr, att = Math.exp(-Math.max(0, zz) / M.ls), col = TPM.inst === "mini" ? Math.pow(0.6 / 0.64, 2) * (MPM.bundleOn ? MPM.bundle / MPM.collect : 1) : Math.pow(tpmNA() / 0.64, 2), dwell = TPM.scanner === "galvo" ? 7.7 : 256 / R, vig = beads ? 1 : tpmVignette(zz);   // galvo: 2 µs a pixel, ~8× the resonant's
   /* aberrations spread the focus at depth and weaken it (^n); adaptive optics takes them away */
   const ab = TPM.ao || beads ? 1 : Math.pow(1 / (1 + Math.max(0, zz) / 700), M.nph);
-  const Q = 6 * col * dwell * vig * tpmPulseGain();   // pulses stretched by the glass unless pre-chirped (2026-12-03)
+  const Q = 6 * col * dwell * vig * (TPM.inst === "mini" ? (MPM.solid ? MPM.solidGain : 1) : tpmPulseGain());   // pulses stretched by the glass unless pre-chirped (2026-12-03)
   const S = !ok ? 0 : (M.nph === 1 ? Q * (P0 / M.pRef) * att : Q * Math.pow(P0 * att / M.pRef, M.nph)) * ab;
   const Bg = !ok || M.nph === 1 || beads ? 0 : Q * Math.pow(P0 / M.pRef, M.nph) * M.beta * Math.max(0, zz) / M.ls;
   const auto = beads ? 0.01 * S : 0.04 * S, n = O.n, e = O.e;
@@ -13046,7 +13261,7 @@ function* tpmComputeGen(z){
      that this is reduced when images are averaged"): the dye is in the plasma only, so every red cell is a dark gap in the
      lumen -- stretched along the line, as it moves while the line is scanned. They are somewhere else in every frame, so
      averaging n frames averages n different patterns: the shadows blur into a grey lumen. (~35 % of the lumen) */
-  if (ok && !beads){
+  if (ok && !beads && TPM.inst !== "mini"){
     const vi = []; for (let i = 0; i < R * R; i++) if (Rd[i] > 0.3) vi.push(i);
     if (vi.length > 20){
       const A = Math.min(TPM.avg, 16), hits = new Float32Array(R * R), rr = 3.2 / px, n0 = Math.round(vi.length * px * px / (Math.PI * 3.2 * 3.2) * 0.35);
@@ -13077,11 +13292,16 @@ function* tpmComputeGen(z){
       lg[i] *= f; lr[i] *= f;
     }
   }
-  if (!TPM.blank && TPM.scanner === "res") for (let x = 0; x < R; x++){ const u = (x + 0.5) / R * 2 - 1, b = 1 / Math.sqrt(1 - 0.92 * 0.92 * u * u); for (let y = 0; y < R; y++){ lg[y * R + x] *= b; lr[y * R + x] *= b; } }
-  const ph = TPM.bidir && TPM.scanner === "res" ? (TPM.bidiErr - TPM.bidi) * R / 256 : 0;    // one-way scanning has no return lines to misalign
+  if (!TPM.blank && (TPM.scanner === "res" || TPM.scanner === "mems")) for (let x = 0; x < R; x++){ const u = (x + 0.5) / R * 2 - 1, b = 1 / Math.sqrt(1 - 0.92 * 0.92 * u * u); for (let y = 0; y < R; y++){ lg[y * R + x] *= b; lr[y * R + x] *= b; } }
+  const ph = TPM.bidir && (TPM.scanner === "res" || TPM.scanner === "mems") ? (TPM.bidiErr - TPM.bidi) * R / 256 : 0;    // one-way scanning has no return lines to misalign
   if (Math.abs(ph) > 0.05) for (const a of [lg, lr]){ const row = new Float32Array(R);
     for (let y = 0; y < R; y++){ if ((R - 1 - y) % 2 === 0) continue; const o = y * R; for (let x = 0; x < R; x++){ const xs = x - ph, x0 = Math.floor(xs), u = xs - x0; const v0 = x0 >= 0 && x0 < R ? a[o + x0] : 0, v1 = x0 + 1 >= 0 && x0 + 1 < R ? a[o + x0 + 1] : 0; row[x] = v0 * (1 - u) + v1 * u; } a.set(row, o); } }
   const ag = tpmDetect(lg, TPM.pmt[0], TPM.avg, R), ar = tpmDetect(lr, TPM.pmt[1], TPM.avg, R);
+  /* MINI2P: green bleeds into the red SiPM; linear unmixing takes the green image × k off the red one (the paper's k: 0.318;
+     here k from this model's own filters and gains) */
+  if (TPM.inst === "mini"){ const O2 = tpmOpt(), og = TPM.pmt[0].off * 400, orr = TPM.pmt[1].off * 400;
+    MPM.kx = (O2.n.r.gcamp * tpmGpp(TPM.pmt[1])) / Math.max(1e-9, O2.n.g.gcamp * tpmGpp(TPM.pmt[0]));
+    if (MPM.unmix && TPM.pmt[0].on) for (let i = 0; i < R * R; i++) ar[i] = Math.max(0, Math.round(orr + Math.max(0, ar[i] - orr - MPM.kx * Math.max(0, ag[i] - og)))); }
   return { R, F, z, f: tpmFocus(z), G, ag, ar, S, Bg, sbr: Bg + auto > 0 ? (0.5 * S * e.gcamp) / (Bg + auto) : Infinity, psf, P0, Pf: P0 * att, Rd, leak: Math.max(Lg, Lr), t: tpmNow() };
 }
 /* the 12-bit numbers through each PMT's look-up table, into a picture (row 0 at the top) */
@@ -13444,6 +13664,7 @@ function tpmPhoton(S, W){
 }
 function tpmSeg(m, a, b){ const d = b.clone().sub(a), L = d.length(); if (L < 1){ m.visible = false; return; } m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(L)); m.scale.set(m.userData.r, L, m.userData.r); }
 function tpmRigBuild(){
+  if (TPM.inst === "mini") return mpmRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o)); m.position.set(x, y, z); grp.add(m); return m; };
@@ -13631,6 +13852,7 @@ function tpmRigBuild(){
 /* the mirrors swing and the electrons run (2026-12-03), every drawn frame while the rig is shown */
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
+  if (A.mini) return mpmRigAnim(dt, A);
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -13748,11 +13970,11 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
-    TPM.objMesh = tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
+    TPM.objMesh = TPM.inst === "mini" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
     if (cutActive()) tpmClipObj();
@@ -13942,7 +14164,7 @@ function tpmFrame(dt){
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
-function tpmRealFrame(){ if (TPM.mode === "ls") return lsCamFrame(); return TPM.scanner === "galvo" ? (TPM.px * TPM.px * 2e-6 + TPM.px * 3e-4) * TPM.avg : TPM.px / (TPM.bidir ? 15000 : 8000) * TPM.avg; }                         // resonant scanner: ~15,000 lines a second (8 kHz, both ways)
+function tpmRealFrame(){ if (TPM.mode === "ls") return lsCamFrame(); if (TPM.inst === "mini") return TPM.px / MPM.lineRate * TPM.avg; return TPM.scanner === "galvo" ? (TPM.px * TPM.px * 2e-6 + TPM.px * 3e-4) * TPM.avg : TPM.px / (TPM.bidir ? 15000 : 8000) * TPM.avg; }                         // resonant scanner: ~15,000 lines a second (8 kHz, both ways)
 function tpmStackKeep(fr){
   const S = TPM.stack; S.planes.push(tpmPlaneOf(fr));
   S.run.i++; TPM.xz = null;
@@ -14021,9 +14243,12 @@ function tpmDraw(P, g){
   TPM.sl = {};
   const W = P.W, M = tpmM();
   const LSm = TPM.mode === "ls";
-  g.fillStyle = tpmC("#f6ecff"); g.font = "700 44px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : "🔬 Two-photon microscope", 40, 74);
-  /* the modes: 1P · 2P · 3P · light sheet */
-  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 640 + i * 88, 30, 82, 64, TPM_MODES[k].label, () => tpmSetMode(k), { on: TPM.mode === k, key: "mode" + k, size: 30 }));
+  const MINI = TPM.inst === "mini";
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 " + (LSm ? 44 : 36) + "px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope", 40, 74);
+  /* the instrument: the bench 2P or the miniscope (2026-12-11) */
+  if (!LSm) vrpBtn(P, g, 470, 30, 160, 64, MINI ? "⇄ Bench 2P" : "⇄ MINI2P", () => tpmSetInst(MINI ? "bench" : "mini"), { key: "inst", size: 24 });
+  /* the modes: 1P · 2P · 3P · light sheet (the miniscope is 2P only) */
+  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 640 + i * 88, 30, 82, 64, TPM_MODES[k].label, () => { if (MINI && k !== "2p") tpmSetInst("bench"); tpmSetMode(k); }, { on: TPM.mode === k, key: "mode" + k, size: 30, off: MINI && k !== "2p" }));
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
   /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
@@ -14164,6 +14389,7 @@ function tpmSetMode(k){
   TPM.dirty = true;
 }
 function tpmTabRig(P, g, X, Y, W){
+  if (TPM.inst === "mini") return mpmTabRig(P, g, X, Y, W);
   const G = TPM.game, BW = 142, BH = 84;
   tpmLines(g, TPM.rig ? "The rig is assembled. Follow the light: laser → mouse (red), mouse → detectors (green). Press a filter or dichroic (≋) to see its spectrum; the Pockels cell, objective, scan mirrors or a PMT (›) to set them." : "Build the light path: pick a part below, then the place where it belongs. Wrong places tell you what they need.", X, Y + 10, TPM.rig ? W : 760, 26, "#f6ecff", 2);
   const pos = id => { const p = TPM_PARTS.find(q => q.id === id); return [X + p.x + BW / 2, Y + p.y - 40 + BH / 2]; };
@@ -14252,7 +14478,8 @@ function tpmTabLaser(P, g, X, Y, W){
   /* heating */
   const T = TPM.temp, tw = W - 20;
   tpmTxt(g, "Brain under the window: " + (PHYS.T + T).toFixed(1) + " °C (+" + T.toFixed(1) + ") · flow ×" + physFlowG().toFixed(2) + ", O₂ use ×" + physMet().toFixed(2) + "  (≈ " + (M.heat * 100).toFixed(1) + " °C per 100 mW at " + (M.lam * 1000).toFixed(0) + " nm)", X, Y + 345, 26, "#fff", W);
-  { const r = TPM_LAMR[TPM.mode]; tpmSlider(P, g, X + 680, Y + 405, W - 700, "Wavelength " + TPM.lam[TPM.mode] + " nm", TPM.lam[TPM.mode], r[0], r[1], v => { TPM.lam[TPM.mode] = Math.round(v); TPM.built = ""; }, { step: 5, key: "lam", col: M.col }); }
+  if (TPM.inst === "mini") tpmLines(g, "Wavelength: 920 nm, fixed (a fibre laser made for GCaMP).", X + 680, Y + 425, W - 700, 24, "#e9d5ff", 2);
+  else { const r = TPM_LAMR[TPM.mode]; tpmSlider(P, g, X + 680, Y + 405, W - 700, "Wavelength " + TPM.lam[TPM.mode] + " nm", TPM.lam[TPM.mode], r[0], r[1], v => { TPM.lam[TPM.mode] = Math.round(v); TPM.built = ""; }, { step: 5, key: "lam", col: M.col }); }
   g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(X, Y + 362, tw, 18); g.fillStyle = T > 4.5 ? "#ff6a50" : T > 2.5 ? "#ffb070" : "#7fe08a"; g.fillRect(X, Y + 362, tw * Math.min(1, T / 8), 18);
   /* the light: see it */
   tpmTxt(g, "The light in the brain", X, Y + 425, 30, "#fff");
@@ -14268,6 +14495,7 @@ function tpmTabLaser(P, g, X, Y, W){
   tpmLines(g, "Ablation needs a strong focus: near the surface too much power for too long blebs and swells the cells. Focused deep, the same power is mostly scattered before the focus — no ablation, but it heats the whole brain.", X, Y + 790, W - 10, 24, "#ffd0c0", 4);
 }
 function tpmTabObj(P, g, X, Y, W){
+  if (TPM.inst === "mini") return mpmTabObj(P, g, X, Y, W);
   const o = TPM.obj;
   (TPM.mode === "ls" ? TPM_OBJ_LS : TPM_OBJ).forEach((p, i) => vrpBtn(P, g, X + (i % 3) * 346, Y + Math.floor(i / 3) * 66, 336, 58, p.name, () => { TPM.obj = Object.assign({}, p); TPM.built = ""; }, { on: o.name === p.name, key: "obj" + i, size: 23 }));
   const nm = () => { TPM.obj.name = "Custom " + TPM.obj.mag.toFixed(TPM.obj.mag < 10 ? 1 : 0) + "×/" + TPM.obj.na.toFixed(2) + (TPM.obj.imm === "water" ? " W" : " air"); };
@@ -14428,12 +14656,12 @@ function tpmAuto(pm){ TPM.repaint = true;
 function tpmTabScan(P, g, X, Y, W){
   if (TPM.mode === "ls") return lsTabStage(P, g, X, Y, W);
   const mx = tpmMaxDepth();
-  tpmSlider(P, g, X, Y, W - 260, "Focus: " + (TPM.depth < 0 ? (-TPM.depth).toFixed(0) + " µm above" : TPM.depth.toFixed(0) + " µm under") + " the glia limitans (" + tpmLayer(TPM.depth) + ")", TPM.depth, tpmMinDepth(), 1100, v => { TPM.depth = Math.min(mx, v); TPM.built = ""; }, { step: 1, key: "depth", mark: mx < 1100 ? mx : null });
+  tpmSlider(P, g, X, Y, W - 260, (TPM.inst === "mini" ? "Liquid-lens focus: " : "Focus: ") + (TPM.depth < 0 ? (-TPM.depth).toFixed(0) + " µm above" : TPM.depth.toFixed(0) + " µm under") + " the glia limitans (" + tpmLayer(TPM.depth) + ")", TPM.depth, tpmMinDepth(), TPM.inst === "mini" ? tpmMaxDepth() : 1100, v => { TPM.depth = Math.min(mx, v); TPM.built = ""; }, { step: 1, key: "depth", mark: mx < 1100 ? mx : null });
   vrpBtn(P, g, X + W - 240, Y + 10, 110, 56, "−10", () => { TPM.depth = Math.max(tpmMinDepth(), TPM.depth - 10); TPM.built = ""; }, { key: "zm" });
   vrpBtn(P, g, X + W - 120, Y + 10, 110, 56, "+10", () => { TPM.depth = Math.min(mx, TPM.depth + 10); }, { key: "zp" });
   tpmSlider(P, g, X, Y + 95, 500, "Zoom " + TPM.zoom.toFixed(1) + "× → field " + tpmFov().toFixed(0) + " µm", TPM.zoom, 1, 16, v => { TPM.zoom = v; TPM.built = ""; }, { log: true, key: "zoom" });
   tpmTxt(g, "Pixels per line", X + 530, Y + 97, 28);
-  [64, 128, 256, 512].forEach((n, i) => vrpBtn(P, g, X + 530 + i * 124, Y + 115, 116, 54, String(n), () => { TPM.px = n; TPM.cur = TPM.prev = null; }, { on: TPM.px === n, key: "px" + n, size: 26 }));
+  (TPM.inst === "mini" ? [128, 256, 400, 512] : [64, 128, 256, 512]).forEach((n, i) => vrpBtn(P, g, X + 530 + i * 124, Y + 115, 116, 54, String(n), () => { TPM.px = n; TPM.cur = TPM.prev = null; }, { on: TPM.px === n, key: "px" + n, size: 26 }));
   tpmTxt(g, "Frames averaged", X, Y + 210, 28);
   [1, 2, 4, 8, 16].forEach((n, i) => vrpBtn(P, g, X + i * 100, Y + 228, 92, 54, String(n), () => { TPM.avg = n; }, { on: TPM.avg === n, key: "avg" + n, size: 26 }));
   vrpBtn(P, g, X + 530, Y + 228, 490, 54, (TPM.slow ? "☑" : "☐") + " Slow motion: watch the raster", () => { TPM.slow = !TPM.slow; }, { on: TPM.slow, key: "slow", size: 25 });
@@ -14448,17 +14676,22 @@ function tpmTabScan(P, g, X, Y, W){
   tpmTxt(g, "Sample", X, Y + 565, 28);
   vrpBtn(P, g, X + 120, Y + 535, 300, 54, "🐭 Brain (the loaded cells)", () => { TPM.sample = "brain"; TPM.built = ""; }, { on: TPM.sample === "brain", key: "smb", size: 22 });
   vrpBtn(P, g, X + 430, Y + 535, 300, 54, "● 0.2 µm beads in agarose", () => { TPM.sample = "beads"; TPM.built = ""; }, { on: TPM.sample === "beads", key: "smd", size: 22 });
-  vrpBtn(P, g, X, Y + 610, 330, 54, (TPM.motion ? "☑" : "☐") + " Breathing & heartbeat", () => { TPM.motion = !TPM.motion; }, { on: TPM.motion, key: "mot", size: 23 });
+  vrpBtn(P, g, X, Y + 610, 330, 54, (TPM.motion ? "☑" : "☐") + (TPM.inst === "mini" ? " Mouse moves freely" : " Breathing & heartbeat"), () => { TPM.motion = !TPM.motion; }, { on: TPM.motion, key: "mot", size: 23 });
   vrpBtn(P, g, X + 345, Y + 610, 330, 54, (TPM.reg ? "☑" : "☐") + " Register (rigid)", () => { TPM.reg = !TPM.reg; }, { on: TPM.reg, key: "reg", size: 23 });
   vrpBtn(P, g, X + 690, Y + 610, 340, 54, (TPM.blank ? "☑" : "☐") + " Pockels blanks the edges", () => { TPM.blank = !TPM.blank; }, { on: TPM.blank, key: "blank", size: 23 });
+  if (TPM.inst === "mini"){ tpmLines(g, "Scanner: one 2 mm MEMS mirror, both axes. The fast axis resonates at ~1.65 kHz and a line is drawn each way: 3,300 lines/s, so " + TPM.px + " lines take " + (TPM.px / 3.3).toFixed(0) + " ms (" + (3300 / TPM.px).toFixed(1) + " frames/s). Its sine swing makes the edges brighter; the return lines need phase correction.", X, Y + 772, W, 22, "#e9d5ff", 3);
+    tpmSlider(P, g, X, Y + 690, 600, "Bidirectional phase correction " + TPM.bidi.toFixed(1) + " px" + (Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "  ✓" : "  (the comb: line it up)"), TPM.bidi, -6, 6, v => { TPM.bidi = v; }, { step: 0.1, key: "bidi" }); }
+  else {
   tpmTxt(g, "Scanner", X, Y + 800, 26);
   vrpBtn(P, g, X + 120, Y + 772, 300, 54, "Resonant (8 kHz)", () => { TPM.scanner = "res"; TPM.park = null; }, { on: TPM.scanner === "res", key: "scres", size: 23 });
   vrpBtn(P, g, X + 430, Y + 772, 300, 54, "Galvo-galvo", () => { TPM.scanner = "galvo"; }, { on: TPM.scanner === "galvo", key: "scgal", size: 23 });
   tpmLines(g, TPM.scanner === "galvo" ? "2 µs a pixel, one way: slow frames, more photons; free line scans and parking (Analysis)." : "Fast frames; lines only along the fast axis.", X + 745, Y + 790, 285, 19, "#8b949e", 3);
   if (TPM.scanner === "res") vrpBtn(P, g, X + 640, Y + 712, 390, 54, TPM.bidir ? "⇄ Bidirectional (~15k lines/s)" : "→ One-way (8k lines/s)", () => { TPM.bidir = !TPM.bidir; }, { on: TPM.bidir, key: "bidir", size: 22 });
   if (TPM.bidir && TPM.scanner === "res") tpmSlider(P, g, X, Y + 690, 600, "Bidirectional phase correction " + TPM.bidi.toFixed(1) + " px" + (Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "  ✓" : "  (the comb: line it up)"), TPM.bidi, -6, 6, v => { TPM.bidi = v; }, { step: 0.1, key: "bidi" });
+  }
   const nC = CELLS.filter(c => c.mesh).length, nV = tpmVesselMeshes().length;
-  tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each bright spot is the PSF itself. Take a fine z-stack and measure it (Analysis)." : nC ? nC + " cells loaded, imaged where the focal plane cuts them. " + (nV ? "The red PMT sees the vessels' plasma dye." : "Load vessels (Map → Vessels) for the red PMT and their shadows.") : "No cells loaded: only noise. Load some cells (and vessels) first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
+  if (TPM.inst === "mini") tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each spot is the miniscope's PSF, 0.98 × 10.2 µm." : nC ? nC + " cells loaded. Green: GCaMP; red: the ~15 % of labelled cells with cFos-mCherry." : "No cells loaded: only noise. Load some cells first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
+  else tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each bright spot is the PSF itself. Take a fine z-stack and measure it (Analysis)." : nC ? nC + " cells loaded, imaged where the focal plane cuts them. " + (nV ? "The red PMT sees the vessels' plasma dye." : "Load vessels (Map → Vessels) for the red PMT and their shadows.") : "No cells loaded: only noise. Load some cells (and vessels) first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
   tpmLines(g, "More pixels = fewer photons per pixel or a slower frame; averaging n frames lowers the noise √n.", X, Y + 925, W - 10, 23, "#e9d5ff", 1);
 }
 function tpmTabStack(P, g, X, Y, W){
