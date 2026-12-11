@@ -12587,9 +12587,9 @@ function mpmRigBuild(){
   rbox(12.2, 18.4, 7.4, 13.8, 4.0);                 // MEMS block
   rcyl(3.9, xS, 13.8, 20.2, 32);                    // ETL and collimator tower
   rcyl(1.6, xS, 20.2, 23.8, 20);                    // fibre ferrule clamp
-  rbox(-7.0, 3.6, 17.2, 25.2, 4.0);                 // detector head: 550 dichroic and the two SiPMs
-  rbox(-1.2, 6.0, 25.2, 27.0, 2.6);                 // connector for the SiPM, MEMS and ETL wires
-  [[-3.2, 9.4, 3.85], [3.2, 9.4, 3.85], [-3.2, 16.4, 3.85], [3.2, 16.4, 3.85], [17.6, 8.2, 4.05], [17.6, 13, 4.05], [-6.2, 24.4, 4.05], [2.8, 24.4, 4.05]].forEach(([x, y, z]) => screw(x, y, z, "z"));
+  rbox(-7.0, 3.6, 16.2, 25.2, 4.0);                 // detector head: 550 dichroic and the two SiPMs (down to 16.2: the green board fits inside)
+  rbox(-5.0, 1.6, 25.2, 27.0, 2.6);                 // connector for the SiPM, MEMS and ETL wires, centred on the detector head
+  [[-3.2, 9.4, 3.85], [3.2, 9.4, 3.85], [17.6, 8.2, 4.05], [17.6, 13, 4.05], [-6.2, 24.4, 4.05], [2.8, 24.4, 4.05], [-6.2, 17.0, 4.05], [2.8, 17.0, 4.05]].forEach(([x, y, z]) => screw(x, y, z, "z"));
   screw(4.05, 4.5, 0, "x");                         // set screw: the scope locked in the baseplate at the chosen focus
   /* the baseplate, cemented over the 4 × 4 mm window */
   add(new THREE.Mesh(new THREE.CylinderGeometry(4.0 * mm, 4.5 * mm, 1.0 * mm, 48, 1, true), mat(0x9097a3, 1)), 0, 0.8, 0);
@@ -12640,7 +12640,7 @@ function mpmRigBuild(){
   const tube = (pts, r, col) => grp.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), 96, r * mm, 10), mat(col, 1)));
   const CX = 6, CY = 250;                                                        // the commutator's axis, over the scope
   tube([V(xS, 24, 0), V(xS, 40, 0), V(xS - 2, 90, 0), V(CX + 1.2, 180, 0), V(CX + 1.2, CY - 12, 0)], 0.45, fibCol);
-  tube([V(2.4, 27, 0), V(2.4, 45, 0), V(3, 100, 0), V(CX - 1.2, 180, 0), V(CX - 1.2, CY - 12, 0)], 0.7, wireCol);
+  tube([V(-1.7, 27, 0), V(-1.7, 45, 0), V(0, 100, 0), V(CX - 1.2, 180, 0), V(CX - 1.2, CY - 12, 0)], 0.7, wireCol);
   tag(MPM.solid ? "Solid-core fibre: pulses stretched to ~2 ps" : "Hollow-core fibre HC-920 + SiPM/MEMS/ETL wires", [12.5, 120], 1, 7000, 30);
   { const c = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 22 * mm, 40), mat(0x5a6270, 1, 0, 0.5)); c.position.copy(V(CX, CY, 0)); grp.add(c);
     const k = new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 8 * mm, 24), mat(0x8b949e, 1, 0, 0.6)); k.position.copy(V(CX, CY + 15, 0)); grp.add(k);
@@ -12663,13 +12663,17 @@ function mpmRigBuild(){
     b.rotation.z = Math.PI / 2; b.position.copy(at(65, 20, 0)); grp.add(b); }
   /* the fibre: out of the commutator's top, up, over to the rack and down into the launch's top */
   tube([V(CX, CY + 19, 0), V(CX, CY + 60, 0), V(CX + 60, CY + 110, -30), at(60, 190, -5), at(110, 110, 0), at(110, 41, 0)], 0.45, fibCol);
-  /* the wires from the mouse: out of the commutator's side, down to the PC (SiPMs), the MEMS amplifier and the ETL controller */
-  tube([V(CX + 14, CY + 4, 0), V(CX + 60, CY - 10, -20), at(-200, -20, 60), at(-125, -100, 60), at(-125, -110, 40)], 0.8, wireCol);
-  tube([at(-200, -20, 60), at(30, -130, 75), at(70, -134, 66)], 0.5, wireCol);
-  tube([at(-200, -20, 60), at(100, -138, 80), at(140, -139, 61)], 0.5, wireCol);
-  /* the PC drives the amplifier and the controller (USB / analogue out) */
-  tube([at(5, -120, 40), at(40, -148, 40)], 0.6, 0x111111);
-  tube([at(5, -130, 50), at(80, -158, 60), at(112, -150, 40)], 0.6, 0x111111);
+  /* the wires from the mouse: out of the commutator's side, over to the rack's front-left post, down the front of the
+     rack (outside the shelves), and into each box's front through a plug (2026-12-11, Søren: "These wires go through
+     the box. And end in a weird way.") */
+  const plug = q => { const m = new THREE.Mesh(new THREE.BoxGeometry(8 * mm, 6 * mm, 6 * mm), mat(0x222222, 1)); m.position.copy(q); grp.add(m); };
+  const down = [V(CX + 14, CY + 4, 0), V(50, CY - 4, 6), at(-175, 150, 132), at(-175, 40, 132), at(-175, -40, 132)];
+  tube(down.concat([at(-175, -95, 128), at(-90, -100, 90), at(-60, -100, 74)]), 0.8, wireCol); plug(at(-60, -100, 72));              // SiPM signals → the PC's DAQ
+  tube([at(-175, -40, 132), at(-170, -140, 128), at(20, -147, 110), at(70, -147, 68)], 0.5, wireCol); plug(at(70, -147, 67));         // MEMS drive ← the PicoAmp
+  tube([at(-175, -40, 132), at(-168, -142, 126), at(90, -152, 112), at(140, -150, 63)], 0.5, wireCol); plug(at(140, -150, 62));       // ETL ← its controller
+  /* the PC drives the amplifier and the controller: cables from its front to theirs, along the bottom shelf */
+  tube([at(-30, -140, 72), at(-10, -158, 100), at(55, -156, 96), at(60, -150, 68)], 0.6, 0x111111); plug(at(-30, -140, 72)); plug(at(60, -150, 67));
+  tube([at(-10, -140, 72), at(20, -159, 104), at(125, -157, 100), at(130, -153, 63)], 0.6, 0x111111); plug(at(-10, -140, 72)); plug(at(130, -153, 62));
 
   /* ── the light (while acquiring): paraxial envelopes, mitred at every mirror, as on the bench rig ── */
   if (live){
@@ -14665,15 +14669,17 @@ function tpmTabDepth(P, g, X, Y, W){
   /* the plot: depth down, power across (log), the gains as dots on their own 0..1 scale */
   const px = X, py = Y + 370, pw = 560, ph = 420, zMax = Math.max(100, mxd);
   g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(px, py, pw, ph);
+  g.save(); g.beginPath(); g.rect(px, py, pw, ph); g.clip();          // the plot's lines stay in its box (2026-12-11)
   const lo = Math.log(M.nph === 1 ? 0.05 : 0.5), hi = Math.log(M.pMax), sx = v => px + (Math.log(Math.max(1e-3, v)) - lo) / (hi - lo) * pw, zMn = tpmMinDepth(), sy = z => py + (z - zMn) / (zMax - zMn) * ph;
   for (const z of [0, 100, 300, 420, 620, 900]) if (z <= zMax){ g.fillStyle = "rgba(255,255,255,0.10)"; g.fillRect(px, sy(z), pw, 1); tpmTxt(g, z + "", px + 4, sy(z) + 18, 17, "#8b949e"); }
   g.fillStyle = "#fff"; g.fillRect(px, sy(TPM.depth) - 1, pw, 2);
-  if (M.nph > 1){ g.strokeStyle = "rgba(255,120,90,0.6)"; g.setLineDash([6, 6]); g.beginPath(); for (let z = 0; z <= zMax; z += 10){ const x = sx(Math.min(M.pMax, M.pth * Math.exp(z / M.ls) / Math.max(0.01, tpmOpt().TL))); z ? g.lineTo(x, sy(z)) : g.moveTo(x, sy(z)); } g.stroke(); g.setLineDash([]); }
+  if (M.nph > 1){ g.strokeStyle = "rgba(255,120,90,0.6)"; g.setLineDash([6, 6]); g.beginPath(); for (let z = zMn; z <= zMax; z += 10){ const x = sx(Math.min(M.pMax, M.pth * Math.exp(Math.max(0, z) / M.ls) / Math.max(0.01, tpmOpt().TL))); z > zMn ? g.lineTo(x, sy(z)) : g.moveTo(x, sy(z)); } g.stroke(); g.setLineDash([]); }
   if (zt.pts.length){
     g.strokeStyle = M.col; g.lineWidth = 3; g.beginPath(); for (let z = zMn; z <= zMax; z += 5){ const r = tpmZtAt(zt, z); z > zMn ? g.lineTo(sx(r.P), sy(z)) : g.moveTo(sx(r.P), sy(z)); } g.stroke();
     zt.pts.forEach(q => { g.fillStyle = M.col; g.beginPath(); g.arc(sx(q.P), sy(q.z), 8, 0, 7); g.fill();
       q.g.forEach((v, k) => { g.fillStyle = k ? "#ff6080" : "#3dff6a"; g.fillRect(px + v * pw - 4, sy(q.z) - 4, 8, 8); }); });
   }
+  g.restore();
   tpmTxt(g, "depth ↓ · laser power → (log) · ■ gains (0–1) · dashed: photodamage", px, py + ph + 26, 19, "#8b949e", pw);
   /* the table */
   const tx = X + 590; tpmTxt(g, "Depth   Power   Green   Red", tx, Y + 392, 22, "#e9d5ff");
