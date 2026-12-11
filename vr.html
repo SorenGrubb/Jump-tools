@@ -12684,9 +12684,14 @@ function mpmRigBuild(){
     const sAlong = (pts, q) => { let s = 0; for (let i = 1; i < pts.length; i++){ const a = pts[i - 1], b = pts[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const t = ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / (L * L); if (t >= -1e-6 && t <= 1 + 1e-6 && Math.abs((q[0] - a[0]) * (b[1] - a[1]) - (q[1] - a[1]) * (b[0] - a[0])) / L < 1e-3) return (s + t * L) * mm; s += L; } return 0; };
     /* excitation: the fibre's NA cone → collimator → (ETL) → MEMS → scan lens + tube lens widen it 1 → 2 mm → dichroic → objective → focus */
-    const off = TPM.depth - MPM.base, ex = [[xS, 20, 0], [xS, yD, 0], [0, yD, 0], [0, -0.72, 0]];
-    const lx = [{ s: sAlong(ex, [xS, 17.4]), f: 2.6 * mm }, { s: sAlong(ex, [9.5, yD]), f: -5 * mm }, { s: sAlong(ex, [4.5, yD]), f: 10 * mm }, { s: sAlong(ex, [0, 6.6]), f: 7.32 * mm }];
-    if (Math.abs(off) > 0.5) lx.push({ s: sAlong(ex, [xS, 15]), f: -300 * mm * 75 / off });          // the liquid lens: weak, ± with the focus offset
+    /* INSIDE THE HEAD ONLY (2026-12-11, Søren: "Why does the red light focus further up and splits out? Also, I thought 2p
+       miniscopes did not excite tissue other that in the focal plane like a normal 2p? Why are the cones not moving? I
+       see another cone that moves which looks more correct."): these envelopes stop at the front lens. In the brain the
+       microscope's own cone (tpmBeam) takes over: it follows the scan and glows only at the focus, as 2P does. The
+       objective's focal length here carries the liquid lens's offset, so the cone leaving the front lens heads for the
+       real focus (the head stays where the baseplate holds it). */
+    const off = (TPM.depth - MPM.base) / 1000, fObj = 6.6 + 0.72 + off, ex = [[xS, 20, 0], [xS, yD, 0], [0, yD, 0], [0, 0, 0]];
+    const lx = [{ s: sAlong(ex, [xS, 17.4]), f: 2.6 * mm }, { s: sAlong(ex, [9.5, yD]), f: -5 * mm }, { s: sAlong(ex, [4.5, yD]), f: 10 * mm }, { s: sAlong(ex, [0, 6.6]), f: fObj * mm }];
     /* the mitred joint flattens the rings that pass the mirror onto it; drawn, those flat rings make a filled oval on the
        mirror bigger than the beam's own section (2026-12-11, Søren: "there is an oval red and green shape at the mirror
        that is larger than the cut light"). Triangles lying flat in a mirror's plane are dropped. */
@@ -12713,12 +12718,13 @@ function mpmRigBuild(){
         const tt = -(N.dot(C0.clone().sub(CM)) + N.dot(e) * h0) / (N.dot(D) + N.dot(e) * u0), q = C0.clone().addScaledVector(D, tt).addScaledVector(e, h0 + u0 * tt);
         pa.setXYZ(i, q.x, q.y, q.z); }
       pa.needsUpdate = true; mesh.geometry.computeBoundingSphere(); dropFlat(mesh); };
-    const lf = pts => [{ s: sAlong(pts, [0, 6.6]), f: 7.32 * mm }, { s: sAlong(pts, [0, 16]), f: 8.5 * mm }];
+    const lf = pts => [{ s: sAlong(pts, [0, 6.6]), f: fObj * mm }, { s: sAlong(pts, [0, 16]), f: 8.5 * mm }];
+    const hF = 0.3 * (0.72 + off) * mm;                                    // the fluorescence cone's radius at the front lens (slope 0.3 from the focus)
     const keep = m => { m.userData.cut = true; grp.add(m); A.beams.push(m); };
-    if (MPM.bundleOn){ const gp = [[0, -0.72, 0], [0, 17, 0]]; keep(beamEnvelope(P(gp), lf(gp), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] }).mesh); }
+    if (MPM.bundleOn){ const gp = [[0, 0, 0], [0, 17, 0]]; keep(beamEnvelope(P(gp), lf(gp), [hF, hF], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] }).mesh); }
     else {
-      const up = [[0, -0.72, 0], [0, 23.0, 0]], CM = [0, 19.5 * mm, 0], NM = [Math.SQRT1_2, Math.SQRT1_2, 0];
-      const g1 = beamEnvelope(P(up), lf(up), [5, 5], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] });
+      const up = [[0, 0, 0], [0, 23.0, 0]], CM = [0, 19.5 * mm, 0], NM = [Math.SQRT1_2, Math.SQRT1_2, 0];
+      const g1 = beamEnvelope(P(up), lf(up), [hF, hF], [0.3, 0.3], 0x40d060, { op: 0.26, wmin: 5, ref: [0, 0, 1] });
       /* the cone after the collection lens: radius and slope at y 17 mm */
       const s0 = sAlong(up, [0, 17.0]), h0 = g1.at(s0)[0], u0 = (g1.at(s0 + 50)[0] - h0) / 50;
       /* green, up to the mirror (the part past it is cut away) */
@@ -14042,7 +14048,7 @@ function tpmViewRig(back){
   go();
 }
 function tpmBeam(){
-  const M = tpmM(), th = tpmTheta(), WDu = TPM.obj.wd * 1000, grp = new THREE.Group(), z = TPM.depth;
+  const M = tpmM(), th = tpmTheta(), WDu = TPM.obj.wd * 1000 + (TPM.inst === "mini" ? TPM.depth - MPM.base : 0), grp = new THREE.Group(), z = TPM.depth;
   const add = (r0, r1, h, y, col, op) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, 64, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     m.position.y = y; grp.add(m); return m; };
   const t = Math.tan(th), below = 260, w0 = 0.4;
@@ -14094,7 +14100,7 @@ function tpm3dBuild(){
     }
   }
   const f = tpmFocus(TPM.depth), F = tpmFov(), e1 = B.e1, e2 = B.e2.clone().negate();
-  TPM.objMesh.position.copy(f).addScaledVector(B.n, -TPM.obj.wd * 1000);
+  TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
   if (TPM.rigMesh){ TPM.rigMesh.position.copy(TPM.objMesh.position); TPM.rigMesh.visible = TPM.showRig && TPM.mode !== "ls"; }
   if (TPM.mode === "ls") lsFrame3d();
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => f.clone().addScaledVector(e1, a * F / 2).addScaledVector(e2, b * F / 2));
