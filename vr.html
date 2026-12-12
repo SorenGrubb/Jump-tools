@@ -12824,23 +12824,37 @@ function lspRigBuild(){
     const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 199.5 * mm, 0), new THREE.Vector3(0, 230 * mm, 0), new THREE.Vector3(80 * mm, 260 * mm, 0), new THREE.Vector3(160 * mm, 200 * mm, 0)], false, "centripetal");
     grp.add(new THREE.Mesh(new THREE.TubeGeometry(cab, 48, 2.5 * mm, 8), mat(0x111111, 1))); }
   { const pc = new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x1f2937, 1)); add(pc, 180, 180, 0); tag("PC: K = σ/⟨I⟩ (7×7) → 1/K²", [210, 180], 1, 6000); }
-  /* the laser: diode in a mount, collimator, beam expander; oblique onto the window */
-  const ang = 35 * Math.PI / 180, Lc = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0).multiplyScalar(90);   // direction from the window's centre up to the laser, mm
+  /* the laser: diode in a mount, collimator, beam expander; oblique onto the window. Aimed at the WINDOW's centre (not the
+     imaged field over the cells) and spread to fill its clear 3 mm, and the beam runs from the diffuser right down onto
+     the glass (2026-12-12, Søren: "The laser seems to miss the window a bit and stop in the middle of the air") */
+  const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
+  const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm;   // the window's centre in the rig's frame, mm
+  const yG = yW + 0.21, Ra = (WIN_OPEN - 60) / mm;             // the glass's top (60 µm gap + 150 µm glass over the glia limitans); the clear radius
+  const ang = 35 * Math.PI / 180, Lc = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0).multiplyScalar(90);   // from the window's centre up to the laser, mm
   { const lg = new THREE.Group(); lg.add(new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 30 * mm, 32), mat(LSP.laser === "vhg" ? 0x9a6b2f : 0x6b7280, 1, 0, 0.5)));
-    const ex = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 6 * mm, 14 * mm, 32), mat(0x4a5060, 1)); ex.position.y = -20 * mm; lg.add(ex);
-    const df = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 9 * mm, 1 * mm, 32), mat(0xe5e7eb, 0.6)); df.position.y = -27.5 * mm; lg.add(df);
-    lg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Lc.clone().normalize()); add(lg, Lc.x, yW + Lc.y, 0);
-    tag(LSP.laser === "vhg" ? "785 nm VHG-stabilised diode (single mode)" : "785 nm multimode diode", [Lc.x + 8, yW + Lc.y + 10], 1);
-    tag("Beam expander + diffuser", [Lc.x * 0.72 + 8, yW + Lc.y * 0.72], 1);
-    if (live){ const a = new THREE.Vector3(Lc.x * 0.68 * mm, (yW + Lc.y * 0.68) * mm, 0), b = new THREE.Vector3(0, yW * mm, 0), L = a.distanceTo(b);
-      const cone = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 4 * mm, L, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xb02040, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-      cone.position.copy(a).add(b).multiplyScalar(0.5); cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), a.clone().sub(b).normalize()); grp.add(cone);
-      const spot = new THREE.Mesh(new THREE.CircleGeometry(5 * mm, 40), new THREE.MeshBasicMaterial({ color: 0xff3050, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); spot.rotation.x = -Math.PI / 2; spot.scale.x = 1 / Math.cos(ang); add(spot, 0, yW + 0.05, 0);
-      /* the light scattered back up into the objective */
-      const up = new THREE.Mesh(new THREE.CylinderGeometry(10 * mm, lspFov() / 2000 * mm, (LSP.wd - 1) * mm, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xc03050, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-      add(up, 0, yW / 2 + 0.5, 0);
-      tag("785 nm: invisible near-infrared (drawn red)", [-6, yW + 12], -1); } }
-  tag("Cranial window (glass + dental cement)", [-6, yW + 2], -1);
+    const ex = new THREE.Mesh(new THREE.CylinderGeometry(4 * mm, 6 * mm, 14 * mm, 32), mat(0x4a5060, 1)); ex.position.y = -20 * mm; lg.add(ex);
+    const df = new THREE.Mesh(new THREE.CylinderGeometry(4 * mm, 4 * mm, 1 * mm, 32), mat(0xe5e7eb, 0.6)); df.position.y = -27.5 * mm; lg.add(df);
+    lg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Lc.clone().normalize()); add(lg, wx + Lc.x, yG + Lc.y, wz);
+    tag(LSP.laser === "vhg" ? "785 nm VHG-stabilised diode (single mode)" : "785 nm multimode diode", [wx + Lc.x + 8, yG + Lc.y + 10, wz], 1);
+    tag("Beam expander + diffuser", [wx + Lc.x * 0.72 + 6, yG + Lc.y * 0.72, wz], 1);
+    if (live){
+      /* the beam: from the diffuser's face (a circle across the beam) to the clear glass (a circle on the window), point for point */
+      const d = Lc.clone().normalize(), u = new THREE.Vector3(d.y, -d.x, 0), w = new THREE.Vector3(0, 0, 1), N = 48;
+      const top = new THREE.Vector3(wx, yG, wz).add(Lc.clone().multiplyScalar((90 - 28) / 90)), r0 = 3.8;
+      const P = [], I = [];
+      for (let i = 0; i <= N; i++){ const t = i / N * Math.PI * 2, c = Math.cos(t), s2 = Math.sin(t);
+        const p0 = top.clone().addScaledVector(u, r0 * c).addScaledVector(w, r0 * s2), p1 = new THREE.Vector3(wx + Ra * c * Math.sign(u.x || 1), yG + 0.01, wz + Ra * s2);
+        P.push(p0.x * mm, p0.y * mm, p0.z * mm, p1.x * mm, p1.y * mm, p1.z * mm); }
+      for (let i = 0; i < N; i++){ const k = 2 * i; I.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+      const bg = new THREE.BufferGeometry(); bg.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); bg.setIndex(I);
+      grp.add(new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: 0xb02040, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })));
+      const spot = new THREE.Mesh(new THREE.CircleGeometry(Ra * mm, 64), new THREE.MeshBasicMaterial({ color: 0xff3050, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      spot.rotation.x = -Math.PI / 2; add(spot, wx, yG + 0.02, wz);
+      /* the light scattered back up into the objective, from the glass to the front lens */
+      const hU = -yG - 1, up = new THREE.Mesh(new THREE.CylinderGeometry(10 * mm, lspFov() / 2000 * mm, hU * mm, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xc03050, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      add(up, 0, yG + hU / 2, 0);
+      tag("785 nm: invisible near-infrared (drawn red)", [wx - 6, yG + 12, wz], -1); } }
+  tag("Cranial window (glass + dental cement)", [wx - 6, yG + 2, wz], -1);
   TPM.rigAnim = A; return grp;
 }
 function lspRigAnim(dt, A){ /* the sensor texture is refreshed per frame in lspFrame */ }
