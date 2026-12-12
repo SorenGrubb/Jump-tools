@@ -13565,7 +13565,8 @@ function iosTabO2(P, g, X, Y, W){
    2P, 3P, light sheet, MINI2P) and blood flow & vessels without dye (laser speckle, IOS, OCT). */
 const TPM_TECH = [
   { grp: "Fluorescence: cells, Ca²⁺ and dyes", items: [
-    ["1p", "1P widefield", "One-photon: blue light, a camera, the whole field at once -- fast, but blurred by scattering."],
+    ["epi", "Epifluorescence", "An LED or mercury lamp, a filter cube and a camera: the whole field at once, no scanning -- fast and simple, blurred by out-of-focus light."],
+    ["1p", "1P laser scanning", "One-photon: a blue laser scanned point by point onto PMTs, no pinhole -- out-of-focus light still blurs it (a confocal would add a pinhole)."],
     ["2p", "2P microscope", "Two-photon: a scanned infrared focus, light only from the focal plane -- the workhorse."],
     ["3p", "3P microscope", "Three-photon: longer wavelength, deeper -- through the cortex to the white matter."],
     ["ls", "Light sheet", "A sheet of light from the side, a camera from above -- cleared or small samples."],
@@ -13575,11 +13576,13 @@ const TPM_TECH = [
     ["ios", "Intrinsic signals", "Haemoglobin's own absorption of green and red light: blood volume and oxygenation."],
     ["oct", "OCT", "Optical coherence tomography: 3D vessel maps, Doppler flow, velocimetry, red-cell flux (Boas)."]] }
 ];
-function tpmTechKey(){ return TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "mini" ? TPM.inst : TPM.mode; }
+function tpmTechKey(){ if (TPM.epi && TPM.inst === "bench" && TPM.mode === "1p") return "epi"; return TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "mini" ? TPM.inst : TPM.mode; }
 function tpmTechName(k){ for (const G of TPM_TECH) for (const it of G.items) if (it[0] === (k || tpmTechKey())) return it[1]; return "?"; }
 function tpmTech(k){
   TPM.chooser = false;
+  if (k !== "epi") epiLeave();
   if (k === "lsci" || k === "ios" || k === "oct" || k === "mini") tpmSetInst(k);
+  else if (k === "epi"){ tpmSetInst("bench"); tpmSetMode("1p"); epiEnter(); }
   else { tpmSetInst("bench"); tpmSetMode(k); }
   TPM.built = "";
 }
@@ -14180,6 +14183,164 @@ function dyebRow(P, g, X, Y, W){
   tpmLines(g, t == null ? (STK.Q ? "Red (plasma) is dark until you inject. Use few averaged frames or a small field: the first pass takes seconds." : "The bolus needs the blood-flow model (MICrONS vessels).")
     : "t = " + t.toFixed(1) + " s · " + (t < DYEB_DELAY ? "on its way from the tail vein" : t < DYEB_DELAY + 4 ? "first pass: arterioles → capillaries → venules" : "mixed in the blood: a steady plateau"), x0 + 395, Y + 20, W - (x0 - X) - 400, 20, "#ffd27a", 2);
 }
+/* ── THE EPIFLUORESCENCE MICROSCOPE (2026-12-12, Søren: "We are missing an epifluorescence microscope that is not
+   scanning but is dependent on a camera and an LED or mercury lamp light source") ──
+   The whole field lit at once through a filter cube (excitation filter → dichroic → objective; back through the dichroic
+   and the emission filter), imaged by a tube lens onto an sCMOS camera. No scanning, no pinhole: everything above and
+   below the focus adds blur (the 1P optics of the bench model: its PSF, scattering blur and out-of-focus planes).
+   Light: LEDs (one per cube, 470 and 565 nm; on/off in µs, stable, no warm-up) or a 100 W mercury arc (HBO 100):
+   bright lines at 365, 405, 436, 546 and 577/579 nm and weak in between -- so it is relatively dim for GFP (470/40
+   lies between lines) and bright for Texas Red/TRITC (546 and 577 inside 560/40); it needs ~10-15 min to settle and
+   flickers ~1-2 %. Brightness ∝ NA⁴ / magnification² (epi-illumination and collection both ∝ NA², field area ∝ 1/M²). */
+const EPI = { src: "led", cube: "gfp", pow: 50, exp: 20, t0: 0, was: false };
+const EPI_CUBES = {
+  gfp: { name: "GFP / FITC", ex: "470/40", dm: "495", em: "525/50", exCol: "#3d8bff", emCol: "#3dff6a" },
+  txr: { name: "Texas Red / TRITC", ex: "560/40", dm: "585", em: "630/75", exCol: "#b6ff3d", emCol: "#ff4f6a" }
+};
+const EPI_SRC = { led: { gfp: 1.0, txr: 0.8, name: "LEDs 470 + 565 nm" }, hg: { gfp: 0.45, txr: 1.3, name: "Mercury arc (HBO 100 W)" } };
+function epiCubes(){ return EPI.cube === "both" ? ["gfp", "txr"] : [EPI.cube]; }
+function epiWarm(){ if (EPI.src !== "hg") return 1; const t = (performance.now() - EPI.t0) / 1000; return 1 - 0.6 * Math.exp(-t / 90); }   // ~5 min shown as ~1.5 min
+function epiTick(){ if (TPM.laserOn && !EPI.was) EPI.t0 = performance.now(); EPI.was = !!TPM.laserOn; }
+function epiFrame(){ const n = epiCubes().length; return ((EPI.exp + 10) * n + (n > 1 ? 300 : 0)) / 1000 * TPM.avg; }   // exposure + read-out; the turret turns between cubes
+function epiChans(){
+  const on = epiCubes();
+  TPM.pmt[0].name = "Camera · " + EPI_CUBES.gfp.name + " cube"; TPM.pmt[1].name = "Camera · " + EPI_CUBES.txr.name + " cube";
+  TPM.pmt[0].on = on.includes("gfp"); TPM.pmt[1].on = on.includes("txr");
+}
+function epiEnter(){
+  TPM.epi = true; epiChans();
+  for (const pm of TPM.pmt){ pm.lo = 0.0016; pm.hi = 0.05; }
+  TOPT.ar = { t: "bench", left: 8, skip: 0 };                 // set the display range from the first frames
+}
+function epiLeave(){
+  if (!TPM.epi) return; TPM.epi = false;
+  TPM.pmt[0].name = "Green PMT · GCaMP6s"; TPM.pmt[1].name = "Red PMT · plasma dye"; TPM.pmt.forEach(pm => { pm.on = true; pm.lo = 0.004; pm.hi = 0.08; });
+}
+/* the camera's frame, from the 1P model's planes (G: GCaMP, Rd: the red plasma dye), lamp, cube and exposure */
+function epiCamera(G, Rd, R, F, z, psf, ok, beads, att, vig){
+  const NA = tpmNA(), mag = (TPM.obj && TPM.obj.mag) || 20, kOpt = Math.pow(NA, 4) / (mag * mag) / (Math.pow(0.5, 4) / 400);
+  const flick = 1 + (EPI.src === "hg" ? 0.015 : 0.002) * tpmGauss();
+  const base = ok && TPM.laserOn ? 3600 * (EPI.pow / 100) * (EPI.exp / 20) * kOpt * att * vig * epiWarm() * flick * (beads ? 3 : 1) : 0;
+  const on = epiCubes(), zero = () => { const a = new Uint16Array(R * R).fill(100); return a; };
+  let ag = zero(), ar = zero();
+  if (on.includes("gfp")){ const S = base * EPI_SRC[EPI.src].gfp, l = new Float32Array(R * R); for (let i = 0; i < R * R; i++) l[i] = S * (G[i] + 0.04 * Rd[i] + 0.02); ag = lsCamera(l, TPM.pmt[0], R); }
+  if (on.includes("txr")){ const S = base * EPI_SRC[EPI.src].txr, l = new Float32Array(R * R); for (let i = 0; i < R * R; i++) l[i] = S * (0.9 * Rd[i] + 0.01 * G[i] + 0.012); ar = lsCamera(l, TPM.pmt[1], R); }
+  return { R, F, z, f: tpmFocus(z), G, ag, ar, S: base, Bg: 0, sbr: Infinity, psf, P0: 0, Pf: 0, Rd, leak: 0, t: tpmNow(), max: 65535, epi: true };
+}
+/* ── its tabs ── */
+function epiTabLight(P, g, X, Y, W){
+  tpmTxt(g, "Light source", X, Y + 30, 28);
+  [["led", "💡 LEDs (470 + 565 nm)"], ["hg", "🔆 Mercury arc lamp (HBO 100)"]].forEach(([k, l], i) => vrpBtn(P, g, X + 230 + i * 400, Y, 390, 56, l, () => { EPI.src = k; EPI.t0 = performance.now(); TPM.built = ""; }, { on: EPI.src === k, key: "esrc" + k, size: 23 }));
+  tpmSlider(P, g, X, Y + 90, W - 20, (EPI.src === "hg" ? "Neutral-density filter / shutter: " : "LED current: ") + EPI.pow + " %", EPI.pow, 1, 100, v => { EPI.pow = Math.round(v); }, { log: true, key: "epow" });
+  const cs = epiCubes().map(c => EPI_CUBES[c].name + " ×" + EPI_SRC[EPI.src][c].toFixed(2)).join(", ");
+  let y = tpmLines(g, EPI.src === "led"
+    ? "Two LEDs, one for each cube, combined inside the LED head and switched by the driver in microseconds: no warm-up, no flicker, no UV, ~10,000 h. The current sets the brightness. Relative excitation with these cubes: " + cs + "."
+    : "A 100 W mercury arc: very bright lines at 365, 405, 436, 546 and 577 nm, weak between them -- so it lights GFP (470/40, between the lines) less well than Texas Red/TRITC (546 and 577 nm inside 560/40). Relative excitation: " + cs + ". A heat filter takes the infrared out; the light is dimmed with ND filters, not with the current. It needs ~10-15 min to settle after it is switched on (shown faster here: now " + Math.round(epiWarm() * 100) + " %), flickers ~1-2 % frame to frame, and lasts ~200-300 h (the power supply counts the hours). Don't switch it off and on again within ~30 min.", X, Y + 200, W - 20, 23, "#e9d5ff", 9) + 14;
+  tpmLines(g, "The light reaches the whole field all the time it is on: the camera's exposure decides how much of it is used, but the brain bleaches and warms whether or not a picture is taken -- close the shutter (Lamp off) between recordings.", X, y, W - 20, 22, "#ffd27a", 4);
+}
+function epiTabCube(P, g, X, Y, W){
+  tpmTxt(g, "Filter cube (in the turret under the objective)", X, Y + 30, 28);
+  [["gfp", "GFP / FITC → GCaMP"], ["txr", "Texas Red → plasma dye"], ["both", "Both, in turn"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 340, Y + 50, 330, 56, l, () => { EPI.cube = k; epiChans(); TPM.built = ""; TPM.cur = TPM.prev = null; }, { on: EPI.cube === k, key: "ecube" + k, size: 23 }));
+  let y = Y + 150;
+  for (const k of ["gfp", "txr"]){ const C = EPI_CUBES[k];
+    g.fillStyle = C.exCol; g.fillRect(X, y, 30, 30); g.fillStyle = "#ffe9a0"; g.fillRect(X + 40, y, 30, 30); g.fillStyle = C.emCol; g.fillRect(X + 80, y, 30, 30);
+    tpmTxt(g, C.name + ": excitation " + C.ex + " nm → dichroic " + C.dm + " nm long-pass → emission " + C.em + " nm", X + 130, y + 24, 23, "#e9d5ff", W - 140);
+    y += 50; }
+  tpmLines(g, "A cube holds three filters: the excitation filter picks the band of the lamp that excites the dye, the dichroic (at 45°) reflects that band down into the objective and lets the longer-wavelength fluorescence pass up, and the emission filter cleans what reaches the camera. One camera sees one cube at a time: for two colours the turret turns between frames (~0.3 s), so the two pictures are not taken at the same moment.", X, y + 20, W - 20, 23, "#e9d5ff", 6);
+}
+function epiTabCam(P, g, X, Y, W){
+  tpmSlider(P, g, X, Y, W - 20, "Exposure " + EPI.exp + " ms" + (epiCubes().length > 1 ? " per cube" : "") + " → " + (1 / epiFrame()).toFixed(1) + " frames/s", EPI.exp, 1, 1000, v => { EPI.exp = Math.round(v); }, { log: true, key: "eexp" });
+  TPM.pmt.forEach((pm, i) => {
+    const y = Y + 100 + i * 330;
+    vrpBtn(P, g, X, y - 12, 560, 54, (pm.on ? "☑ " : "☐ ") + pm.name, () => { EPI.cube = pm.on && TPM.pmt[1 - i].on ? (i ? "gfp" : "txr") : !pm.on && TPM.pmt[1 - i].on ? "both" : i ? "txr" : "gfp"; epiChans(); TPM.built = ""; }, { on: pm.on, key: "pmon" + i, size: 23 });
+    tpmTxt(g, "saturated " + ((pm.sat || 0) * 100).toFixed(1) + " %", X + 580, y + 24, 24, pm.sat > 0.01 ? "#ffb070" : "#e9d5ff");
+    tpmSlider(P, g, X, y + 70, 500, "Display min " + Math.round(pm.lo * 65535), pm.lo, 0, 0.2, v => { pm.lo = Math.min(v, pm.hi - 0.0002); TPM.repaint = true; }, { key: "lo" + i, col: "#888" });
+    tpmSlider(P, g, X + 530, y + 70, 490, "Display max " + Math.round(pm.hi * 65535), pm.hi, 0.0005, 1, v => { pm.hi = Math.max(v, pm.lo + 0.0002); TPM.repaint = true; }, { key: "hi" + i, col: "#ddd", log: true });
+    const hx = X, hy = y + 150, hw = W - 180, hh = 120;
+    g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(hx, hy, hw, hh);
+    if (pm.hist){ let mx = 1; for (const v of pm.hist) mx = Math.max(mx, v); g.fillStyle = i ? "#ff6080" : "#3dff6a";
+      for (let b = 0; b < 128; b++){ const v = pm.hist[b]; if (!v) continue; const h = Math.log(1 + v) / Math.log(1 + mx) * hh; g.fillRect(hx + b * hw / 128, hy + hh - h, Math.max(1, hw / 128 - 1), h); } }
+    g.fillStyle = tpmC("#ffffff"); g.fillRect(hx + hw * pm.lo - 2, hy - 6, 4, hh + 12); g.fillRect(hx + hw * pm.hi - 2, hy - 6, 4, hh + 12);
+    tpmTxt(g, "0", hx, hy + hh + 24, 20, "#ccc"); tpmTxt(g, "65535", hx + hw - 60, hy + hh + 24, 20, "#ccc");
+    vrpBtn(P, g, hx + hw + 20, hy, 150, 60, "Auto", () => tpmAutoLS(pm), { key: "auto" + i, size: 26 });
+  });
+  vrpBtn(P, g, X + W - 160, Y + 790, 150, 56, TPM.hilo ? "HiLo ☑" : "HiLo ☐", () => { TPM.hilo = !TPM.hilo; TPM.repaint = true; }, { on: TPM.hilo, key: "hilo", size: 24 });
+  tpmLines(g, "An sCMOS camera: every pixel at once, ~80 % of photons counted, 1.6 e⁻ read noise, 16 bit, 6.5 µm pixels. Longer exposure: more light and less noise, but slower and more bleaching; moving things (red cells, Ca²⁺ transients) smear within one exposure.", X, Y + 800, W - 180, 22, "#e9d5ff", 3);
+}
+function epiTabRig(P, g, X, Y, W){
+  let y = tpmLines(g, "Epifluorescence: " + EPI_SRC[EPI.src].name + " → collector lens → aperture and field diaphragms → filter cube (" + epiCubes().map(c => EPI_CUBES[c].name).join(" / ") + ") → objective → the whole field at once. The fluorescence goes back up through the cube's dichroic and emission filter, and a tube lens images it onto the camera. Nothing moves: no laser, no scanning, no PMTs.", X, Y + 10, W - 20, 24, "#f6ecff", 6) + 10;
+  y = tpmLines(g, "Compared with the scanning microscopes: very fast (a whole frame in one exposure) and simple, but every plane above and below the focus adds haze -- deeper than ~100 µm in cortex the cells blur into the background. That is why widefield in vivo is used near the surface, through a cranial window, for population signals and blood flow.", X, y, W - 20, 22, "#e9d5ff", 6) + 16;
+  vrpBtn(P, g, X, y, 440, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the microscope in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 450, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 585, y, 180, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+}
+/* ── the microscope in 3D: objective (the bench's own) with its mount, the cube turret, the lamp arm, tube lens, camera ── */
+function epiRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, K = rigKit(grp, mm), A = { epi: true }, Tm = (TPM.objTop || 40000) / mm, on = !!TPM.laserOn;
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = (h || 7) * mm, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 40;
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
+  const cyl = (r, h, c, x, y, z, ax, op) => { const m = K.add(new THREE.Mesh(new THREE.CylinderGeometry(r * mm, r * mm, h * mm, 32), typeof c === "object" ? c : K.mat(c, op == null ? 1 : op)), x, y, z); if (ax === "x") m.rotation.z = Math.PI / 2; if (ax === "z") m.rotation.x = Math.PI / 2; return m; };
+  const glass = op => new THREE.MeshStandardMaterial({ color: 0xbfe3ff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: op || 0.45, emissive: 0x0b1a24, side: THREE.DoubleSide, depthWrite: false });
+  const C = EPI_CUBES[EPI.cube === "both" ? "gfp" : EPI.cube];
+  const yN = Tm + 10, yC = Tm + 40, yT = Tm + 110, yK = Tm + 175, xL = -230;
+  /* the nosepiece and the stand's arm */
+  cyl(28, 8, 0x3a3f47, 0, yN, 0); K.box(70, 20, 60, 0x2d333b, 0, yC + 30, -25, 0.25);
+  /* the cube turret: a wheel of four cubes, the one in use in the light path */
+  { const tur = K.add(new THREE.Mesh(new THREE.CylinderGeometry(42 * mm, 42 * mm, 34 * mm, 40), K.mat(0x30363d, 0.22)), 0, yC, -30);
+    for (let i = 0; i < 4; i++){ const a = i / 4 * Math.PI * 2 + Math.PI / 2; K.box(26, 26, 26, i ? 0x484f58 : 0x6e7681, 30 * Math.cos(a), yC, -30 + 30 * Math.sin(a), i ? 0.5 : 0.3); } }
+  K.box(4, 22, 22, C.exCol, -16, yC, 0, 0.7);                                                    // excitation filter (facing the lamp)
+  { const d = K.box(32, 1.2, 24, 0xffe9a0, 0, yC, 0, 0.55); d.rotation.z = -Math.PI / 4; }        // the dichroic, at 45°
+  K.box(22, 4, 22, C.emCol, 0, yC + 16, 0, 0.7);                                                 // emission filter (on top)
+  tag("Filter cube: excitation " + C.ex + " · dichroic " + C.dm + " · emission " + C.em + (EPI.cube === "both" ? " (turns to Texas Red every other frame)" : ""), [16, yC], 1, 6);
+  /* the illuminator arm: lamp → collector → aperture and field diaphragms → (heat filter) → the cube */
+  K.box(200, 22, 22, 0x2d333b, -130, yC, 0, 0.3);
+  cyl(10, 2, glass(0.5), -195, yC, 0, "x"); tag("Collector lens", [-195, yC + 14], -1, 5);
+  { const ir = (x, ap, t) => { const m = K.add(new THREE.Mesh(new THREE.RingGeometry(ap * mm, 11 * mm, 40), K.mat(0x1b1f25, 1)), x, yC, 0); m.rotation.y = Math.PI / 2; tag(t, [x, yC - 14], -1, 5); };
+    ir(-160, 5, "Aperture diaphragm: how much light"); ir(-110, 6, "Field diaphragm: how much of the field is lit"); }
+  if (EPI.src === "hg"){
+    K.box(2, 20, 20, 0x7fd3c7, -75, yC, 0, 0.45); tag("Heat (IR) filter", [-75, yC + 14], -1, 5);
+    K.box(2, 20, 20, 0x444c56, -55, yC, 0, 0.6); tag("ND filter: dims the arc", [-55, yC - 14], -1, 5);
+    /* the lamp house: a vented box, the arc in its socket, a mirror behind it */
+    K.box(110, 120, 100, 0x1f2937, xL - 20, yC + 20, 0, 0.35);
+    for (let i = 0; i < 6; i++) K.box(100, 2, 2, 0x0d1117, xL - 20, yC + 75, -40 + i * 16);
+    cyl(4, 34, glass(0.7), xL, yC, 0); K.add(new THREE.Mesh(new THREE.SphereGeometry(4 * mm, 16, 12), K.mat(0xffffff, 1, on ? 0xd8e6ff : 0)), xL, yC, 0);
+    { const rf = K.add(new THREE.Mesh(new THREE.SphereGeometry(22 * mm, 24, 16, 0, Math.PI), K.mat(0xc9d1d9, 1, 0, 0.9)), xL - 12, yC, 0); rf.rotation.y = Math.PI / 2; }
+    tag("Mercury arc lamp HBO 100 W (lamp house)", [xL - 20, yC + 85], -1, 6.5);
+    const D = K.driver(xL - 10, -30, 80, 90, 40, 60, ["HBO 100 W", on ? "ARC ON " + Math.round(epiWarm() * 100) + "%" : "OFF", "Hours 213.4"], on);
+    K.cable([[xL - 20, yC - 40, 30], [xL - 30, 0, 80], D.top], 2, 0x161b22);
+    tag("Power supply: ignites the arc, counts the lamp hours", [xL - 10, 15, 80], 1, 5.5);
+  } else {
+    /* the LED head: two LEDs on heat sinks, combined by a dichroic, then a collimator */
+    cyl(14, 50, 0x30363d, xL + 40, yC, 0, "x", 0.4);
+    for (let i = 0; i < 8; i++) cyl(18, 1.5, 0x8b949e, xL + 20 + i * 4, yC, 0, "x");
+    K.box(10, 10, 10, 0x1f6feb, xL + 60, yC, 0, 1); K.box(10, 10, 10, 0x9be15d, xL + 40, yC - 22, 0, 1);
+    tag("LED head: 470 nm + 565 nm, combined by a dichroic", [xL + 40, yC + 26], -1, 6);
+    const D = K.driver(xL + 30, -30, 80, 70, 30, 50, ["LED driver", on ? (EPI.cube === "txr" ? "565 nm " : "470 nm ") + EPI.pow + " %" : "off", "TTL: camera"], on);
+    K.cable([[xL + 15, yC - 10, 0], [xL + 10, 0, 50], D.top], 1.4, 0x161b22);
+    tag("LED driver: current, switched by the camera's trigger", [xL + 30, 10, 80], 1, 5.5);
+  }
+  /* tube lens and camera */
+  K.box(40, 50, 40, 0x2d333b, 0, yT, 0, 0.25); cyl(14, 2.5, glass(0.5), 0, yT, 0); tag("Tube lens: makes the image on the sensor", [20, yT], 1, 6);
+  cyl(12, 14, 0x30363d, 0, yK - 46, 0); tag("C-mount", [12, yK - 46], 1, 5);
+  K.box(80, 80, 90, 0xd0d7de, 0, yK, 0, 0.9); K.box(60, 2, 60, 0x0d1117, 0, yK - 40, 0);
+  for (let i = 0; i < 5; i++) K.box(2, 50, 60, 0x8b949e, 41, yK, -20 + i * 10);
+  tag("sCMOS camera: 2048 × 2048 px of 6.5 µm, 16 bit, cooled", [40, yK + 20], 1, 6.5);
+  const pc = K.pc(260, 0, 40, () => (TPM.cur && TPM.cur.cv) || null, "Widefield · " + C.name, A);
+  K.cable([[0, yK + 45, 0], [40, yK + 90, 20], [200, yK + 40, 20], [pc.back[0], pc.back[1], pc.back[2]]], 2.2, 0x161b22);
+  /* the light: excitation along the arm, down through the cube and objective; emission up to the camera */
+  if (on){
+    const ex = new THREE.Color(C.exCol).getHex(), em = new THREE.Color(C.emCol).getHex();
+    const arm = K.add(new THREE.Mesh(new THREE.CylinderGeometry(8 * mm, 8 * mm, Math.abs(xL + 15) * mm, 24, 1, true), new THREE.MeshBasicMaterial({ color: ex, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })), (xL + 15) / 2 - 0, yC, 0);
+    arm.rotation.z = Math.PI / 2; arm.renderOrder = 10;
+    K.column([[Tm, 9], [yC, 8]], ex, 0.22);
+    K.column([[Tm, 7], [yC, 8], [yT, 9], [yK - 40, 6]], em, 0.2);
+    tag("Excitation: the whole field lit at once", [-60, yC + 16], -1, 5.5);
+    tag("Fluorescence → the camera", [-14, yT + 30], -1, 5.5);
+  }
+  TPM.rigAnim = A; return grp;
+}
 function toptArTick(){
   const R = TOPT.ar; if (!R) return;
   if (R.t === "lsci"){
@@ -14191,6 +14352,13 @@ function toptArTick(){
   }
   const cur = TPM.cur, h = TPM.pmt[0].hist; if (!cur || cur === R.last || h === R.lastH) return; R.last = cur; R.lastH = h; R.left--;
   if (R.skip > 0){ R.skip--; return; }                    // the first frame after Apply was taken with the old settings
+  if (TPM.epi){ let need = false;
+    TPM.pmt.forEach((pm, i) => { if (!pm.on) return; const a = i ? cur.ar : cur.ag; if (!a) return;
+      const smp = []; for (let k = 0; k < 4000; k++) smp.push(a[(Math.random() * a.length) | 0]); smp.sort((x, y) => x - y); const p99 = smp[Math.floor(smp.length * 0.99)];
+      if ((pm.sat || 0) > 0.0005){ EPI.exp = Math.max(1, Math.round(EPI.exp * 0.6)); R.down = true; need = true; }
+      else if (p99 < 0.08 * 65535 && EPI.exp < 500 && !R.down){ EPI.exp = Math.min(500, Math.round(EPI.exp * Math.min(3, 0.25 * 65535 / Math.max(200, p99)))); need = true; } });
+    if (!need || R.left <= 0){ TPM.pmt.forEach(pm => { if (pm.on) tpmAutoLS(pm); }); TOPT.ar = null; TOPT.arMsg = "Auto range: exposure " + EPI.exp + " ms, display windows set"; }
+    return; }
   if (TPM.mode === "ls"){ TPM.pmt.forEach(pm => { if (pm.on) tpmAutoLS(pm); }); TOPT.ar = null; TOPT.arMsg = "Auto range: display windows set"; return; }
   let done = true;
   TPM.pmt.forEach(pm => {
@@ -15735,6 +15903,7 @@ function* tpmComputeGen(z){
       for (let i = 0; i < R * R; i++) if (hits[i] > 0) Rd[i] *= Math.max(0.1, 1 - 0.85 * Math.min(1, hits[i]));
     }
   }
+  if (TPM.epi) return epiCamera(G, Rd, R, F, z, psf, ok, beads, att, vig);     // a camera, not PMTs (2026-12-12)
   const lg = new Float32Array(R * R), lr = new Float32Array(R * R);
   const sh = ok && !beads ? tpmShadow(B, f, F, R, zz, tpmVesselMeshes()) : null, nph = M.nph; TPM.lastSh = sh;
   const gG = S * e.gcamp, gR = 0.7 * S * e.tr, gA = auto * e.auto;
@@ -15796,6 +15965,7 @@ function tpmPaint(fr, cv){
 
 /* ── damage: heating everywhere under the beam, photodamage only where the focus is intense ── */
 function tpmDamageStep(dt){
+  if (TPM.epi) return;                                                  // no focused laser (2026-12-12)
   const M = tpmM(), scanning = TPM.on && TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run);
   const P0 = scanning || TPM.park ? tpmObjP(TPM.depth) : 0;
   const Tss = P0 * M.heat;                                                  // °C over the brain's own
@@ -16131,6 +16301,7 @@ function tpmRigBuild(){
   if (TPM.inst === "lsci") return lspRigBuild();
   if (TPM.inst === "ios") return iosRigBuild();
   if (TPM.inst === "oct") return octRigBuild();
+  if (TPM.epi && TPM.mode === "1p") return epiRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o)); m.position.set(x, y, z); grp.add(m); return m; };
@@ -16321,7 +16492,7 @@ function tpmRigAnim(dt){
   if (A.mini) return mpmRigAnim(dt, A);
   rigScreenTick(A, dt);
   if (A.oct) return octRigAnim(dt, A);
-  if (A.lsp || A.ios) return;
+  if (A.lsp || A.ios || A.epi) return;
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -16439,7 +16610,7 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : TPM.inst === "ios" ? iosSig() : TPM.inst === "oct" ? octSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : TPM.inst === "ios" ? iosSig() : TPM.inst === "oct" ? octSig() : TPM.epi ? "epi" + EPI.src + EPI.cube : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
@@ -16589,12 +16760,13 @@ function tpmFrame(dt){
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
   try { toptArTick(); } catch (e){}                                    // auto range after "Best" (2026-12-12)
-  try { dyebTick(dt, k); } catch (e){}                                 // the dye bolus's clock (2026-12-12)
+  try { dyebTick(dt, k); } catch (e){}
+  try { epiTick(); } catch (e){}                                 // the dye bolus's clock (2026-12-12)
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
   else {
-  const running = TPM.rig && (TPM.live || TPM.stack.run) && !TPM.park;
+  const running = (TPM.rig || TPM.epi) && (TPM.live || TPM.stack.run) && !TPM.park;
   if (running){
     /* how long this frame takes on the wall clock: its real time stretched by the brain-time speed, but not quicker
        than the computer can make frames (and never quicker than 8 s with slow motion on) */
@@ -16628,7 +16800,7 @@ function tpmFrame(dt){
     { const pa = TPM.scanLine.geometry.getAttribute("position");
       if (pa && pa.count === 2){ pa.setXYZ(0, s.a.x, s.a.y, s.a.z); pa.setXYZ(1, s.b.x, s.b.y, s.b.z); pa.needsUpdate = true; TPM.scanLine.geometry.computeBoundingSphere(); }
       else TPM.scanLine.geometry.setFromPoints([s.a, s.b]); }
-    TPM.scanLine.visible = TPM.mode !== "ls";
+    TPM.scanLine.visible = TPM.mode !== "ls" && !TPM.epi;
     TPM.prog = p; TPM.dirty = true;
   } else { if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.position.copy(TPM.park ? TPM.park.p[TPM.park.p.length > 1 ? Math.floor(performance.now() / 120) % 2 : 0] : tpmFocus(TPM.depth)); if (TPM.park) TPM.dirty = true; }
   }
@@ -16637,11 +16809,11 @@ function tpmFrame(dt){
     if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
     if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
-    { const t = ov.querySelector("span"), want = TPM.inst === "oct" ? "🟣 Optical coherence tomography" : TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
+    { const t = ov.querySelector("span"), want = TPM.inst === "oct" ? "🟣 Optical coherence tomography" : TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 " + tpmTechName(); if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
-function tpmRealFrame(){ if (TPM.mode === "ls") return lsCamFrame(); if (TPM.inst === "mini") return TPM.px / MPM.lineRate * TPM.avg; return TPM.scanner === "galvo" ? (TPM.px * TPM.px * 2e-6 + TPM.px * 3e-4) * TPM.avg : TPM.px / (TPM.bidir ? 15000 : 8000) * TPM.avg; }                         // resonant scanner: ~15,000 lines a second (8 kHz, both ways)
+function tpmRealFrame(){ if (TPM.mode === "ls") return lsCamFrame(); if (TPM.epi) return epiFrame(); if (TPM.inst === "mini") return TPM.px / MPM.lineRate * TPM.avg; return TPM.scanner === "galvo" ? (TPM.px * TPM.px * 2e-6 + TPM.px * 3e-4) * TPM.avg : TPM.px / (TPM.bidir ? 15000 : 8000) * TPM.avg; }                         // resonant scanner: ~15,000 lines a second (8 kHz, both ways)
 function tpmStackKeep(fr){
   const S = TPM.stack; S.planes.push(tpmPlaneOf(fr));
   S.run.i++; TPM.xz = null;
@@ -16659,7 +16831,7 @@ function tpmStackTop(){ const S = TPM.stack, span = (S.n - 1) * S.dz; return Mat
 /* the scan stops with the stack (2026-11-20, Søren: "after obtaining a z-stack, the scan should not be live") */
 function tpmStackEnd(){ TPM.job = null; const S = TPM.stack; if (S.run) TPM.live = false; if (S.run){ TPM.depth = S.run.back; TPM.built = ""; if (S.run.gains) TPM.pmt.forEach((pm, i) => { pm.gain = S.run.gains[i]; }); } S.run = null; TPM.cur = null; tpmStack3d(); TPM.dirty = true; }
 function tpmStackStart(){
-  if (!TPM.rig){ flashWarn("Set up the rig first (Rig tab)", 2500, "#ffb070"); return; }
+  if (!TPM.rig && !TPM.epi){ flashWarn("Set up the rig first (Rig tab)", 2500, "#ffb070"); return; }
   const S = TPM.stack; S.planes = []; TPM.xz = null; TPM.cur = null; TPM.job = null;
   S.run = { i: 0, n: S.n, z0: tpmStackTop(), back: TPM.depth, gains: TPM.pmt.map(pm => pm.gain) };
   S.srcId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);   // which stack this is (for the timeline)
@@ -16726,23 +16898,25 @@ function tpmDraw(P, g){
   const W = P.W, M = tpmM();
   const LSm = TPM.mode === "ls";
   const MINI = TPM.inst === "mini";
-  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : TPM.mode === "1p" ? "🔬 One-photon widefield" : TPM.mode === "3p" ? "🔬 Three-photon microscope" : "🔬 Two-photon microscope", 40, 74);
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : TPM.mode === "1p" ? (TPM.epi ? "🔬 Epifluorescence microscope" : "🔬 One-photon laser scanning") : TPM.mode === "3p" ? "🔬 Three-photon microscope" : "🔬 Two-photon microscope", 40, 74);
   /* the technique: one grouped chooser (2026-12-12, Søren: "We need to organize these techniques better") */
   tpmTechBtn(P, g, 450, 30, 548);
-  vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.epi ? (TPM.laserOn ? (EPI.src === "hg" ? "Lamp ON" : "LEDs ON") : (EPI.src === "hg" ? "Lamp off" : "LEDs off")) : TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: !TPM.epi && TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
   /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
-  vrpBtn(P, g, 1358, 30, 180, 64, TPM.snap ? "📷 Acquiring" : "📷 Acquire", () => { if (TPM.snap && TPM.live && TPM.laserOn) return; TPM.snap = 1; TPM.live = true; TPM.scanP = 1; }, { on: !!TPM.snap, key: "snap", size: 26, off: !TPM.rig || !TPM.laserOn || !!TPM.stack.run });
+  vrpBtn(P, g, 1358, 30, 180, 64, TPM.snap ? "📷 Acquiring" : "📷 Acquire", () => { if (TPM.snap && TPM.live && TPM.laserOn) return; TPM.snap = 1; TPM.live = true; TPM.scanP = 1; }, { on: !!TPM.snap, key: "snap", size: 26, off: !(TPM.rig || TPM.epi) || !TPM.laserOn || !!TPM.stack.run });
   if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
   else vrpBtn(P, g, 1544, 30, 138, 64, "💾 TIFF", () => { if (TPM.snapPlane) tpmStackTiff([TPM.snapPlane], "image_" + Math.round(TPM.snapPlane.z) + "um"); }, { key: "snaptif", size: 24, off: !TPM.snapPlane || !!TPM.snap });
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = LSm ? [["rig", "Bench"], ["laser", "Sheet"], ["sample", "Sample"], ["obj", "Objective"], ["flt", "Filters"], ["pmt", "Camera"], ["scan", "Stage"], ["stack", "Z-stack"], ["ana", "Analysis"]]
+                   : TPM.epi ? [["rig", "Rig"], ["laser", "Light"], ["obj", "Objective"], ["flt", "Filter cube"], ["pmt", "Camera"], ["scan", "Field"], ["stack", "Z-stack"], ["ana", "Analysis"]]
                    : [["rig", "Rig"], ["laser", "Laser"], ["obj", "Objective"], ["flt", "Filters"], ["pmt", "Detectors"], ["depth", "Depth"], ["scan", "Scan"], ["stack", "Z-stack"], ["ana", "Analysis"]];
   const tw = Math.floor(1040 / tabs.length);
   tabs.forEach(([k, l], i) => vrpBtn(P, g, 40 + i * tw, 112, tw - 6, 62, l, () => { TPM.tab = k; }, { on: TPM.tab === k, key: "tab" + k, size: LSm ? 21 : 22 }));
   if (!tabs.some(t => t[0] === TPM.tab)) TPM.tab = "rig";
   const X = 40, Y = 200, LW = 1040;
   (LSm ? { rig: lsTabRig, laser: lsTabLaser, sample: lsTabSample, obj: tpmTabObj, flt: tpmTabFlt, pmt: tpmTabPmt, scan: tpmTabScan, stack: tpmTabStack, ana: tpmTabAna }
+       : TPM.epi ? { rig: epiTabRig, laser: epiTabLight, obj: tpmTabObj, flt: epiTabCube, pmt: epiTabCam, scan: tpmTabScan, stack: tpmTabStack, ana: tpmTabAna }
        : { rig: tpmTabRig, laser: tpmTabLaser, obj: tpmTabObj, flt: tpmTabFlt, pmt: tpmTabPmt, depth: tpmTabDepth, scan: tpmTabScan, stack: tpmTabStack, ana: tpmTabAna })[TPM.tab](P, g, X, Y, LW);
   tpmMonitor(P, g, 1110, 112, 650);
 }
@@ -16788,7 +16962,7 @@ function tpmMonitor(P, g, x, y, s){
   g.fillStyle = "#000"; g.fillRect(x, y, s, s);
   const fr = TPM.cur, pv = TPM.prev;
   g.imageSmoothingEnabled = false;
-  if (!TPM.rig){ tpmLines(g, "Set up the rig first: Rig tab → put the parts in the light path (or let it assemble itself).", x + 30, y + s / 2 - 30, s - 60, 30, "#ffd27a"); return; }
+  if (!TPM.rig && !TPM.epi){ tpmLines(g, "Set up the rig first: Rig tab → put the parts in the light path (or let it assemble itself).", x + 30, y + s / 2 - 30, s - 60, 30, "#ffd27a"); return; }
   if (fr && fr.cv){
     /* a light sheet's camera takes the whole plane at once: no raster line (2026-11-19, Søren: "If light sheet scans one
        whole image at the time, why is there a scan line running through the picture?") -- except with the axially
@@ -17164,7 +17338,7 @@ function tpmTabScan(P, g, X, Y, W){
   vrpBtn(P, g, X + 690, Y + 610, 340, 54, (TPM.blank ? "☑" : "☐") + " Pockels blanks the edges", () => { TPM.blank = !TPM.blank; }, { on: TPM.blank, key: "blank", size: 23 });
   if (TPM.inst === "mini"){ tpmLines(g, "Scanner: one 2 mm MEMS mirror, both axes. The fast axis resonates at ~1.65 kHz and a line is drawn each way: 3,300 lines/s, so " + TPM.px + " lines take " + (TPM.px / 3.3).toFixed(0) + " ms (" + (3300 / TPM.px).toFixed(1) + " frames/s). Its sine swing makes the edges brighter; the return lines need phase correction.", X, Y + 772, W, 22, "#e9d5ff", 3);
     tpmSlider(P, g, X, Y + 690, 600, "Bidirectional phase correction " + TPM.bidi.toFixed(1) + " px" + (Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "  ✓" : "  (the comb: line it up)"), TPM.bidi, -6, 6, v => { TPM.bidi = v; }, { step: 0.1, key: "bidi" }); }
-  else {
+  else if (!TPM.epi){
   tpmTxt(g, "Scanner", X, Y + 800, 26);
   vrpBtn(P, g, X + 120, Y + 772, 300, 54, "Resonant (8 kHz)", () => { TPM.scanner = "res"; TPM.park = null; }, { on: TPM.scanner === "res", key: "scres", size: 23 });
   vrpBtn(P, g, X + 430, Y + 772, 300, 54, "Galvo-galvo", () => { TPM.scanner = "galvo"; }, { on: TPM.scanner === "galvo", key: "scgal", size: 23 });
