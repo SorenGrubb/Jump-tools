@@ -12505,25 +12505,530 @@ const MPM_PARTS = [
   ["sipm", "2 × SiPM", "Hamamatsu S13360-3075PE silicon photomultipliers, 3 × 3 mm, on the head: they collect 71 % of the light, 4× the fibre-bundle prototype (15.8 %)."],
   ["rack", "DAQ · PicoAmp · ETL", "ScanImage on a PC with a DAQ (MBF Bioscience) drives the MEMS through its amplifier (Mirrorcle PicoAmp) and the ETL (NI USB-8451), and digitises the SiPMs."]
 ];
+/* ── LASER SPECKLE CONTRAST IMAGING (LSCI) AND DYNAMIC LIGHT SCATTERING IMAGING (DLSI) (2026-12-12) ─────────────────
+   Søren: "I think we should have an option to use laser speckle to look at blood flow dynamics and pulsatility. I am very
+   inspired by the work of Dmitry Postnov, so if we could simulate a laser speckle that fits with what he does, that would
+   be great. But also if we could simulate having a slower camera. ... Make it as detailed as for the 2p so it can be used
+   for teaching how the technique works." Choices: through a glass cranial window as in Postnov's work; classic contrast,
+   pulsatility and vessel type, slow vs fast camera, and high-speed DLSI; a "Speckle" mode in the microscope panel.
+   Sources (numbers used below come from these):
+   - Postnov DD, Erdener SE, Kilic K, Boas DA (2018) Cardiac pulsatility mapping and vessel type identification using laser
+     speckle contrast imaging. Biomed Opt Express 9:6388. 785 nm VHG-stabilised diode (LP785-SAV50), ~20 mW/cm², polariser,
+     5× objective NA 0.14, Basler acA2040-180kmNIR (4.4 µm px), 114 fps, 5 ms exposure; K over 7×7 px, BFI = 1/K²; FFT of
+     256-frame subsets; peak height H and relative R at the cardiac harmonics; phase: parenchyma ~14 ms and veins ~20 ms
+     after arteries; arteries carry up to 5-6 harmonics, veins almost none; T = (2R − Ra − Rv)/(Ra + Rv).
+   - Postnov DD, Tang J, Erdener SE, Kılıç K, Boas DA (2020) Dynamic light scattering imaging. Sci Adv 6:eabc4628. 785 nm
+     VHG diode; Fastec IL5-S read as a 1280 × 32 stripe at 22,881 fps, 31 µs exposure; speckle-to-pixel ratio ~2 set with an
+     iris; g2(τ) = 1 + β[ρ g1 + (1 − ρ)]² with g1 = exp(−(τ/τc)^n): n = 0.5 multiple scattering, unordered motion (MU);
+     n = 1 single scattering unordered / multiple ordered (SU/MO, what LSCI assumes); n = 2 single scattering ordered (SO).
+     SU/MO holds only in vessels ~30-150 µm; larger vessels SO; parenchyma and small vessels MU; static scattering in
+     parenchyma 0.15-0.3; ≥ 6,000 fps needed for small vessels and parenchyma, 20,000 fps for vessels up to 200 µm.
+   MODEL ASSUMPTIONS (not from those papers): τc = 1.5 ms·(mm/s)/v -- "commonly assumed" inversely proportional to speed,
+   the constant chosen here; vessel speed from diameter as in the 2P line scan, v = 0.4·(d/5 µm)^1.4 mm/s; vessels weigh
+   exp(−depth/200 µm); parenchyma τc ~1 ms; heart rate 7.5 Hz under isoflurane (adjustable); β from speckle-to-pixel size
+   ~1 − exp(−0.9 s²), ×0.5 without polariser, ×0.25 for a multimode diode; frames drawn from a gamma law with the model's
+   contrast (Wilson–Hilferty), correlated frame to frame by g1 at the frame interval. */
+const LSP = { mag: 1, wd: 34, na: 0.14, fn: 2.3, pol: true, laser: "vhg", power: 1, fps: 114, T: 5, R: 256, win: 7, tk: false,
+  hr: 7.5, pulse: true, breath: true, view: "bfi", info: "", t: 0, map: null, mapSig: "", z: null, zG: 0, fr: null, avg: null, navg: 0,
+  trace: [], rois: [], rec: null, puls: null, dl: null, dlPick: null, msg: "", fullWell: 10000 };
+const LSP_PARTS = [
+  ["laser", "785 nm laser diode", "A volume-holographic-grating (VHG) stabilised diode: one narrow line, a long coherence length, so the speckle is fully developed (β near 1). A cheap multimode diode gives low, depth-dependent contrast (switch in the Rig tab). 785 nm is near-infrared: little absorbed by blood, so it reaches a few hundred µm."],
+  ["diffuser", "Beam expander", "Spreads the beam over the window at an angle (~20 mW/cm²). Laser speckle needs no scanning: the whole field is lit at once and one camera frame is one image."],
+  ["window", "Cranial window", "Glass over the cortex, sealed with dental cement, as in Postnov's mice. The glass reflects some light straight back without touching blood: a static speckle that lowers the contrast change -- the polariser removes most of it."],
+  ["objective", "Objective 5× NA 0.14", "Long working distance (~34 mm), low NA: a wide field, millimetres across. Here a zoom sets the magnification 0.5-5× on a 256 × 256 pixel region of the sensor."],
+  ["pol", "Polariser", "Lets one polarisation through. Light scattered many times loses its polarisation; the glass's mirror-like reflection keeps it -- so a crossed polariser removes the reflection, and one speckle pattern (not two overlapping) reaches the pixel: β doubles."],
+  ["iris", "Iris", "Sets the speckle size on the camera: speckle diameter ≈ 2.44·λ·(1 + M)·F#. Postnov sets ~2 pixels per speckle. Smaller speckles than pixels average out and the contrast falls; a smaller iris also lets less light through."],
+  ["camera", "Camera", "Basler acA2040-180kmNIR: 4.4 µm pixels, 114 fps at 5 ms exposure in Postnov 2018. Each frame integrates the moving speckle over the exposure: the faster the blood, the more it blurs, the lower the contrast K."],
+  ["pc", "PC: K and 1/K²", "K = σ/⟨I⟩ in a 7 × 7 pixel window; the blood-flow index BFI = 1/K². Fast flow: blurred speckle, low K, high BFI."]
+];
+/* g1 integrals: F_n(x) = (2/x)∫0^x (1 − u/x) e^{−2u^n} du, G_n(x) the same with e^{−u^n}; x = T/τc, tabulated in log10 x */
+const LSP_TAB = (() => { const out = {}; for (const n of [0.5, 1, 2]){ const F = [], G = [];
+  for (let i = 0; i <= 140; i++){ const x = Math.pow(10, -3 + i * 0.05), N = 400; let f = 0, gg = 0;
+    for (let k = 0; k < N; k++){ const u = (k + 0.5) / N * x, w = (1 - u / x); f += w * Math.exp(-2 * Math.pow(u, n)); gg += w * Math.exp(-Math.pow(u, n)); }
+    F.push(2 * f / N); G.push(2 * gg / N); }
+  out[n] = { F, G }; } return out; })();
+function lspFG(x, n){ const t = LSP_TAB[n] || LSP_TAB[1], L = Math.log10(Math.max(1e-3, Math.min(1e4, x))), p = (L + 3) / 0.05, i = Math.max(0, Math.min(139, Math.floor(p))), f = Math.min(1, Math.max(0, p - i));
+  return [t.F[i] * (1 - f) + t.F[i + 1] * f, t.G[i] * (1 - f) + t.G[i + 1] * f]; }
+/* K² = β[(1 − ρ)² + ρ² F + 2ρ(1 − ρ) G] */
+function lspK2(Tms, tc, n, rho, beta){ const [F, G] = lspFG(Tms / Math.max(1e-6, tc), n); return beta * ((1 - rho) * (1 - rho) + rho * rho * F + 2 * rho * (1 - rho) * G); }
+function lspSpeckle(){ return 2.44 * 0.785 * (1 + LSP.mag) * LSP.fn / 4.4; }                       // speckle diameter in camera pixels
+function lspBeta(){ const s = lspSpeckle(); return (1 - Math.exp(-0.9 * s * s)) * (LSP.pol ? 1 : 0.5) * (LSP.laser === "vhg" ? 1 : 0.25); }
+function lspFov(){ return LSP.R * 4.4 / LSP.mag; }                                                   // a 256 × 256 px region of the sensor (4.4 µm px) through the zoom, µm
+function lspUmPx(){ return lspFov() / LSP.R; }
+function lspSig(){ return [LSP.pol, LSP.laser, LSP.mag, LSP.fn, TPM.laserOn, TPM.live].join("|"); }
+/* the cardiac waveform per vessel kind, zero mean, ±1-ish: arteries sharp with many harmonics, veins nearly a sine */
+const LSP_HARM = { 1: [1, 0.55, 0.35, 0.22, 0.14, 0.09], 0: [1, 0.4, 0.2, 0.1], 2: [1, 0.12] };
+function lspPulse(kind, t){ if (!LSP.pulse) return 0; const a = LSP_HARM[kind] || LSP_HARM[0]; let s = 0, nrm = 0;
+  for (let h = 0; h < a.length; h++){ s += a[h] * Math.sin(2 * Math.PI * (h + 1) * LSP.hr * t - (h + 1) * 0.9); nrm += a[h]; } return s / nrm * 1.6; }
+const LSP_AMP = [0.15, 0.3, 0.08], LSP_DLY = [0.014, 0, 0.020];   // parenchyma, artery, vein: relative pulsation; delay after the arteries (s)
+function lspMod(kind, t){ return 1 + LSP_AMP[kind] * lspPulse(kind, t - LSP_DLY[kind]) + (LSP.breath ? 0.03 * Math.sin(2 * Math.PI * 1.6 * t) : 0) + 0.03 * Math.sin(2 * Math.PI * 0.1 * t); }
+
+/* ── THE MAP: what each camera pixel looks at, from the vessel meshes, top down ── */
+function lspMap(){
+  const B = tpmBasis(), R = LSP.R, F = lspFov(), c0 = tpmFocus(0);
+  const meshes = []; try { if (WIN.light && WIN.light.geometry) meshes.push(WIN.light); } catch (e){} try { if (VASC.mesh && VASC.mesh.geometry && VASC.mesh.parent) meshes.push(VASC.mesh); } catch (e){}
+  const sig = [R, F.toFixed(1), c0.x.toFixed(0), c0.y.toFixed(0), c0.z.toFixed(0), meshes.map(m => m.geometry.uuid).join(",")].join("|");
+  if (LSP.map && LSP.mapSig === sig) return LSP.map;
+  const N = R * R, zmin = new Float32Array(N).fill(1e9), zmax = new Float32Array(N).fill(-1e9), kind = new Uint8Array(N);
+  const p = new THREE.Vector3();
+  for (const m of meshes){
+    const g = m.geometry, P = g.attributes.position.array, I = g.index ? g.index.array : null, col = g.attributes.color ? g.attributes.color.array : null, vc = g.userData.vCls;
+    m.updateMatrix(); const M = m.matrix, nv = P.length / 3, U = new Float32Array(nv), V = new Float32Array(nv), D = new Float32Array(nv), K = new Uint8Array(nv);
+    for (let v = 0; v < nv; v++){ p.set(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]).applyMatrix4(M).sub(c0);
+      U[v] = (p.dot(B.e1) / F + 0.5) * R; V[v] = (p.dot(B.e2) / F + 0.5) * R; D[v] = p.dot(B.n);
+      K[v] = vc ? (vc[v] <= 1 ? 1 : vc[v] === 3 || vc[v] === 4 ? 2 : vc[v] === 2 ? 0 : 3) : col ? (col[v * 3] > col[v * 3 + 2] ? 1 : 2) : 3; }
+    const nt = I ? I.length / 3 : nv / 3;
+    for (let t = 0; t < nt; t++){
+      const a = I ? I[t * 3] : t * 3, b = I ? I[t * 3 + 1] : t * 3 + 1, c = I ? I[t * 3 + 2] : t * 3 + 2;
+      if (K[a] === 0) continue;                                            // capillaries: part of the parenchyma's signal
+      const dm = Math.min(D[a], D[b], D[c]); if (dm > 400 || Math.max(D[a], D[b], D[c]) < -150) continue;
+      const x0 = Math.max(0, Math.floor(Math.min(U[a], U[b], U[c]))), x1 = Math.min(R - 1, Math.ceil(Math.max(U[a], U[b], U[c])));
+      const y0 = Math.max(0, Math.floor(Math.min(V[a], V[b], V[c]))), y1 = Math.min(R - 1, Math.ceil(Math.max(V[a], V[b], V[c])));
+      if (x0 > x1 || y0 > y1) continue;
+      const ax = U[a], ay = V[a], bx = U[b], by = V[b], cx = U[c], cy = V[c], den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(den) < 1e-9) continue;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++){
+        const px = x + 0.5, py = y + 0.5, l1 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / den, l2 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / den, l3 = 1 - l1 - l2;
+        if (l1 < 0 || l2 < 0 || l3 < 0) continue;
+        const d = l1 * D[a] + l2 * D[b] + l3 * D[c], i = y * R + x;
+        if (d < zmin[i]){ zmin[i] = d; kind[i] = K[a]; } if (d > zmax[i]) zmax[i] = d; }
+    }
+  }
+  /* a vessel's diameter: its thickness seen from above, or twice the distance to its edge (penetrating vessels end-on) */
+  const um = F / R, dt = new Float32Array(N);
+  for (let i = 0; i < N; i++) dt[i] = zmin[i] < 1e8 ? 1e9 : 0;
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){ const i = y * R + x; if (!dt[i]) continue; let m = dt[i];
+    if (x) m = Math.min(m, dt[i - 1] + 1); if (y) m = Math.min(m, dt[i - R] + 1); if (x && y) m = Math.min(m, dt[i - R - 1] + 1.41); if (y && x < R - 1) m = Math.min(m, dt[i - R + 1] + 1.41); dt[i] = m; }
+  for (let y = R - 1; y >= 0; y--) for (let x = R - 1; x >= 0; x--){ const i = y * R + x; if (!dt[i]) continue; let m = dt[i];
+    if (x < R - 1) m = Math.min(m, dt[i + 1] + 1); if (y < R - 1) m = Math.min(m, dt[i + R] + 1); if (x < R - 1 && y < R - 1) m = Math.min(m, dt[i + R + 1] + 1.41); if (y < R - 1 && x) m = Math.min(m, dt[i + R - 1] + 1.41); dt[i] = m; }
+  const rad = new Float32Array(N); const rr = Math.max(2, Math.round(40 / um));
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){ const i = y * R + x; if (!dt[i]) continue; let m = dt[i];
+    for (let dy = -rr; dy <= rr; dy += 2) for (let dx = -rr; dx <= rr; dx += 2){ const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= R || yy >= R) continue; const j = yy * R + xx; if (dt[j] > m && Math.hypot(dx, dy) <= dt[j]) m = dt[j]; }
+    rad[i] = m; }
+  const tau = new Float32Array(N), nn = new Float32Array(N), rho = new Float32Array(N), I0 = new Float32Array(N), kk = new Uint8Array(N), dia = new Float32Array(N), vel = new Float32Array(N), w = new Float32Array(N);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    const i = y * R + x, rx = (x + 0.5) / R - 0.5, ry = (y + 0.5) / R - 0.5;
+    const nz = 0.15 * Math.sin(x * 0.21 + y * 0.13) * Math.sin(x * 0.07 - y * 0.19);              // gentle parenchymal heterogeneity
+    const tp = 1.0 * (1 + nz), illum = Math.exp(-(rx * rx + ry * ry) / (2 * 0.45 * 0.45));
+    let wv = 0, tv = tp, nv = 0.5, d = 0, v = 0;
+    if (zmin[i] < 1e8){
+      const th = zmax[i] - zmin[i]; d = Math.max(4, Math.min(th > 2 ? th : 1e9, 2 * rad[i] * um)); if (!isFinite(d)) d = 2 * rad[i] * um;
+      v = Math.max(0.3, Math.min(25, 0.4 * Math.pow(Math.max(2, d) / 5, 1.4))) * (kind[i] === 2 ? 0.6 : 1);     // veins slower than arteries of the same size (MODEL)
+      tv = 1.5 / v; nv = d > 150 ? 2 : d >= 30 ? 1 : 0.5; wv = Math.exp(-Math.max(0, zmin[i] + 60) / 200);
+    }
+    w[i] = wv; dia[i] = d; vel[i] = v; kk[i] = wv > 0.3 ? kind[i] : 0;
+    tau[i] = Math.exp(wv * Math.log(tv) + (1 - wv) * Math.log(tp)); nn[i] = wv > 0.5 ? nv : 0.5;
+    rho[i] = wv * 0.95 + (1 - wv) * 0.78; I0[i] = (1 - 0.12 * wv) * (0.55 + 0.45 * illum);
+  }
+  LSP.map = { R, tau, n: nn, rho, I0, kind: kk, dia, vel, w, nVes: kk.reduce((s, k) => s + (k ? 1 : 0), 0) };
+  LSP.mapSig = sig; LSP.z = null; LSP.avg = null; LSP.puls = null;
+  return LSP.map;
+}
+/* ── ONE CAMERA FRAME at time t (s) ── */
+function lspGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function lspFrame1(){
+  const M = lspMap(), R = M.R, N = R * R, t = LSP.t, T = Math.min(LSP.T, 1000 / LSP.fps), dtf = 1 / LSP.fps, beta = lspBeta(), s = lspSpeckle();
+  const stat = LSP.pol ? 0.01 : 0.08;                                                   // glass reflection: static light (most removed by the polariser)
+  /* the modulation, averaged over the exposure (a long exposure smooths the heartbeat) */
+  const modK = [0, 1, 2].map(k => { let m = 0; for (let j = 0; j < 5; j++) m += lspMod(k, t + (j / 4 - 0.5) * T / 1000); return m / 5; });
+  const gs = s >= 1 ? Math.max(1, Math.round(s)) : 1, G = Math.ceil(R / gs);
+  if (!LSP.z || LSP.zG !== G){ LSP.z = new Float32Array(G * G); for (let i = 0; i < G * G; i++) LSP.z[i] = lspGauss(); LSP.zG = G; }
+  const Z = LSP.z, raw = new Float32Array(N), Kt = new Float32Array(N);
+  for (let gy = 0; gy < G; gy++) for (let gx = 0; gx < G; gx++){
+    const ci = Math.min(R - 1, gy * gs + (gs >> 1)) * R + Math.min(R - 1, gx * gs + (gs >> 1)), tc = M.tau[ci] / modK[M.kind[ci]], n = M.n[ci], rho = Math.max(0, M.rho[ci] - stat);
+    const g1 = Math.exp(-Math.pow(dtf * 1000 / tc, n)), r = Math.min(0.999, Math.pow(rho * g1 + (1 - rho), 2));
+    const gi = gy * G + gx; Z[gi] = r * Z[gi] + Math.sqrt(1 - r * r) * lspGauss();
+  }
+  const e0 = 2000 * LSP.power * (2.3 / LSP.fn) * (2.3 / LSP.fn) * T / 5 * (LSP.pol ? 1 : 2);          // electrons per pixel at the mean (the polariser passes half)
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    const i = y * R + x, tc = M.tau[i] / modK[M.kind[i]], rho = Math.max(0, M.rho[i] - stat), K2 = Math.max(1e-4, lspK2(T, tc, M.n[i], rho, beta)), k = 1 / K2;
+    Kt[i] = Math.sqrt(K2);
+    const z = Z[Math.floor(y / gs) * G + Math.floor(x / gs)], c = 1 - 1 / (9 * k) + z / (3 * Math.sqrt(k)), I = Math.max(0, c * c * c);
+    let e = I * M.I0[i] * e0; e += Math.sqrt(Math.max(0, e)) * lspGauss() + 8 * lspGauss();
+    raw[i] = Math.max(0, Math.min(4095, e / LSP.fullWell * 4095));
+  }
+  /* spatial contrast in a w × w window, from integral images */
+  const w = LSP.win, h = w >> 1, S1 = new Float64Array((R + 1) * (R + 1)), S2 = new Float64Array((R + 1) * (R + 1));
+  for (let y = 0; y < R; y++){ let a = 0, b = 0; for (let x = 0; x < R; x++){ const v = raw[y * R + x]; a += v; b += v * v; S1[(y + 1) * (R + 1) + x + 1] = S1[y * (R + 1) + x + 1] + a; S2[(y + 1) * (R + 1) + x + 1] = S2[y * (R + 1) + x + 1] + b; } }
+  const K = new Float32Array(N), bfi = new Float32Array(N); let sat = 0, mean = 0;
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    const xa = Math.max(0, x - h), xb = Math.min(R, x + h + 1), ya = Math.max(0, y - h), yb = Math.min(R, y + h + 1), n = (xb - xa) * (yb - ya);
+    const s1 = S1[yb * (R + 1) + xb] - S1[ya * (R + 1) + xb] - S1[yb * (R + 1) + xa] + S1[ya * (R + 1) + xa], s2 = S2[yb * (R + 1) + xb] - S2[ya * (R + 1) + xb] - S2[yb * (R + 1) + xa] + S2[ya * (R + 1) + xa];
+    const m = s1 / n, vr = Math.max(0, s2 / n - m * m), kk = m > 1 ? Math.sqrt(vr) / m : 1, i = y * R + x;
+    K[i] = kk; bfi[i] = 1 / Math.max(1e-3, kk * kk); if (raw[i] >= 4094) sat++; mean += raw[i]; }
+  /* temporal contrast: σ/⟨I⟩ of each pixel over the last 25 frames (Cheng 2003) -- sharper, slower */
+  if (LSP.tk){ if (!LSP.tbuf || LSP.tbuf.R !== R){ LSP.tbuf = { R, a: [], }; } LSP.tbuf.a.push(raw); if (LSP.tbuf.a.length > 25) LSP.tbuf.a.shift();
+    const A = LSP.tbuf.a; if (A.length >= 5) for (let i = 0; i < N; i++){ let s1 = 0, s2 = 0; for (const f of A){ s1 += f[i]; s2 += f[i] * f[i]; } const m = s1 / A.length, vr = Math.max(0, s2 / A.length - m * m); K[i] = m > 1 ? Math.sqrt(vr) / m : 1; bfi[i] = 1 / Math.max(1e-3, K[i] * K[i]); } }
+  if (!LSP.avg || LSP.avg.length !== N){ LSP.avg = new Float32Array(bfi); LSP.navg = 1; } else { const a = 1 / Math.min(20, ++LSP.navg); for (let i = 0; i < N; i++) LSP.avg[i] += a * (bfi[i] - LSP.avg[i]); }
+  const fr = { R, t, raw, K, Kt, bfi, sat: sat / N, mean: mean / N, e0 };
+  /* the trace: the field's mean BFI and each ROI's */
+  const roiV = LSP.rois.map(r => { const cx = r.u * R, cy = r.v * R, rp = Math.max(2, r.r * R); let s = 0, k = 0;
+    for (let y = Math.max(0, Math.floor(cy - rp)); y <= Math.min(R - 1, Math.ceil(cy + rp)); y++) for (let x = Math.max(0, Math.floor(cx - rp)); x <= Math.min(R - 1, Math.ceil(cx + rp)); x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= rp * rp){ s += bfi[y * R + x]; k++; }
+    return k ? s / k : 0; });
+  let fm = 0; for (let i = 0; i < N; i += 7) fm += bfi[i]; fm /= Math.ceil(N / 7);
+  LSP.trace.push({ t, f: fm, r: roiV }); if (LSP.trace.length > 600) LSP.trace.shift();
+  LSP.t += dtf;
+  return fr;
+}
+/* ── PAINT ── */
+const LSP_CM = [[0, [0, 0, 4]], [0.25, [87, 16, 110]], [0.5, [188, 55, 84]], [0.75, [249, 142, 9]], [1, [252, 255, 164]]];     // inferno-like
+function lspCol(u){ u = Math.max(0, Math.min(1, u)); for (let k = 1; k < LSP_CM.length; k++) if (u <= LSP_CM[k][0]){ const [a, A] = LSP_CM[k - 1], [b, Bc] = LSP_CM[k], f = (u - a) / (b - a); return [A[0] + (Bc[0] - A[0]) * f, A[1] + (Bc[1] - A[1]) * f, A[2] + (Bc[2] - A[2]) * f]; } return LSP_CM[LSP_CM.length - 1][1]; }
+function lspPct(a, q){ const s = Array.from(a.length > 20000 ? a.filter((_, i) => i % 7 === 0) : a).sort((x, y) => x - y); return s[Math.max(0, Math.min(s.length - 1, Math.floor(q * s.length)))]; }
+function lspPaint(fr){
+  const R = fr.R, cv = fr.cv || document.createElement("canvas"); cv.width = cv.height = R; const g = cv.getContext("2d"), im = g.createImageData(R, R), D = im.data;
+  const view = LSP.view;
+  if (view === "raw"){ for (let i = 0; i < R * R; i++){ const v = fr.raw[i] / 4095 * 255 * 1.6; D[i * 4] = D[i * 4 + 1] = D[i * 4 + 2] = Math.min(255, v); D[i * 4 + 3] = 255; } }
+  else if ((view === "av" || view === "dly" || view === "H") && LSP.puls){ const P = LSP.puls, n = P.n, sc = R / n;
+    for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){ const j = Math.min(n - 1, Math.floor(y / sc)) * n + Math.min(n - 1, Math.floor(x / sc)), i = (y * R + x) * 4; let c;
+      if (view === "av"){ const T = P.T[j]; c = !P.ves[j] ? [40, 40, 44] : T > 0 ? [230, 50 + 120 * (1 - Math.min(1, T)), 50] : [50, 70 + 100 * (1 - Math.min(1, -T)), 230]; }
+      else if (view === "dly"){ c = P.ves[j] || P.par[j] ? lspCol(0.15 + P.dl[j] / 30 * 0.85) : [20, 20, 20]; }
+      else c = lspCol(Math.log10(1 + Math.max(0, P.H[j])) / Math.log10(1 + P.Hmax));
+      D[i] = c[0]; D[i + 1] = c[1]; D[i + 2] = c[2]; D[i + 3] = 255; } }
+  else { const A = view === "K" ? fr.K : view === "avg" && LSP.avg ? LSP.avg : fr.bfi;
+    const lo = lspPct(A, 0.02), hi = lspPct(A, 0.995);
+    for (let i = 0; i < R * R; i++){ const u = Math.max(0, Math.min(1, (A[i] - lo) / Math.max(1e-6, hi - lo))); const c = view === "K" ? [u * 255, u * 255, u * 255] : lspCol(u); D[i * 4] = c[0]; D[i * 4 + 1] = c[1]; D[i * 4 + 2] = c[2]; D[i * 4 + 3] = 255; }
+    fr.lo = lo; fr.hi = hi; }
+  g.putImageData(im, 0, 0); fr.cv = cv; return cv;
+}
+/* ── THE FRAME LOOP (called from tpmFrame) ── */
+function lspFrame(dt, k){
+  if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.visible = false;
+  try { if (TPM.rigAnim && TPM.rigAnim.lsp) lspRigAnim(dt, TPM.rigAnim); } catch (e){}
+  if (!(TPM.laserOn && TPM.live) || !k){ return; }
+  if (!(WIN.light || (VASC.mesh && VASC.mesh.parent))){ LSP.msg = "No vessels yet: turn the cranial window on (Rig tab) and wait for the red and blue pial vessels."; return; }
+  LSP.msg = "";
+  /* camera time: as many frames as brain time asks for, but at most ~8 ms of computing per drawn frame */
+  LSP.due = (LSP.due || 0) + dt * k * LSP.fps; const t0 = performance.now(); let made = 0;
+  while (LSP.due >= 1 && performance.now() - t0 < 8){ LSP.due -= 1; LSP.fr = lspFrame1(); made++; if (LSP.rec) lspRecStep(LSP.fr); }
+  if (LSP.due > 3) LSP.due = 3;
+  if (made){ lspPaint(LSP.fr); TPM.dirty = true; TPM.newFrame = true; try { if (TPM.rigAnim && TPM.rigAnim.sensor){ TPM.rigAnim.sensor.material.map.image = LSP.fr.cv; TPM.rigAnim.sensor.material.map.needsUpdate = true; } } catch (e){} }
+}
+/* ── PULSATILITY (Postnov 2018): 256 frames → per-pixel FFT of BFI on a 64 × 64 grid ── */
+function lspFFT(re, im){ const n = re.length; for (let i = 1, j = 0; i < n; i++){ let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j){ [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1){ const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len){ let cr = 1, ci = 0; for (let j = 0; j < len / 2; j++){ const ur = re[i + j], ui = im[i + j], vr = re[i + j + len / 2] * cr - im[i + j + len / 2] * ci, vi = re[i + j + len / 2] * ci + im[i + j + len / 2] * cr;
+      re[i + j] = ur + vr; im[i + j] = ui + vi; re[i + j + len / 2] = ur - vr; im[i + j + len / 2] = ui - vi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } } } }
+function lspRecStart(){ const n = 64; LSP.rec = { n, k: 0, N: 256, d: new Float32Array(256 * n * n), fps: LSP.fps }; LSP.puls = null; if (!TPM.live) TPM.live = true; }
+function lspRecStep(fr){ const Rc = LSP.rec, n = Rc.n, R = fr.R, b = R / n;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ let s = 0; for (let yy = 0; yy < b; yy++) for (let xx = 0; xx < b; xx++) s += fr.bfi[(y * b + yy) * R + x * b + xx]; Rc.d[Rc.k * n * n + y * n + x] = s / (b * b); }
+  if (++Rc.k >= Rc.N){ LSP.rec = null; lspPulsAnalyse(Rc); } }
+function lspPulsAnalyse(Rc){
+  const n = Rc.n, N = Rc.N, P = n * n, spec = new Float64Array(N / 2), pw = new Float32Array(P * (N / 2)), ph = new Float32Array(P * (N / 2)), mean = new Float32Array(P);
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let j = 0; j < P; j++){ let m = 0; for (let k = 0; k < N; k++) m += Rc.d[k * P + j]; m /= N; mean[j] = m;
+    for (let k = 0; k < N; k++){ re[k] = (Rc.d[k * P + j] - m) * (0.5 - 0.5 * Math.cos(2 * Math.PI * k / (N - 1))); im[k] = 0; }
+    lspFFT(re, im);
+    for (let f = 0; f < N / 2; f++){ const q = re[f] * re[f] + im[f] * im[f]; pw[j * (N / 2) + f] = q; ph[j * (N / 2) + f] = Math.atan2(im[f], re[f]); spec[f] += q / P; } }
+  const df = Rc.fps / N; let f1 = 0, best = 0;
+  for (let f = Math.max(1, Math.ceil(1.0 / df)); f < N / 2; f++) if (spec[f] > best && Math.abs(f * df - 1.6) > 0.25 && f * df > 0.5){ best = spec[f]; f1 = f; }
+  /* noise: the average power away from the peak and its neighbours */
+  const noise = j => { let s = 0, k = 0; for (let f = 2; f < N / 2; f++) if (Math.abs(f - f1) > 3 && Math.abs(f * df - 1.6) > 0.4){ s += pw[j * (N / 2) + f]; k++; } return s / Math.max(1, k); };
+  const H = new Float32Array(P), Rr = new Float32Array(P), phi = new Float32Array(P);
+  for (let j = 0; j < P; j++){ const pn = noise(j), pk = pw[j * (N / 2) + f1]; H[j] = pk - pn; Rr[j] = pk / Math.max(1e-12, pn); phi[j] = ph[j * (N / 2) + f1]; }
+  /* vessels: high mean BFI; parenchyma: the rest (Postnov: parenchyma masked by average BFI) */
+  const mb = lspPct(mean, 0.7), ves = new Uint8Array(P), par = new Uint8Array(P);
+  for (let j = 0; j < P; j++){ const x = j % n, y = (j / n) | 0, edge = x < 2 || y < 2 || x >= n - 2 || y >= n - 2; ves[j] = !edge && mean[j] > mb ? 1 : 0; par[j] = !edge && !ves[j] ? 1 : 0; }      // the edges: the K window is cut there
+  const Rv = Array.from(Rr).filter((_, j) => ves[j]), Ra = lspPct(Float32Array.from(Rv), 0.9), Rvn = lspPct(Float32Array.from(Rv), 0.1);
+  const T = new Float32Array(P); for (let j = 0; j < P; j++) T[j] = ves[j] ? (2 * Rr[j] - Ra - Rvn) / Math.max(1e-9, Ra + Rvn) : 0;
+  /* delay: phase at f1 against the earliest (most arterial) pixels */
+  const Tt = lspPct(Float32Array.from(Array.from(T).filter((_, j) => ves[j])), 0.9), art = []; for (let j = 0; j < P; j++) if (ves[j] && T[j] >= Tt) art.push(phi[j]);      // the most arterial 10 %
+  let cr = 0, ci = 0; for (const a of art){ cr += Math.cos(a); ci += Math.sin(a); } const ref = art.length ? Math.atan2(ci, cr) : 0, fhz = f1 * df;
+  const dl = new Float32Array(P); for (let j = 0; j < P; j++){ let d = ref - phi[j]; while (d < -Math.PI) d += 2 * Math.PI; while (d > Math.PI) d -= 2 * Math.PI; dl[j] = Math.max(0, d / (2 * Math.PI * Math.max(0.1, fhz)) * 1000); }
+  /* against the truth: the map's kinds on the same grid */
+  const M = LSP.map, b = M.R / n; let ok = 0, tot = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const j = y * n + x; if (!ves[j]) continue; const kk = M.kind[Math.floor((y + 0.5) * b) * M.R + Math.floor((x + 0.5) * b)]; if (kk === 1 || kk === 2){ tot++; if ((kk === 1) === (T[j] > 0)) ok++; } }
+  const mdl = k => { const a = []; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){ const j = y * n + x; const kk = M.kind[Math.floor((y + 0.5) * b) * M.R + Math.floor((x + 0.5) * b)]; if ((k === 0 ? par[j] : ves[j]) && kk === k) a.push(dl[j]); } return a.length ? lspPct(Float32Array.from(a), 0.5) : NaN; };
+  LSP.puls = { n, N, fps: Rc.fps, df, f1, fhz, spec, H, R: Rr, T, dl, ves, par, Hmax: Math.max(1e-9, lspPct(H, 0.99)), acc: tot ? ok / tot : NaN, dA: mdl(1), dP: mdl(0), dV: mdl(2) };
+  if (["av", "dly", "H"].indexOf(LSP.view) < 0) LSP.view = "av";
+  if (LSP.fr) lspPaint(LSP.fr); TPM.dirty = true;
+}
+/* where the true heartbeat and its harmonics land after sampling at fps (aliasing) */
+function lspAlias(f, fs){ let a = f % fs; if (a > fs / 2) a = fs - a; return a; }
+
+/* ── DLSI (Postnov 2020): 8,192 frames at 22,881 fps, 31 µs exposure, at a few points; g2(τ) and its fits ── */
+function lspDlsi(){
+  const M = lspMap(), R = M.R, pts = [];
+  const pick = (k, bigFirst) => { let bi = -1, bv = -1; for (let i = 0; i < R * R; i++) if (M.kind[i] === k && M.w[i] > 0.6){ const v = bigFirst ? M.dia[i] : -M.dia[i]; if (v > bv){ bv = v; bi = i; } } return bi; };
+  const ia = pick(1, true), iv = pick(2, true); let ip = -1; for (let i = (R >> 1) * R + (R >> 1), k = 0; k < R * R; k++){ const j = (i + k * 37) % (R * R); if (!M.kind[j] && M.w[j] < 0.05){ ip = j; break; } }
+  if (ia >= 0) pts.push({ i: ia, name: "Artery", col: "#ff5a5a" }); if (iv >= 0) pts.push({ i: iv, name: "Vein", col: "#6b8cff" }); if (ip >= 0) pts.push({ i: ip, name: "Parenchyma", col: "#e9d5ff" });
+  if (LSP.dlPick != null) pts.push({ i: LSP.dlPick, name: "Your point", col: "#ffd84a" });
+  const fs = 22881, Tx = 31e-6, NF = 8192, SUB = 4, NS = NF * SUB, dts = 1 / fs / SUB, beta = lspBeta(), stat = LSP.pol ? 0.01 : 0.08;
+  const res = [];
+  for (const p of pts){
+    const tc = M.tau[p.i] / 1000, n = M.n[p.i], rho = Math.max(0, M.rho[p.i] - stat);
+    /* a complex Gaussian field with autocorrelation g1(τ) = exp(−(|τ|/τc)^n): white noise filtered by √(its spectrum) */
+    const S = new Float64Array(NS), Si = new Float64Array(NS);
+    for (let k = 0; k < NS; k++){ const tt = (k <= NS / 2 ? k : NS - k) * dts; S[k] = Math.exp(-Math.pow(tt / tc, n)); Si[k] = 0; }
+    lspFFT(S, Si); const amp = new Float64Array(NS); for (let k = 0; k < NS; k++) amp[k] = Math.sqrt(Math.max(0, S[k]));
+    const Ns = Math.max(1, Math.round(1 / Math.max(0.15, beta)));          // speckles averaged in one pixel (β < 1)
+    const I = new Float64Array(NF);
+    for (let s = 0; s < Ns; s++){
+      const re = new Float64Array(NS), im = new Float64Array(NS); for (let k = 0; k < NS; k++){ re[k] = lspGauss() * amp[k]; im[k] = lspGauss() * amp[k]; }
+      lspFFT(re, im); let e2 = 0; for (let k = 0; k < NS; k++) e2 += re[k] * re[k] + im[k] * im[k]; const nrm = Math.sqrt(e2 / NS);
+      const sr = lspGauss(), si = lspGauss(), sn = Math.SQRT1_2;
+      for (let f = 0; f < NF; f++){ let a = 0; const nsub = Math.max(1, Math.round(Tx / dts));
+        for (let q = 0; q < nsub; q++){ const k = f * SUB + q, er = Math.sqrt(rho) * re[k] / nrm + Math.sqrt(1 - rho) * sr * sn, ei = Math.sqrt(rho) * im[k] / nrm + Math.sqrt(1 - rho) * si * sn; a += er * er + ei * ei; }
+        I[f] += a / nsub / Ns; } }
+    /* g2 by FFT autocorrelation */
+    const L = 2 * NF, ar = new Float64Array(L), ai = new Float64Array(L); let mI = 0; for (let f = 0; f < NF; f++) mI += I[f]; mI /= NF;
+    for (let f = 0; f < NF; f++) ar[f] = I[f] / mI; lspFFT(ar, ai); for (let k = 0; k < L; k++){ ar[k] = ar[k] * ar[k] + ai[k] * ai[k]; ai[k] = 0; } lspFFT(ar, ai);
+    const lags = [], g2 = []; for (let e = 0; e <= 3.6; e += 0.06){ const lag = Math.round(Math.pow(10, e)); if (lags.length && lag === lags[lags.length - 1]) continue; if (lag >= NF / 2) break; lags.push(lag); g2.push(ar[lag] / L / (NF - lag)); }
+    /* fits: for each regime and τc, g2 − 1 = A g1² + B g1 + C is linear in A, B, C */
+    const fits = {}; for (const m of [0.5, 1, 2]){ let bestE = Infinity, bt = 0, bp = null;
+      for (let e = -2.5; e <= 2.5; e += 0.02){ const T0 = Math.pow(10, e) / 1000; const X = lags.map(l => Math.exp(-Math.pow(l / fs / T0, m)));
+        let s11 = 0, s12 = 0, s13 = 0, s22 = 0, s23 = 0, s33 = lags.length, b1 = 0, b2 = 0, b3 = 0;
+        for (let i = 0; i < lags.length; i++){ const x1 = X[i] * X[i], x2 = X[i], y = g2[i] - 1; s11 += x1 * x1; s12 += x1 * x2; s13 += x1; s22 += x2 * x2; s23 += x2; b1 += x1 * y; b2 += x2 * y; b3 += y; }
+        const det = s11 * (s22 * s33 - s23 * s23) - s12 * (s12 * s33 - s23 * s13) + s13 * (s12 * s23 - s22 * s13); if (Math.abs(det) < 1e-18) continue;
+        const A = (b1 * (s22 * s33 - s23 * s23) - s12 * (b2 * s33 - s23 * b3) + s13 * (b2 * s23 - s22 * b3)) / det;
+        const Bq = (s11 * (b2 * s33 - s23 * b3) - b1 * (s12 * s33 - s23 * s13) + s13 * (s12 * b3 - b2 * s13)) / det;
+        const C = (s11 * (s22 * b3 - b2 * s23) - s12 * (s12 * b3 - b2 * s13) + b1 * (s12 * s23 - s22 * s13)) / det;
+        if (A < 0 || Bq < 0 || Bq > 2 * A) continue;            // ρ ≥ 0.5: without it a single exponential fits as g1 (τc) or g1² (2τc) equally well
+        let E = 0; for (let i = 0; i < lags.length; i++){ const r = g2[i] - 1 - (A * X[i] * X[i] + Bq * X[i] + C); E += r * r; }
+        if (E < bestE){ bestE = E; bt = T0; bp = { A, B: Bq, C }; } }
+      fits[m] = { E: bestE, tc: bt * 1000, p: bp }; }
+    const bestN = [0.5, 1, 2].reduce((a, b) => fits[b].E < fits[a].E ? b : a, 1);
+    /* what classic LSCI (n = 1, ρ = 1) would say from the 5 ms camera's contrast here */
+    const K2 = lspK2(5, M.tau[p.i], n, rho, beta); let lo = -3, hi = 3; for (let it = 0; it < 50; it++){ const mid = (lo + hi) / 2; if (lspK2(5, Math.pow(10, mid), 1, 1, beta) > K2) hi = mid; else lo = mid; }
+    res.push({ name: p.name, col: p.col, i: p.i, tc: M.tau[p.i], n, rho, dia: M.dia[p.i], lags, g2, fits, bestN, tcL: Math.pow(10, (lo + hi) / 2) });
+  }
+  LSP.dl = { fs, res }; TPM.dirty = true;
+}
+
+/* ── THE 3D RIG (µm; y up; the window's surface at y = −wd·1000, the objective's front at y = 0) ── */
+function lspRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { lsp: true };
+  const mat = (c, op, e, mt) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: mt != null ? mt : 0.2, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
+  const yW = -LSP.wd, live = TPM.laserOn && TPM.live;
+  /* objective (5×, long working distance), the zoom, polariser, iris, tube and camera, on one vertical axis */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(15 * mm, 12 * mm, 60 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 30, 0);
+  { const fl = new THREE.Mesh(new THREE.CylinderGeometry(10 * mm, 10 * mm, 1.5 * mm, 40), mat(0xbfe3ff, 0.45, 0x0b1a24)); add(fl, 0, 1, 0); }
+  tag("Objective 5× · NA 0.14 · WD 34 mm", [-15, 30], -1);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 16 * mm, 40 * mm, 48, 1, true), mat(0x3a3f4a, 1)), 0, 85, 0);
+  tag("Zoom " + LSP.mag.toFixed(1) + "× · field " + (lspFov() / 1000).toFixed(2) + " mm", [16, 85], 1);
+  { const p = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 2 * mm, 40), mat(LSP.pol ? 0x556070 : 0x2a2f38, LSP.pol ? 0.75 : 0.25)); add(p, 0, 108, 0);
+    if (LSP.pol) for (let k = -5; k <= 5; k++) add(new THREE.Mesh(new THREE.BoxGeometry(0.3 * mm, 2.2 * mm, Math.sqrt(Math.max(0, 196 - 6.25 * k * k)) * 2 * mm), mat(0x9aa6b8, 1)), k * 2.5, 108, 0);
+    tag(LSP.pol ? "Polariser (crossed with the laser): glass reflection removed" : "Polariser: out", [-14, 108], -1); }
+  { const ir = new THREE.Group(), ap = Math.max(1.2, 10 / LSP.fn); ir.add(new THREE.Mesh(new THREE.RingGeometry(ap * mm, 15 * mm, 48), mat(0x1b1f25, 1, 0, 0.6)));
+    for (let k = 0; k < 8; k++){ const bl = new THREE.Mesh(new THREE.RingGeometry(ap * mm, (ap + 3) * mm, 12, 1, k * Math.PI / 4, Math.PI / 3.5), mat(0x2d333b, 1, 0, 0.7)); bl.position.z = 0.05 * k; ir.add(bl); }
+    ir.rotation.x = -Math.PI / 2; add(ir, 0, 116, 0); tag("Iris F/" + LSP.fn.toFixed(1) + " → speckle " + lspSpeckle().toFixed(1) + " px", [15, 116], 1); }
+  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 50 * mm, 40, 1, true), mat(0x30363d, 1)), 0, 145, 0);
+  { const cam = new THREE.Mesh(new THREE.BoxGeometry(29 * mm, 29 * mm, 29 * mm), mat(0x1d4ed8, 1, 0, 0.4)); add(cam, 0, 185, 0);
+    /* the sensor: shows the latest raw frame */
+    const cv = (LSP.fr && LSP.fr.cv) || (() => { const c = document.createElement("canvas"); c.width = c.height = 8; return c; })(), tex = new THREE.CanvasTexture(cv);
+    const sen = new THREE.Mesh(new THREE.PlaneGeometry(11 * mm, 11 * mm), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })); sen.rotation.x = Math.PI / 2; add(sen, 0, 170.4, 0); A.sensor = sen;
+    tag("Camera (4.4 µm px) · " + LSP.fps + " fps · " + Math.min(LSP.T, 1000 / LSP.fps).toFixed(LSP.T < 1 ? 2 : 1) + " ms", [15, 185], 1);
+    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 199.5 * mm, 0), new THREE.Vector3(0, 230 * mm, 0), new THREE.Vector3(80 * mm, 260 * mm, 0), new THREE.Vector3(160 * mm, 200 * mm, 0)], false, "centripetal");
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cab, 48, 2.5 * mm, 8), mat(0x111111, 1))); }
+  { const pc = new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x1f2937, 1)); add(pc, 180, 180, 0); tag("PC: K = σ/⟨I⟩ (7×7) → 1/K²", [210, 180], 1, 6000); }
+  /* the laser: diode in a mount, collimator, beam expander; oblique onto the window */
+  const ang = 35 * Math.PI / 180, Lc = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0).multiplyScalar(90);   // direction from the window's centre up to the laser, mm
+  { const lg = new THREE.Group(); lg.add(new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 30 * mm, 32), mat(LSP.laser === "vhg" ? 0x9a6b2f : 0x6b7280, 1, 0, 0.5)));
+    const ex = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 6 * mm, 14 * mm, 32), mat(0x4a5060, 1)); ex.position.y = -20 * mm; lg.add(ex);
+    const df = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 9 * mm, 1 * mm, 32), mat(0xe5e7eb, 0.6)); df.position.y = -27.5 * mm; lg.add(df);
+    lg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Lc.clone().normalize()); add(lg, Lc.x, yW + Lc.y, 0);
+    tag(LSP.laser === "vhg" ? "785 nm VHG-stabilised diode (single mode)" : "785 nm multimode diode", [Lc.x + 8, yW + Lc.y + 10], 1);
+    tag("Beam expander + diffuser", [Lc.x * 0.72 + 8, yW + Lc.y * 0.72], 1);
+    if (live){ const a = new THREE.Vector3(Lc.x * 0.68 * mm, (yW + Lc.y * 0.68) * mm, 0), b = new THREE.Vector3(0, yW * mm, 0), L = a.distanceTo(b);
+      const cone = new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 4 * mm, L, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xb02040, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      cone.position.copy(a).add(b).multiplyScalar(0.5); cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), a.clone().sub(b).normalize()); grp.add(cone);
+      const spot = new THREE.Mesh(new THREE.CircleGeometry(5 * mm, 40), new THREE.MeshBasicMaterial({ color: 0xff3050, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending })); spot.rotation.x = -Math.PI / 2; spot.scale.x = 1 / Math.cos(ang); add(spot, 0, yW + 0.05, 0);
+      /* the light scattered back up into the objective */
+      const up = new THREE.Mesh(new THREE.CylinderGeometry(10 * mm, lspFov() / 2000 * mm, (LSP.wd - 1) * mm, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xc03050, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      add(up, 0, yW / 2 + 0.5, 0);
+      tag("785 nm: invisible near-infrared (drawn red)", [-6, yW + 12], -1); } }
+  tag("Cranial window (glass + dental cement)", [-6, yW + 2], -1);
+  TPM.rigAnim = A; return grp;
+}
+function lspRigAnim(dt, A){ /* the sensor texture is refreshed per frame in lspFrame */ }
+
+/* ── THE PANEL ── */
+function lspDraw(P, g){
+  const W = P.W;
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 36px system-ui, sans-serif"; g.fillText("🩸 Laser speckle imaging", 40, 74);
+  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 560 + i * 82, 30, 76, 64, TPM_MODES[k].label, () => { tpmSetInst("bench"); tpmSetMode(k); }, { key: "mode" + k, size: 28 }));
+  vrpBtn(P, g, 560 + 4 * 82, 30, 110, 64, "Speckle", () => {}, { on: true, key: "modelsp", size: 24 });
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
+  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
+  const tabs = [["rig", "Rig"], ["cam", "Camera"], ["con", "Contrast"], ["pul", "Pulsatility"], ["dls", "DLSI"]];
+  const tw = Math.floor(1040 / tabs.length);
+  tabs.forEach(([k, l], i) => vrpBtn(P, g, 40 + i * tw, 112, tw - 6, 62, l, () => { TPM.tab = k; }, { on: TPM.tab === k, key: "tab" + k, size: 22 }));
+  if (!tabs.some(t => t[0] === TPM.tab)) TPM.tab = "rig";
+  ({ rig: lspTabRig, cam: lspTabCam, con: lspTabCon, pul: lspTabPul, dls: lspTabDls })[TPM.tab](P, g, 40, 200, 1040);
+  lspMonitor(P, g, 1110, 112, 650);
+}
+function lspMonitor(P, g, x, y, s){
+  g.fillStyle = "#000"; g.fillRect(x, y, s, s);
+  const fr = LSP.fr;
+  if (fr && fr.cv){ g.imageSmoothingEnabled = LSP.view !== "raw"; g.drawImage(fr.cv, x, y, s, s); g.imageSmoothingEnabled = true; }
+  else tpmLines(g, LSP.msg || (TPM.laserOn ? "Press ▶ Live: the camera records the speckle." : "The laser is off."), x + 30, y + s / 2 - 20, s - 60, 26, "#aaa", 4);
+  if (LSP.msg && fr) tpmLines(g, LSP.msg, x + 20, y + s - 70, s - 40, 22, "#ffd27a", 2);
+  LSP.rois.forEach((r, i) => { g.strokeStyle = TPM_ROICOL[i % TPM_ROICOL.length]; g.lineWidth = 3; g.beginPath(); g.arc(x + r.u * s, y + r.v * s, Math.max(5, r.r * s), 0, 7); g.stroke(); tpmTxt(g, String(i + 1), x + r.u * s + 10, y + r.v * s - 10, 24, TPM_ROICOL[i % TPM_ROICOL.length]); });
+  if (LSP.dl && TPM.tab === "dls") LSP.dl.res.forEach(r => { const R = LSP.map ? LSP.map.R : 256, u = (r.i % R + 0.5) / R, v = (Math.floor(r.i / R) + 0.5) / R; g.strokeStyle = r.col; g.lineWidth = 3; g.beginPath(); g.arc(x + u * s, y + v * s, 9, 0, 7); g.stroke(); });
+  const F = lspFov(), sb = F > 1500 ? 500 : F > 600 ? 200 : 100, L = sb / F * s;
+  g.fillStyle = "#fff"; g.fillRect(x + s - L - 24, y + s - 34, L, 8); tpmTxt(g, sb + " µm", x + s - L - 24, y + s - 44, 24, "#fff");
+  const vn = { raw: "Raw speckle", K: "Contrast K (dark = low K = fast)", bfi: "1/K² (BFI)", avg: "1/K², averaged", av: "Arteries (red) / veins (blue)", dly: "Pulse delay after arteries (0-30 ms)", H: "Pulsatility H" }[LSP.view];
+  tpmTxt(g, vn + (fr ? " · t " + fr.t.toFixed(2) + " s" : ""), x + 16, y + 36, 26, "#fff", s - 40);
+  /* the view buttons under the picture */
+  const V = [["raw", "Raw"], ["K", "K"], ["bfi", "1/K²"], ["avg", "Avg"], ["av", "A/V"], ["dly", "Delay"], ["H", "H"]];
+  V.forEach(([k, l], i) => vrpBtn(P, g, x + i * 93, y + s + 14, 88, 52, l, () => { LSP.view = k; if (LSP.fr) lspPaint(LSP.fr); }, { on: LSP.view === k, key: "lv" + k, size: 22, off: ["av", "dly", "H"].indexOf(k) >= 0 && !LSP.puls }));
+  const yy = y + s + 100;
+  if (fr){ const M = LSP.map, beta = lspBeta();
+    tpmTxt(g, LSP.R + "×" + LSP.R + " px · " + lspUmPx().toFixed(1) + " µm/px · field " + (F / 1000).toFixed(2) + " mm · " + LSP.fps + " fps · " + Math.min(LSP.T, 1000 / LSP.fps).toFixed(LSP.T < 1 ? 2 : 1) + " ms", x, yy, 24, "#e9d5ff", s + 40);
+    tpmTxt(g, "Speckle " + lspSpeckle().toFixed(1) + " px · β " + beta.toFixed(2) + " · mean " + Math.round(fr.mean) + " / 4095 · saturated " + (fr.sat * 100).toFixed(1) + " %" + (M ? " · " + M.nVes + " vessel px" : ""), x, yy + 36, 24, "#e9d5ff", s + 40);
+    const w2 = fr.sat > 0.01 ? "⚠ Saturated pixels: their K is wrong -- less power or exposure." : fr.mean < 150 ? "⚠ Dark: shot noise adds variance and K rises -- more power, exposure or a wider iris." : lspSpeckle() < 1.5 ? "⚠ Speckles smaller than ~2 px: the pixel averages them and K falls everywhere." : "";
+    if (w2) tpmLines(g, w2, x, yy + 72, s + 40, 23, "#ffb070", 2); }
+  /* a press on the picture: an ROI (Pulsatility), a point (DLSI), or move the field */
+  P.btns.push({ x, y, w: s, h: s, key: P.id + ":lspmon", hold: null, act: () => {
+    const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (TPM.tab === "pul"){ if (LSP.rois.length >= 4) LSP.rois.shift(); LSP.rois.push({ u, v, r: 0.03 }); return; }
+    if (TPM.tab === "dls"){ const R = LSP.map ? LSP.map.R : LSP.R; LSP.dlPick = Math.floor(v * R) * R + Math.floor(u * R); return; }
+    const F = lspFov(); TPM.cx += (u - 0.5) * F; TPM.cy += (v - 0.5) * F; TPM.built = ""; } });
+  vrpBtn(P, g, x + s - 132, y + 12, 56, 52, "−", () => { LSP.mag = Math.max(0.5, Math.round((LSP.mag / 1.25) * 10) / 10); TPM.built = ""; }, { key: "lzo", size: 32 });
+  vrpBtn(P, g, x + s - 68, y + 12, 56, 52, "+", () => { LSP.mag = Math.min(5, Math.round((LSP.mag * 1.25) * 10) / 10); TPM.built = ""; }, { key: "lzi", size: 32 });
+}
+function lspTabRig(P, g, X, Y, W){
+  let y = tpmLines(g, "Laser speckle: coherent light scattered by moving red cells makes a speckle pattern that flickers. A camera exposure blurs it -- the faster the blood, the more the blur and the lower the contrast K. No scanning: one frame is one flow map. Through the glass cranial window, as in Postnov's mice.", X, Y + 10, W, 24, "#f6ecff", 4) + 8;
+  LSP_PARTS.forEach(([id, name], i) => vrpBtn(P, g, X + (i % 4) * 260, y + Math.floor(i / 4) * 62, 252, 54, name, () => { LSP.info = LSP.info === id ? "" : id; }, { on: LSP.info === id, key: "lsp" + id, size: 20 }));
+  y += 2 * 62 + 10;
+  const part = LSP_PARTS.find(q => q[0] === LSP.info);
+  y = tpmLines(g, part ? part[1] + ": " + part[2] : "Press a part to see what it does.", X, y + 20, W, 23, part ? "#ffe9a0" : "#8b949e", 5) + 10;
+  tpmSlider(P, g, X, y + 10, 480, "Zoom " + LSP.mag.toFixed(1) + "× (field " + (lspFov() / 1000).toFixed(2) + " mm)", LSP.mag, 0.5, 5, v => { LSP.mag = Math.round(v * 10) / 10; TPM.built = ""; }, { step: 0.1, key: "lmag" });
+  tpmSlider(P, g, X + 540, y + 10, 480, "Iris F/" + LSP.fn.toFixed(1) + " → speckle " + lspSpeckle().toFixed(1) + " px", LSP.fn, 0.7, 16, v => { LSP.fn = Math.round(v * 10) / 10; TPM.built = ""; }, { step: 0.1, key: "lfn", log: true });
+  y += 90;
+  vrpBtn(P, g, X, y, 330, 54, (LSP.pol ? "☑" : "☐") + " Polariser", () => { LSP.pol = !LSP.pol; TPM.built = ""; }, { on: LSP.pol, key: "lpol", size: 22 });
+  vrpBtn(P, g, X + 340, y, 340, 54, LSP.laser === "vhg" ? "Laser: VHG single-mode" : "Laser: multimode diode", () => { LSP.laser = LSP.laser === "vhg" ? "mm" : "vhg"; TPM.built = ""; }, { on: LSP.laser === "vhg", key: "llas", size: 22 });
+  tpmSlider(P, g, X + 700, y - 6, 340, "Power ×" + LSP.power.toFixed(2), LSP.power, 0.1, 4, v => { LSP.power = v; }, { step: 0.05, key: "lpow", log: true });
+  y += 70;
+  y = tpmLines(g, "β = " + lspBeta().toFixed(2) + ": the contrast of a still speckle on this camera. Speckle size, the polariser and the laser's coherence all set it; K is only comparable between setups with the same β.", X, y + 20, W, 22, "#b9ffc8", 3) + 10;
+  vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the imager in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+  tpmLines(g, "Sources: Postnov et al. 2018 Biomed Opt Express 9:6388; Postnov et al. 2020 Sci Adv 6:eabc4628. Speeds and correlation times are a MODEL.", X, y + 100, W, 20, "#8b949e", 2);
+}
+function lspTabCam(P, g, X, Y, W){
+  let y = Y + 10;
+  const pre = [["Postnov 2018 · 114 fps · 5 ms", 114, 5], ["Slow · 20 fps · 20 ms", 20, 20], ["Webcam · 10 fps · 50 ms", 10, 50], ["Fast · 500 fps · 1 ms", 500, 1]];
+  pre.forEach(([l, f, t], i) => vrpBtn(P, g, X + (i % 2) * 520, y + Math.floor(i / 2) * 62, 510, 54, l, () => { LSP.fps = f; LSP.T = t; LSP.trace = []; TPM.built = ""; }, { on: LSP.fps === f && LSP.T === t, key: "lpre" + i, size: 21 }));
+  y += 140;
+  tpmSlider(P, g, X, y, 500, "Frame rate " + LSP.fps + " fps (Nyquist " + (LSP.fps / 2).toFixed(1) + " Hz)", LSP.fps, 2, 1000, v => { LSP.fps = Math.round(v); LSP.T = Math.min(LSP.T, 1000 / LSP.fps); LSP.trace = []; TPM.built = ""; }, { log: true, key: "lfps" });
+  tpmSlider(P, g, X + 540, y, 500, "Exposure " + Math.min(LSP.T, 1000 / LSP.fps).toFixed(LSP.T < 1 ? 2 : 1) + " ms", LSP.T, 0.02, Math.min(200, 1000 / LSP.fps), v => { LSP.T = Math.round(v * 100) / 100; TPM.built = ""; }, { log: true, key: "lexp" });
+  y += 90;
+  const hr = LSP.hr, fs = LSP.fps, al = lspAlias(hr, fs), Tm = Math.min(LSP.T, 1000 / LSP.fps);
+  y = tpmLines(g, "Heartbeat " + hr.toFixed(1) + " Hz (" + Math.round(hr * 60) + " bpm). " + (fs < 2 * hr ? "⚠ The camera samples below 2 × the heart rate: the heartbeat aliases to " + al.toFixed(2) + " Hz -- a slow wave that is not there." : fs < 2 * hr * 3 ? "Fast enough for the beat, but its higher harmonics (" + [2, 3].map(h => (h * hr).toFixed(0) + " Hz → " + lspAlias(h * hr, fs).toFixed(1)).join(", ") + ") fold back: the waveform's shape is lost." : "Fast enough for the beat and its first harmonics: the waveform's shape survives."), X, y + 20, W, 23, fs < 2 * hr ? "#ffb070" : "#b9ffc8", 4) + 8;
+  y = tpmLines(g, "Exposure " + Tm.toFixed(Tm < 1 ? 2 : 1) + " ms: " + (Tm > 1000 / (4 * hr) ? "a large part of a heartbeat (" + (1000 / hr).toFixed(0) + " ms) -- each frame averages the pulse and the pulsation shrinks." : "short against a heartbeat (" + (1000 / hr).toFixed(0) + " ms): each frame is a snapshot of the pulse.") + " The exposure also sets what speeds K can tell apart (Contrast tab).", X, y + 10, W, 23, "#e9d5ff", 4) + 10;
+  tpmSlider(P, g, X, y + 10, 500, "Heart rate " + LSP.hr.toFixed(1) + " Hz (isoflurane ~7-8)", LSP.hr, 3, 12, v => { LSP.hr = Math.round(v * 10) / 10; }, { step: 0.1, key: "lhr" });
+  vrpBtn(P, g, X + 540, y + 10, 240, 54, (LSP.pulse ? "☑" : "☐") + " Heartbeat", () => { LSP.pulse = !LSP.pulse; }, { on: LSP.pulse, key: "lpul", size: 22 });
+  vrpBtn(P, g, X + 790, y + 10, 250, 54, (LSP.breath ? "☑" : "☐") + " Breathing", () => { LSP.breath = !LSP.breath; }, { on: LSP.breath, key: "lbre", size: 22 });
+  y += 100;
+  /* the trace: mean 1/K² over time, with each sample marked */
+  lspTracePlot(g, X, y, W, 230);
+}
+function lspTracePlot(g, X, y, W, H){
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const tr = LSP.trace; if (tr.length < 3){ tpmTxt(g, "1/K² over time appears here while live.", X + 20, y + H / 2, 22, "#8b949e"); return; }
+  const tw = Math.max(1, 1.2), t1 = tr[tr.length - 1].t, t0 = t1 - tw, ser = [tr.map(q => q.f)].concat(LSP.rois.map((_, i) => tr.map(q => q.r[i] || 0)));
+  const cols = ["#ffffff"].concat(TPM_ROICOL);
+  ser.forEach((S, si) => { const vis = tr.map((q, i) => [q.t, S[i]]).filter(p => p[0] >= t0); if (vis.length < 2) return; const lo = Math.min(...vis.map(p => p[1])), hi = Math.max(...vis.map(p => p[1]));
+    g.strokeStyle = cols[si % cols.length]; g.lineWidth = 2; g.beginPath(); vis.forEach((p, i) => { const xx = X + (p[0] - t0) / tw * W, yy = y + H - 10 - (p[1] - lo) / Math.max(1e-9, hi - lo) * (H - 30); i ? g.lineTo(xx, yy) : g.moveTo(xx, yy); }); g.stroke();
+    if (LSP.fps < 60) vis.forEach(p => { const xx = X + (p[0] - t0) / tw * W, yy = y + H - 10 - (p[1] - lo) / Math.max(1e-9, hi - lo) * (H - 30); g.fillStyle = cols[si % cols.length]; g.fillRect(xx - 3, yy - 3, 6, 6); }); });
+  /* the true arterial pulse, for comparison (grey) */
+  g.strokeStyle = "rgba(255,120,120,0.5)"; g.lineWidth = 1.5; g.beginPath(); for (let i = 0; i <= 200; i++){ const t = t0 + i / 200 * tw, v = lspMod(1, t), xx = X + i / 200 * W, yy = y + H / 2 - (v - 1) * H * 0.9; i ? g.lineTo(xx, yy) : g.moveTo(xx, yy); } g.stroke();
+  tpmTxt(g, "last 1.2 s · white: field mean 1/K² · coloured: your ROIs (Pulsatility tab) · faint red: the true arterial pulse (model)", X + 10, y + 22, 18, "#8b949e", W - 20);
+}
+function lspTabCon(P, g, X, Y, W){
+  let y = tpmLines(g, "K = σ/⟨I⟩ in a " + LSP.win + " × " + LSP.win + " pixel window. For an exposure T and correlation time τc: K² = β[(1 − ρ)² + ρ²F(T/τc) + 2ρ(1 − ρ)G(T/τc)] -- β the setup's contrast, ρ the moving fraction, F and G from g1 = exp(−(τ/τc)ⁿ). Classic LSCI assumes n = 1, ρ = 1 and uses 1/K² as a flow index.", X, Y + 10, W, 22, "#f6ecff", 5) + 6;
+  [5, 7, 9].forEach((w, i) => vrpBtn(P, g, X + i * 130, y, 120, 52, w + "×" + w, () => { LSP.win = w; }, { on: LSP.win === w, key: "lwin" + w, size: 22 }));
+  vrpBtn(P, g, X + 410, y, 360, 52, LSP.tk ? "Temporal contrast (25 frames)" : "Spatial contrast", () => { LSP.tk = !LSP.tk; LSP.tbuf = null; }, { on: LSP.tk, key: "ltk", size: 21 });
+  y += 70;
+  /* K against exposure for an artery, a vein and the parenchyma here, with the camera's exposure marked */
+  const H = 300; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const M = LSP.map, beta = lspBeta(), stat = LSP.pol ? 0.01 : 0.08;
+  const kinds = [["Parenchyma", 0, "#e9d5ff"], ["Artery", 1, "#ff5a5a"], ["Vein", 2, "#6b8cff"]].map(([nm, k, c]) => { let tc = 1, n = 0.5, rho = 0.78;
+    if (M){ let best = -1; for (let i = 0; i < M.R * M.R; i += 3) if (M.kind[i] === k && (k === 0 ? M.w[i] < 0.05 : M.dia[i] > best)){ best = k === 0 ? 0 : M.dia[i]; tc = M.tau[i]; n = M.n[i]; rho = M.rho[i]; if (k === 0) break; } }
+    return { nm, c, tc, n, rho: Math.max(0, rho - stat) }; });
+  const lx = Tm => X + 60 + (Math.log10(Tm) + 2) / 4 * (W - 80), ly = K => y + H - 30 - K * (H - 50);
+  g.strokeStyle = "rgba(255,255,255,0.2)"; g.lineWidth = 1; for (let e = -2; e <= 2; e++){ g.beginPath(); g.moveTo(lx(Math.pow(10, e)), y + 10); g.lineTo(lx(Math.pow(10, e)), y + H - 30); g.stroke(); tpmTxt(g, (e < 0 ? Math.pow(10, e).toFixed(-e) : Math.pow(10, e).toFixed(0)) + " ms", lx(Math.pow(10, e)) - 22, y + H - 8, 18, "#8b949e"); }
+  kinds.forEach(q => { g.strokeStyle = q.c; g.lineWidth = 3; g.beginPath(); for (let i = 0; i <= 120; i++){ const Tm = Math.pow(10, -2 + i / 30), K = Math.sqrt(lspK2(Tm, q.tc, q.n, q.rho, beta)); i ? g.lineTo(lx(Tm), ly(K)) : g.moveTo(lx(Tm), ly(K)); } g.stroke(); });
+  const Tc = Math.min(LSP.T, 1000 / LSP.fps); g.strokeStyle = "#ffd84a"; g.setLineDash([8, 6]); g.beginPath(); g.moveTo(lx(Tc), y + 10); g.lineTo(lx(Tc), y + H - 30); g.stroke(); g.setLineDash([]);
+  tpmTxt(g, "K", X + 12, y + 30, 22, "#e9d5ff"); tpmTxt(g, "exposure →", X + W - 140, y + H - 36, 18, "#8b949e");
+  kinds.forEach((q, i) => tpmTxt(g, q.nm + ": τc " + q.tc.toFixed(q.tc < 0.1 ? 3 : 2) + " ms, n " + q.n + ", K " + Math.sqrt(lspK2(Tc, q.tc, q.n, q.rho, beta)).toFixed(2), X + 70, y + 30 + i * 28, 20, q.c));
+  y += H + 16;
+  tpmLines(g, "Read it: at a very short exposure every K is near β (nothing has moved yet); at a very long one every K is low. Between, K separates fast from slow -- the camera's exposure (yellow) should sit where the curves are far apart. The static light (1 − ρ) keeps K from falling to zero.", X, y + 14, W, 22, "#e9d5ff", 4);
+}
+function lspTabPul(P, g, X, Y, W){
+  let y = tpmLines(g, "Postnov 2018: the heartbeat in 1/K². Record 256 frames; each pixel's 1/K² is Fourier-transformed; the peak at the heart rate gives its pulsatility H and relative peak R, its phase gives when the pulse arrives. Arteries pulse first and with many harmonics; parenchyma ~14 ms later; veins ~20 ms later, almost without harmonics. Press the picture to add ROIs (up to 4).", X, Y + 10, W, 22, "#f6ecff", 5) + 8;
+  const rec = LSP.rec;
+  vrpBtn(P, g, X, y, 420, 58, rec ? "Recording " + rec.k + " / 256 frames…" : "⏺ Record 256 frames (" + (256 / LSP.fps).toFixed(1) + " s)", () => { if (!LSP.rec) lspRecStart(); }, { on: !!rec, key: "lrec", size: 22, off: !TPM.laserOn });
+  vrpBtn(P, g, X + 430, y, 200, 58, "Clear ROIs", () => { LSP.rois = []; }, { key: "lroic", size: 22 });
+  y += 76;
+  const Pp = LSP.puls;
+  if (!Pp){ lspTracePlot(g, X, y, W, 240); return; }
+  /* the field's mean spectrum, with the heartbeat's harmonics where they land (aliased) */
+  const H = 230; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const nf = Pp.N / 2, mx = Math.max(...Array.from(Pp.spec).slice(2)), lx = f => X + 40 + f / (Pp.fps / 2) * (W - 60);
+  g.strokeStyle = "#ffffff"; g.lineWidth = 2; g.beginPath(); for (let f = 1; f < nf; f++){ const xx = lx(f * Pp.df), yy = y + H - 26 - Math.log10(1 + 50 * Pp.spec[f] / mx) / Math.log10(51) * (H - 50); f > 1 ? g.lineTo(xx, yy) : g.moveTo(xx, yy); } g.stroke();
+  for (let h = 1; h <= 6; h++){ const fa = lspAlias(h * LSP.hr, Pp.fps); g.strokeStyle = h === 1 ? "#ff6a50" : "rgba(255,106,80,0.5)"; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(lx(fa), y + 10); g.lineTo(lx(fa), y + H - 26); g.stroke(); g.setLineDash([]);
+    tpmTxt(g, h + "×", lx(fa) + 3, y + 24 + (h % 2) * 18, 16, "#ff9a80"); }
+  tpmTxt(g, "0", X + 36, y + H - 6, 16, "#8b949e"); tpmTxt(g, (Pp.fps / 2).toFixed(1) + " Hz (Nyquist)", X + W - 150, y + H - 6, 16, "#8b949e");
+  tpmTxt(g, "Field-mean spectrum of 1/K² · dashed: the heartbeat (" + LSP.hr.toFixed(1) + " Hz) and harmonics where the camera sees them", X + 12, y + H - 34 - (H - 70), 18, "#8b949e", W - 30);
+  y += H + 12;
+  const al = Math.abs(Pp.fhz - LSP.hr) > 0.3;
+  y = tpmLines(g, "Peak found at " + Pp.fhz.toFixed(2) + " Hz" + (al ? " -- not the heart rate (" + LSP.hr.toFixed(1) + " Hz): that is the alias of the heartbeat at " + Pp.fps + " fps." : " = the heart rate.") +
+    " Pulse delay after arteries (median): parenchyma " + (isFinite(Pp.dP) ? Pp.dP.toFixed(0) : "–") + " ms, veins " + (isFinite(Pp.dV) ? Pp.dV.toFixed(0) : "–") + " ms (model: 14 and 20)." +
+    " Vessel pixels labelled correctly as artery or vein: " + (isFinite(Pp.acc) ? Math.round(Pp.acc * 100) + " %" : "–") + ". Views: A/V, Delay, H under the picture.", X, y + 18, W, 22, al ? "#ffb070" : "#b9ffc8", 5);
+}
+function lspTabDls(P, g, X, Y, W){
+  let y = tpmLines(g, "Postnov 2020, dynamic light scattering imaging: a high-speed camera (read as a 1280 × 32 stripe: 22,881 fps, 31 µs) follows each pixel's intensity; its autocorrelation g2(τ) shows how the light decorrelates. Fitting g1 = exp(−(τ/τc)ⁿ) tells the regime: n = 0.5 multiple scattering, unordered (parenchyma, small vessels); n = 1 what LSCI assumes (vessels ~30-150 µm); n = 2 single scattering, ordered flow (large vessels). Press the picture to add your own point.", X, Y + 10, W, 21, "#f6ecff", 6) + 8;
+  vrpBtn(P, g, X, y, 520, 58, "⏺ Record 0.36 s at 22,881 fps and fit", () => { if (!LSP.fr && !LSP.map){ try { lspMap(); } catch (e){} } try { lspDlsi(); } catch (e){ LSP.msg = "DLSI: " + e.message; } }, { key: "ldls", size: 22 });
+  y += 74;
+  const D = LSP.dl; if (!D){ tpmTxt(g, "Needs the vessel map: turn the window on and press ▶ Live once.", X, y + 30, 22, "#8b949e"); return; }
+  const H = 330; g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const lx = l => X + 50 + Math.log10(l) / 3.6 * (W - 70), ly = v => y + H - 30 - (v - 1) / 1.05 * (H - 50);
+  for (let e = 0; e <= 3; e++){ g.strokeStyle = "rgba(255,255,255,0.15)"; g.beginPath(); g.moveTo(lx(Math.pow(10, e)), y + 8); g.lineTo(lx(Math.pow(10, e)), y + H - 30); g.stroke(); tpmTxt(g, (Math.pow(10, e) / D.fs * 1000).toFixed(e < 2 ? 2 : 1) + " ms", lx(Math.pow(10, e)) - 24, y + H - 8, 17, "#8b949e"); }
+  D.res.forEach(r => { g.fillStyle = r.col; r.lags.forEach((l, i) => { g.fillRect(lx(l) - 2, ly(Math.min(2.05, r.g2[i])) - 2, 4, 4); });
+    const f = r.fits[r.bestN]; if (!f.p) return; g.strokeStyle = r.col; g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i <= 100; i++){ const l = Math.pow(10, i / 100 * 3.6), x1 = Math.exp(-Math.pow(l / D.fs / (f.tc / 1000), r.bestN)), v = 1 + f.p.A * x1 * x1 + f.p.B * x1 + f.p.C; i ? g.lineTo(lx(l), ly(v)) : g.moveTo(lx(l), ly(v)); } g.stroke(); });
+  tpmTxt(g, "g2(τ) − dots: measured; lines: best fit", X + 12, y + 26, 18, "#8b949e");
+  y += H + 10;
+  const nm = { 0.5: "MU (n 0.5)", 1: "SU/MO (n 1)", 2: "SO (n 2)" };
+  D.res.forEach((r, i) => { const f = r.fits[r.bestN], err = (r.tcL - r.tc) / r.tc * 100;
+    tpmTxt(g, r.name + (r.dia ? " (" + r.dia.toFixed(0) + " µm)" : "") + ": fit " + nm[r.bestN] + ", τc " + f.tc.toFixed(f.tc < 0.1 ? 3 : 2) + " ms (model " + r.tc.toFixed(r.tc < 0.1 ? 3 : 2) + ", " + nm[r.n] + ") · classic LSCI would say " + r.tcL.toFixed(r.tcL < 0.1 ? 3 : 2) + " ms (" + (err >= 0 ? "+" : "") + err.toFixed(0) + " %)", X, y + 22 + i * 30, 20, r.col, W); });
+  y += 22 + D.res.length * 30;
+  tpmLines(g, "Why it matters: LSCI reads τc from K assuming n = 1 and no static light. Where the regime is n = 0.5 (parenchyma) or 2 (large vessels), or static light is present, that τc is off -- Postnov et al. report errors of up to 200 % for an occluded artery.", X, y + 14, W, 21, "#e9d5ff", 4);
+}
 function mpmOn(){ return TPM.inst === "mini"; }
 function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
 /* the mouse runs in bouts (5 s of every 12): the brain moves more then */
 function mpmRunning(t){ return (t % 12) < 5; }
 function tpmSetInst(k){
-  if ((TPM.inst || "bench") === k) return;
-  if (k === "mini"){
-    if (TPM.mode !== "2p") tpmSetMode("2p");
-    MPM.bench = { obj: TPM.obj, lam: TPM.lam["2p"], flt: TPM.flt["2p"], scanner: TPM.scanner, bidir: TPM.bidir, motion: TPM.motion, zoom: TPM.zoom, px: TPM.px, depth: TPM.depth, names: TPM.pmt.map(q => q.name), tab: TPM.tab };
-    TPM.obj = Object.assign({}, MPM_OBJ); TPM.lam["2p"] = 920; TPM.flt["2p"] = Object.assign({}, MPM_FLT);
-    TPM.scanner = "mems"; TPM.bidir = true; TPM.motion = true; TPM.zoom = 1; TPM.px = 400;
-    TPM.pmt[0].name = "Green SiPM · GCaMP6f"; TPM.pmt[1].name = "Red SiPM · cFos-mCherry";
-    TPM.depth = MPM.base; TPM.tab = "rig";
-  } else {
+  /* three instruments (2026-12-12): the bench 2P, the MINI2P miniscope, the laser speckle imager. Leaving the bench saves
+     its settings; coming back restores them. */
+  const cur = TPM.inst || "bench"; if (cur === k) return;
+  if (cur !== "bench"){
     const b = MPM.bench || {};
     TPM.obj = b.obj || Object.assign({}, TPM_OBJ[0]); TPM.lam["2p"] = b.lam || 920; TPM.flt["2p"] = b.flt || Object.assign({}, TPM_FLT0["2p"]);
     TPM.scanner = b.scanner || "res"; TPM.bidir = b.bidir != null ? b.bidir : true; TPM.motion = !!b.motion; TPM.zoom = b.zoom || 1; TPM.px = b.px || 256;
     if (b.names) TPM.pmt.forEach((q, i) => { q.name = b.names[i]; });
-    if (b.depth != null) TPM.depth = b.depth;
+    if (b.depth != null) TPM.depth = b.depth; if (b.tab) TPM.tab = b.tab;
+    TPM.inst = "bench";
+  }
+  if (k !== "bench"){
+    if (TPM.mode !== "2p") tpmSetMode("2p");
+    MPM.bench = { obj: TPM.obj, lam: TPM.lam["2p"], flt: TPM.flt["2p"], scanner: TPM.scanner, bidir: TPM.bidir, motion: TPM.motion, zoom: TPM.zoom, px: TPM.px, depth: TPM.depth, names: TPM.pmt.map(q => q.name), tab: TPM.tab };
+    if (k === "mini"){
+      TPM.obj = Object.assign({}, MPM_OBJ); TPM.lam["2p"] = 920; TPM.flt["2p"] = Object.assign({}, MPM_FLT);
+      TPM.scanner = "mems"; TPM.bidir = true; TPM.motion = true; TPM.zoom = 1; TPM.px = 400;
+      TPM.pmt[0].name = "Green SiPM · GCaMP6f"; TPM.pmt[1].name = "Red SiPM · cFos-mCherry";
+      TPM.depth = MPM.base; TPM.tab = "rig";
+    } else if (k === "lsci"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; LSP.fr = null; LSP.trace = []; }
   }
   TPM.inst = k; TPM.built = ""; TPM.cur = TPM.prev = null; TPM._opt = null; TPM.park = null; TPM.job = null;
   TPM.stack.planes = []; TPM.stack.run = null; try { tpmStack3d(); } catch (e){}
@@ -12848,7 +13353,7 @@ function tpmOpt(){
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
 function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
-function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
+function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
@@ -13776,6 +14281,7 @@ function tpmPhoton(S, W){
 function tpmSeg(m, a, b){ const d = b.clone().sub(a), L = d.length(); if (L < 1){ m.visible = false; return; } m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(L)); m.scale.set(m.userData.r, L, m.userData.r); }
 function tpmRigBuild(){
   if (TPM.inst === "mini") return mpmRigBuild();
+  if (TPM.inst === "lsci") return lspRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o)); m.position.set(x, y, z); grp.add(m); return m; };
@@ -13964,6 +14470,7 @@ function tpmRigBuild(){
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
   if (A.mini) return mpmRigAnim(dt, A);
+  if (A.lsp) return;
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -14081,18 +14588,18 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
-    TPM.objMesh = TPM.inst === "mini" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
+    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
     if (cutActive()) tpmClipObj();
     if (TPM.lsMesh){ TPM.grp.remove(TPM.lsMesh); TPM.lsMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM.lsMesh = null; }
     if (TPM.mode === "ls"){ TPM.lsMesh = lsBuild(); TPM.grp.add(TPM.lsMesh); lsPial(); }
     else if (TPM.lsPial && TPM.lsPial.parent) TPM.lsPial.parent.remove(TPM.lsPial);
-    else if (TPM.light && tpmShutter()){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
+    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
     if (!TPM.fovLine){
       TPM.fovLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: "#5ff2ff", transparent: true, opacity: 0.85 }));
       TPM.scanLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8 }));
@@ -14100,7 +14607,8 @@ function tpm3dBuild(){
     }
   }
   const f = tpmFocus(TPM.depth), F = tpmFov(), e1 = B.e1, e2 = B.e2.clone().negate();
-  TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
+  if (TPM.inst === "lsci") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -LSP.wd * 1000);      // the speckle imager's objective, 34 mm over the window
+  else TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
   if (TPM.rigMesh){ TPM.rigMesh.position.copy(TPM.objMesh.position); TPM.rigMesh.visible = TPM.showRig && TPM.mode !== "ls"; }
   if (TPM.mode === "ls") lsFrame3d();
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => f.clone().addScaledVector(e1, a * F / 2).addScaledVector(e2, b * F / 2));
@@ -14229,6 +14737,8 @@ function tpmFrame(dt){
   const now = performance.now() / 1000, VR = renderer.xr.isPresenting;
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
+  if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
+  else {
   const running = TPM.rig && (TPM.live || TPM.stack.run) && !TPM.park;
   if (running){
     /* how long this frame takes on the wall clock: its real time stretched by the brain-time speed, but not quicker
@@ -14266,12 +14776,13 @@ function tpmFrame(dt){
     TPM.scanLine.visible = TPM.mode !== "ls";
     TPM.prog = p; TPM.dirty = true;
   } else { if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.position.copy(TPM.park ? TPM.park.p[TPM.park.p.length > 1 ? Math.floor(performance.now() / 120) % 2 : 0] : tpmFocus(TPM.depth)); if (TPM.park) TPM.dirty = true; }
+  }
   /* the panel: in the headset among the panels, on the PC over the page */
   if (VR){ if (!TPP.on) vrpShow(TPP, true);
     if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
     if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
-    { const t = ov.querySelector("span"), want = TPM.mode === "ls" ? "🔬 Light-sheet microscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
+    { const t = ov.querySelector("span"), want = TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
@@ -14352,14 +14863,16 @@ function tpmTxt(g, s, x, y, size, col, maxW){ g.fillStyle = tpmC(col || "#f6ecff
 function tpmLines(g, s, x, y, w, size, col, max){ g.font = (size || 26) + "px system-ui, sans-serif"; const L = vrpWrap(g, s, w, max || 6); L.forEach((l, i) => { g.fillStyle = tpmC(col || "#e9d5ff"); g.fillText(l, x, y + i * (size || 26) * 1.3); }); return y + L.length * (size || 26) * 1.3; }
 function tpmDraw(P, g){
   TPM.sl = {};
+  if (TPM.inst === "lsci") return lspDraw(P, g);                       // the laser speckle imager has its own panel (2026-12-12)
   const W = P.W, M = tpmM();
   const LSm = TPM.mode === "ls";
   const MINI = TPM.inst === "mini";
-  g.fillStyle = tpmC("#f6ecff"); g.font = "700 " + (LSm ? 44 : 36) + "px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope", 40, 74);
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 " + (LSm ? 40 : 30) + "px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope", 40, 74);
   /* the instrument: the bench 2P or the miniscope (2026-12-11) */
-  if (!LSm) vrpBtn(P, g, 470, 30, 160, 64, MINI ? "⇄ Bench 2P" : "⇄ MINI2P", () => tpmSetInst(MINI ? "bench" : "mini"), { key: "inst", size: 24 });
-  /* the modes: 1P · 2P · 3P · light sheet (the miniscope is 2P only) */
-  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 640 + i * 88, 30, 82, 64, TPM_MODES[k].label, () => { if (MINI && k !== "2p") tpmSetInst("bench"); tpmSetMode(k); }, { on: TPM.mode === k, key: "mode" + k, size: 30, off: MINI && k !== "2p" }));
+  if (!LSm) vrpBtn(P, g, 450, 30, 120, 64, MINI ? "⇄ Bench" : "⇄ MINI2P", () => tpmSetInst(MINI ? "bench" : "mini"), { key: "inst", size: 22 });
+  /* the modes: 1P · 2P · 3P · light sheet (the miniscope is 2P only) · laser speckle (2026-12-12) */
+  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 576 + i * 76, 30, 70, 64, TPM_MODES[k].label, () => { if (MINI && k !== "2p") tpmSetInst("bench"); tpmSetMode(k); }, { on: TPM.mode === k, key: "mode" + k, size: 28, off: MINI && k !== "2p" }));
+  vrpBtn(P, g, 880, 30, 118, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 24 });
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
   /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
