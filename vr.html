@@ -12848,7 +12848,7 @@ function lspRigBuild(){
     /* the laser's controller: constant current and a TEC that holds the diode's temperature (and so its wavelength) */
     { const d = Lc.clone().normalize(), rx = wx + Lc.x + d.x * 15, ry = yG + Lc.y + d.y * 15, dx = wx + Lc.x + 70, dy = yW - 12;
       const D = K.driver(dx, dy, -40, 64, 28, 52, ["785 nm LD " + (LSP.laser === "vhg" ? "VHG" : "MM"), "I " + (TPM.laserOn ? (90 + 60 * Math.min(1, LSP.power / 2)).toFixed(1) : "  0.0") + " mA", "TEC 25.00 C"], !!TPM.laserOn);
-      K.cable([[rx, ry, wz], [rx + 12, ry + 18, wz - 10], [dx - 10, dy + 50, -40], D.top], 1.3, 0x161b22);
+      K.cable([[rx, ry, wz], [rx + 12, ry + 18, wz - 10], [dx - 6, dy + 40, -100], D.backIn, D.back], 1.3, 0x161b22);
       tag("Laser controller: constant current + TEC (temperature → wavelength stays put)", [dx + 32, dy + 20, -40], 1, 4000); }
     if (live){
       /* the beam: from the diffuser's face (a circle across the beam) to the clear glass (a circle on the window), point for point */
@@ -13361,8 +13361,8 @@ function iosRigBuild(){
   if (live){ A.col = K.column([[1, 11], [50, 7], [109.6, 6]], 0x30c050, 0.18); tag("Reflected light → the camera", [-12, 70], -1, 4000); }
   /* the LED driver: switches green and red in step with the camera's frames */
   { const D = K.driver(-75, -46, -40, 56, 24, 44, ["LED driver", "530 nm " + (TPM.laserOn ? "ON " : "off") + "  630 nm", "sync: camera"], !!TPM.laserOn);
-    K.cable([[-20, 3, 0], [-30, 10, -15], [-60, 5, -40], D.top], 1.1, 0x161b22);
-    K.cable([[-75, -34, -62], [-40, -60, -80], [150, -60, -60], [174.5, 150, -26]], 1, 0x161b22);
+    K.cable([[-20, 3, 0], [-40, 0, -30], [-75, -20, -90], D.backIn, D.back], 1.1, 0x161b22);
+    K.cable([[-75, -34, -62], [-40, -60, -80], [150, -60, -60], [150, 140, -26], [160, 150, -26], [174.5, 150, -26]], 1, 0x161b22);
     tag("LED driver: green/red in turn, triggered by the camera", [-103, -34, -40], -1, 4000); }
   /* the LED ring round the lens's front: green and red, each behind a filter */
   { const ring = new THREE.Mesh(new THREE.TorusGeometry(20 * mm, 3 * mm, 12, 48), mat(0x2d333b, 1, 0, 0.6)); ring.rotation.x = Math.PI / 2; add(ring, 0, 3, 0);
@@ -14011,7 +14011,8 @@ function rigKit(grp, mm){
       box(62, 2, 18, 0x21262d, mx, y + 1, z + 22); for (let r = 0; r < 4; r++) box(56, 0.6, 3, 0x484f58, mx, y + 2.2, z + 16 + r * 4);
       box(6, 2, 10, 0x21262d, mx + 42, y + 1, z + 22);
       if (A){ A.pcScr = { cv: scr.cv, tex: scr.t, src, title, t: 0 }; rigScreenDraw(A.pcScr); }
-      return { back: [cx - W / 2 - 0.5, y + 50, z - 22], top: [cx, y + H, z] };
+      box(2.4, 5, 8, 0x8b949e, cx - W / 2 - 1.2, y + 50, z - 22);                     // a USB / camera port on the back
+      return { back: [cx - W / 2 - 2.4, y + 50, z - 22], backIn: [cx - W / 2 - 16, y + 50, z - 22], top: [cx, y + H, z] };
     },
     /* a driver/controller box with a front panel facing +z: an LCD, a knob, a key and a power LED */
     driver(x, y, z, w, h, d, lines, on){
@@ -14021,7 +14022,8 @@ function rigKit(grp, mm){
       disc(h * 0.13, 3, 0x8b949e, x + w * 0.3, y + h * 0.55, z + d / 2 + 1.5, "z");
       disc(h * 0.06, 2, 0xd4af37, x + w * 0.3, y + h * 0.22, z + d / 2 + 1, "z");
       add(new THREE.Mesh(new THREE.SphereGeometry(h * 0.05 * mm, 10, 8), mat(on ? 0x3fb950 : 0x1f3a24, 1, on ? 0x3fb950 : 0)), x - w * 0.4, y + h * 0.22, z + d / 2 + 0.5);
-      return { back: [x, y + h / 2, z - d / 2], top: [x, y + h, z] };
+      box(8, 5, 2.4, 0x8b949e, x, y + h / 2, z - d / 2 - 1.2);                       // the connector on the back
+      return { back: [x, y + h / 2, z - d / 2 - 2.4], backIn: [x, y + h / 2, z - d / 2 - 16], top: [x, y + h, z] };
     },
     cable(pts, r, c){ const cv = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0] * mm, p[1] * mm, p[2] * mm)), false, "centripetal"); const m = new THREE.Mesh(new THREE.TubeGeometry(cv, Math.max(16, pts.length * 14), (r || 1.2) * mm, 8), mat(c || 0x161b22, 1, 0, 0.1)); grp.add(m); return m; },
     /* light along the optical axis: [[y, r], …] joined by open cones, additive */
@@ -14108,7 +14110,8 @@ function dyebConc(ta, t){
 /* in the picture: every red (plasma) pixel times the dye where the network says it is */
 function dyebApply(Rd, B, f, F, R, psf){
   const N = STK.net;
-  if (DYEB.inj == null || !N || !STK.Q){ Rd.fill(0); return; }
+  if (DYEB.inj == null){ Rd.fill(0); return; }
+  if (!N || !STK.Q){ const c = dyebConc(DYEB_DELAY + 0.3, DYEB.t - DYEB.inj); for (let o = 0; o < R * R; o++) Rd[o] *= c; return; }   // no front yet: the whole lumen at once
   const A = dyebArrival(); if (!A) return;
   const t = DYEB.t - DYEB.inj, px = F / R, zr = Math.max(1, (psf && psf.z) ? psf.z * 0.5 : 2);
   const D = new Float32Array(R * R).fill(-1), q = new THREE.Vector3();
@@ -14171,7 +14174,13 @@ function dyebSceneOff(){
   if (P) try { setVesselColour(P.col); } catch (e){}
 }
 /* the clock, every frame the microscope runs */
-function dyebTick(dt, k){ DYEB.t += dt * (k || 0); if (DYEB.inj != null && dyebMode()) TPM.dirty = true; try { dyebSceneTick(dt); } catch (e){} }
+function dyebTick(dt, k){ DYEB.t += dt * (k || 0);
+  if (dyebMode()){
+    DYEB.msg = !(STK.on && STK.net) ? "starting the blood-flow model…" : !STK.Q ? "solving the blood flow…" : "";
+    if (!(STK.on && STK.net) && !DYEB.starting && typeof DSX !== "undefined" && DSX.flowNet){ DYEB.starting = true;
+      (async () => { try { await setStroke(true, { quiet: true, rbc: false }); } catch (e){ console.warn("[vr] dye bolus: flow model", e); } finally { DYEB.starting = false; } })(); }
+    if (typeof DSX !== "undefined" && !DSX.flowNet) DYEB.msg = "no flow network here: the dye fills every vessel at once";
+  } if (DYEB.inj != null && dyebMode()) TPM.dirty = true; try { dyebSceneTick(dt); } catch (e){} }
 /* the controls: one row at the bottom of the Scan tab */
 function dyebRow(P, g, X, Y, W){
   if (TPM.inst !== "mini") vrpBtn(P, g, X, Y, 300, 54, TPM.plasma === "bolus" ? "Plasma: dye bolus 💉" : "Plasma: steady dye", () => { TPM.plasma = TPM.plasma === "bolus" ? "steady" : "bolus"; dyebReset(); }, { on: TPM.plasma === "bolus", key: "plasma", size: 22 });
@@ -14180,7 +14189,7 @@ function dyebRow(P, g, X, Y, W){
   vrpBtn(P, g, x0, Y, 250, 54, DYEB.inj == null ? "💉 Inject the bolus" : "💉 Inject again", () => dyebInject(), { key: "dyinj", size: 22 });
   vrpBtn(P, g, x0 + 260, Y, 120, 54, "Reset", () => dyebReset(), { key: "dyrst", size: 22 });
   const t = DYEB.inj == null ? null : DYEB.t - DYEB.inj;
-  tpmLines(g, t == null ? (STK.Q ? "Red (plasma) is dark until you inject. Use few averaged frames or a small field: the first pass takes seconds." : "The bolus needs the blood-flow model (MICrONS vessels).")
+  tpmLines(g, DYEB.msg ? DYEB.msg + (t == null ? " Red (plasma) is dark until you inject." : " · t = " + t.toFixed(1) + " s") : t == null ? "Red (plasma) is dark until you inject. Use few averaged frames or a small field: the first pass takes seconds." 
     : "t = " + t.toFixed(1) + " s · " + (t < DYEB_DELAY ? "on its way from the tail vein" : t < DYEB_DELAY + 4 ? "first pass: arterioles → capillaries → venules" : "mixed in the blood: a steady plateau"), x0 + 395, Y + 20, W - (x0 - X) - 400, 20, "#ffd27a", 2);
 }
 /* ── THE EPIFLUORESCENCE MICROSCOPE (2026-12-12, Søren: "We are missing an epifluorescence microscope that is not
@@ -14309,7 +14318,7 @@ function epiRigBuild(){
     { const rf = K.add(new THREE.Mesh(new THREE.SphereGeometry(22 * mm, 24, 16, 0, Math.PI), K.mat(0xc9d1d9, 1, 0, 0.9)), xL - 12, yC, 0); rf.rotation.y = Math.PI / 2; }
     tag("Mercury arc lamp HBO 100 W (lamp house)", [xL - 20, yC + 85], -1, 6.5);
     const D = K.driver(xL - 10, -30, 80, 90, 40, 60, ["HBO 100 W", on ? "ARC ON " + Math.round(epiWarm() * 100) + "%" : "OFF", "Hours 213.4"], on);
-    K.cable([[xL - 20, yC - 40, 30], [xL - 30, 0, 80], D.top], 2, 0x161b22);
+    K.cable([[xL - 20, yC - 40, 30], [xL - 15, -10, 20], D.backIn, D.back], 2, 0x161b22);
     tag("Power supply: ignites the arc, counts the lamp hours", [xL - 10, 15, 80], 1, 5.5);
   } else {
     /* the LED head: two LEDs on heat sinks, combined by a dichroic, then a collimator */
@@ -14318,7 +14327,7 @@ function epiRigBuild(){
     K.box(10, 10, 10, 0x1f6feb, xL + 60, yC, 0, 1); K.box(10, 10, 10, 0x9be15d, xL + 40, yC - 22, 0, 1);
     tag("LED head: 470 nm + 565 nm, combined by a dichroic", [xL + 40, yC + 26], -1, 6);
     const D = K.driver(xL + 30, -30, 80, 70, 30, 50, ["LED driver", on ? (EPI.cube === "txr" ? "565 nm " : "470 nm ") + EPI.pow + " %" : "off", "TTL: camera"], on);
-    K.cable([[xL + 15, yC - 10, 0], [xL + 10, 0, 50], D.top], 1.4, 0x161b22);
+    K.cable([[xL + 15, yC - 10, 0], [xL + 20, 0, 30], D.backIn, D.back], 1.4, 0x161b22);
     tag("LED driver: current, switched by the camera's trigger", [xL + 30, 10, 80], 1, 5.5);
   }
   /* tube lens and camera */
@@ -14328,13 +14337,27 @@ function epiRigBuild(){
   for (let i = 0; i < 5; i++) K.box(2, 50, 60, 0x8b949e, 41, yK, -20 + i * 10);
   tag("sCMOS camera: 2048 × 2048 px of 6.5 µm, 16 bit, cooled", [40, yK + 20], 1, 6.5);
   const pc = K.pc(260, 0, 40, () => (TPM.cur && TPM.cur.cv) || null, "Widefield · " + C.name, A);
-  K.cable([[0, yK + 45, 0], [40, yK + 90, 20], [200, yK + 40, 20], [pc.back[0], pc.back[1], pc.back[2]]], 2.2, 0x161b22);
+  K.cable([[0, yK + 45, 0], [40, yK + 90, 20], [200, yK + 40, 20], pc.backIn, pc.back], 2.2, 0x161b22);
   /* the light: excitation along the arm, down through the cube and objective; emission up to the camera */
   if (on){
     const ex = new THREE.Color(C.exCol).getHex(), em = new THREE.Color(C.emCol).getHex();
-    const arm = K.add(new THREE.Mesh(new THREE.CylinderGeometry(8 * mm, 8 * mm, Math.abs(xL + 15) * mm, 24, 1, true), new THREE.MeshBasicMaterial({ color: ex, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })), (xL + 15) / 2 - 0, yC, 0);
-    arm.rotation.z = Math.PI / 2; arm.renderOrder = 10;
-    K.column([[Tm, 9], [yC, 8]], ex, 0.22);
+    /* TRIMMED LIGHT (2026-12-12, Søren: "the tubes are not visible at the dichroics" / "If there is a diaphragm, the light
+       should not go through where it is closed"): the beam is built ring by ring along the arm -- the aperture
+       diaphragm cuts it to its opening (the cut-off light ends as a ring on the iris blades), the field diaphragm
+       likewise -- and its end lies on the dichroic's 45° plane, where the reflected part starts going down */
+    const lightMat = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const tube = (st, axis, endOnPlane, startOnPlane, c) => {         // st: [[t, r], …] along x (axis "x") or y (axis "y"), mm
+      const M = 32, P = [], I = [];
+      st.forEach(([t, r], k) => { for (let m = 0; m < M; m++){ const a = m / M * Math.PI * 2, u = r * Math.cos(a), w = r * Math.sin(a);
+        let x, y; if (axis === "x"){ x = t; y = yC + u; } else { x = u; y = t; }
+        if ((endOnPlane && k === st.length - 1) || (startOnPlane && k === 0)){ if (axis === "x") x = -(y - yC); else y = yC - x; }   // onto the dichroic: x + (y − yC) = 0
+        P.push(x * mm, y * mm, w * mm); } });
+      for (let k = 0; k + 1 < st.length; k++) for (let m = 0; m < M; m++){ const a = k * M + m, b = k * M + (m + 1) % M; I.push(a, b, b + M, a, b + M, a + M); }
+      const gm = new THREE.BufferGeometry(); gm.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); gm.setIndex(I);
+      const ms = new THREE.Mesh(gm, lightMat(c)); ms.renderOrder = 10; grp.add(ms); return ms; };
+    const apA = 5, apF = 6;                                         // the diaphragms' openings (mm), as drawn
+    tube([[xL + 15, 7], [-197, 9], [-193, 9], [-160.5, 9], [-160.5, apA], [-110.5, apA], [-110.5, Math.min(apA, apF)], [0, Math.min(apA, apF) + 1.5]], "x", true, false, ex);
+    tube([[yC, Math.min(apA, apF) + 1.5], [Tm, 8]], "y", false, true, ex);
     K.column([[Tm, 7], [yC, 8], [yT, 9], [yK - 40, 6]], em, 0.2);
     tag("Excitation: the whole field lit at once", [-60, yC + 16], -1, 5.5);
     tag("Fluorescence → the camera", [-14, yT + 30], -1, 5.5);
@@ -14357,7 +14380,7 @@ function toptArTick(){
       const smp = []; for (let k = 0; k < 4000; k++) smp.push(a[(Math.random() * a.length) | 0]); smp.sort((x, y) => x - y); const p99 = smp[Math.floor(smp.length * 0.99)];
       if ((pm.sat || 0) > 0.0005){ EPI.exp = Math.max(1, Math.round(EPI.exp * 0.6)); R.down = true; need = true; }
       else if (p99 < 0.08 * 65535 && EPI.exp < 500 && !R.down){ EPI.exp = Math.min(500, Math.round(EPI.exp * Math.min(3, 0.25 * 65535 / Math.max(200, p99)))); need = true; } });
-    if (!need || R.left <= 0){ TPM.pmt.forEach(pm => { if (pm.on) tpmAutoLS(pm); }); TOPT.ar = null; TOPT.arMsg = "Auto range: exposure " + EPI.exp + " ms, display windows set"; }
+    if (!need || R.left <= 0){ TPM.pmt.forEach(pm => { if (pm.on){ tpmAutoLS(pm); pm.hi = Math.max(pm.hi, pm.lo + 400 / 65535); } }); TOPT.ar = null; TOPT.arMsg = "Auto range: exposure " + EPI.exp + " ms, display windows set"; }
     return; }
   if (TPM.mode === "ls"){ TPM.pmt.forEach(pm => { if (pm.on) tpmAutoLS(pm); }); TOPT.ar = null; TOPT.arMsg = "Auto range: display windows set"; return; }
   let done = true;
@@ -16968,12 +16991,12 @@ function tpmMonitor(P, g, x, y, s){
        whole image at the time, why is there a scan line running through the picture?") -- except with the axially
        swept sheet (ASLM), where the camera's rolling shutter reads the rows in step with the moving waist, so a line
        does sweep down each exposure */
-    const glob = TPM.mode === "ls" && !TPM.ls.aslm;
+    const glob = (TPM.mode === "ls" && !TPM.ls.aslm) || TPM.epi;          // the epifluorescence camera too (2026-12-12)
     const R = fr.R, rows = glob ? R : Math.max(0, Math.min(R, Math.floor((TPM.prog || 1) * R)));
     if (pv && pv.cv && pv.R === R && rows < R) g.drawImage(pv.cv, 0, rows, R, R - rows, x, y + rows * s / R, s, (R - rows) * s / R);
     if (rows > 0) g.drawImage(fr.cv, 0, 0, R, rows, x, y, s, rows * s / R);
     if ((TPM.live || TPM.stack.run) && !glob){ g.fillStyle = "rgba(255,255,255,0.55)"; g.fillRect(x, y + rows * s / R, s, Math.max(1, s / R)); }
-  } else tpmTxt(g, TPM.laserOn ? "Shutter closed \u2014 press \u25b6 Live to open it and scan" : "The laser is off", x + 30, y + s / 2, 28, "#aaa", s - 60);
+  } else tpmTxt(g, TPM.epi ? (TPM.laserOn ? "Press \u25b6 Live: the camera takes the whole field at once" : "The lamp is off") : TPM.laserOn ? "Shutter closed \u2014 press \u25b6 Live to open it and scan" : "The laser is off", x + 30, y + s / 2, 28, "#aaa", s - 60);
   g.imageSmoothingEnabled = true;
   /* the ROIs and the line scan's line; on the Analysis tab a press on the picture adds one */
   TPM.rois.forEach((r, i) => { g.strokeStyle = TPM_ROICOL[i % TPM_ROICOL.length]; g.lineWidth = 3; g.beginPath(); g.arc(x + r.u * s, y + r.v * s, Math.max(4, r.r / tpmFov() * s), 0, 7); g.stroke();
@@ -16995,6 +17018,10 @@ function tpmMonitor(P, g, x, y, s){
     tpmTxt(g, "Sheet " + TPM.power.ls.toFixed(TPM.power.ls < 10 ? 1 : 0) + " mW · " + (lsChans().map(c => c.las + "→" + LS_WHEEL[c.f].name).join(", then ") || "no channel on") + " · " + L.exp + " ms exposure · " + lsMedium().name + (L.E > 1 ? " · ×" + L.E : ""), x, yy, 26, "#fff", s + 40);
     tpmTxt(g, TPM.px + "×" + TPM.px + " px · field " + lsFovPhys().toFixed(0) + " µm" + (L.E > 1 ? " (" + lsFov().toFixed(0) + " µm of the original)" : "") + " · " + (1 / lsCamFrame()).toFixed(0) + " planes/s", x, yy + 38, 24, "#e9d5ff", s + 40);
     tpmTxt(g, "Sheet " + lsW(TPM.cx * L.E).toFixed(1) + " µm here · bleached " + Math.round((TPM.bleachNow || 0) * 100) + " % · camera saturated " + (TPM.pmt[0].sat * 100).toFixed(1) + " %", x, yy + 74, 24, "#e9d5ff", s + 40);
+  } else if (TPM.epi){
+    tpmTxt(g, EPI_SRC[EPI.src].name + " " + EPI.pow + " % · " + epiCubes().map(c => EPI_CUBES[c].name).join(" + ") + " · exposure " + EPI.exp + " ms", x, yy, 24, "#e9d5ff", s + 40);
+    tpmTxt(g, TPM.px + "×" + TPM.px + " px (binned) · " + (tpmFov() / TPM.px).toFixed(2) + " µm/px · " + (1 / epiFrame()).toFixed(1) + " frames/s" + (TPM.avg > 1 ? " (" + TPM.avg + " averaged)" : "") + " · whole field at once", x, yy + 38, 24, "#e9d5ff", s + 40);
+    tpmTxt(g, "PSF " + psf.xy.toFixed(2) + " µm, no optical sectioning · camera saturated " + (Math.max(TPM.pmt[0].on ? TPM.pmt[0].sat || 0 : 0, TPM.pmt[1].on ? TPM.pmt[1].sat || 0 : 0) * 100).toFixed(1) + " %" + (DYEB.msg && dyebMode() ? " · " + DYEB.msg : ""), x, yy + 74, 24, "#e9d5ff", s + 40);
   } else {
   { const Po = tpmObjP(TPM.depth), Pf = tpmFocal(TPM.depth); tpmTxt(g, "Power: " + Po.toFixed(Po < 10 ? 1 : 0) + " mW at the objective → " + Pf.toFixed(Pf < 10 ? 2 : 0) + " mW at " + TPM.depth.toFixed(0) + " µm" + (TPM.bleachNow > 0.02 ? " · bleached " + Math.round(TPM.bleachNow * 100) + " %" : ""), x, yy, 27, "#fff", s + 40); }
   tpmTxt(g, TPM.px + "×" + TPM.px + " px · " + (tpmFov() / TPM.px).toFixed(2) + " µm/px · " + (1 / tpmRealFrame()).toFixed(1) + " Hz" + (TPM.avg > 1 ? " (" + TPM.avg + " averaged)" : "") + (TPM.slow ? " · slow motion" : typeof SIM !== "undefined" && SIM.eff < 1 ? " · brain time " + simFmt(SIM.eff) : ""), x, yy + 38, 25, "#e9d5ff", s + 40);
@@ -17316,11 +17343,11 @@ function tpmTabScan(P, g, X, Y, W){
   vrpBtn(P, g, X + W - 240, Y + 10, 110, 56, "−10", () => { TPM.depth = Math.max(tpmMinDepth(), TPM.depth - 10); TPM.built = ""; }, { key: "zm" });
   vrpBtn(P, g, X + W - 120, Y + 10, 110, 56, "+10", () => { TPM.depth = Math.min(mx, TPM.depth + 10); }, { key: "zp" });
   tpmSlider(P, g, X, Y + 95, 500, "Zoom " + TPM.zoom.toFixed(1) + "× → field " + tpmFov().toFixed(0) + " µm", TPM.zoom, 1, 16, v => { TPM.zoom = v; TPM.built = ""; }, { log: true, key: "zoom" });
-  tpmTxt(g, "Pixels per line", X + 530, Y + 97, 28);
+  tpmTxt(g, TPM.epi ? "Camera pixels (binned)" : "Pixels per line", X + 530, Y + 97, 28);
   (TPM.inst === "mini" ? [128, 256, 400, 512] : [64, 128, 256, 512]).forEach((n, i) => vrpBtn(P, g, X + 530 + i * 124, Y + 115, 116, 54, String(n), () => { TPM.px = n; TPM.cur = TPM.prev = null; }, { on: TPM.px === n, key: "px" + n, size: 26 }));
   tpmTxt(g, "Frames averaged", X, Y + 210, 28);
   [1, 2, 4, 8, 16].forEach((n, i) => vrpBtn(P, g, X + i * 100, Y + 228, 92, 54, String(n), () => { TPM.avg = n; }, { on: TPM.avg === n, key: "avg" + n, size: 26 }));
-  vrpBtn(P, g, X + 530, Y + 228, 490, 54, (TPM.slow ? "☑" : "☐") + " Slow motion: watch the raster", () => { TPM.slow = !TPM.slow; }, { on: TPM.slow, key: "slow", size: 25 });
+  if (!TPM.epi) vrpBtn(P, g, X + 530, Y + 228, 490, 54, (TPM.slow ? "☑" : "☐") + " Slow motion: watch the raster", () => { TPM.slow = !TPM.slow; }, { on: TPM.slow, key: "slow", size: 25 });
   /* move the stage */
   tpmTxt(g, "Move the field (stage)", X, Y + 330, 28);
   const st = tpmFov() / 4, mv = (a, b) => { TPM.cx += a * st; TPM.cy += b * st; TPM.built = ""; };
@@ -17335,7 +17362,7 @@ function tpmTabScan(P, g, X, Y, W){
   if (TPM.inst === "mini") vrpBtn(P, g, X + 740, Y + 535, 290, 54, TPM.miniRed === "alb" ? "Red: Alb-mScarlet (blood)" : TPM.miniRed === "bolus" ? "Red: dextran bolus 💉" : "Red: cFos-mCherry (cells)", () => mpmRedSet(TPM.miniRed === "alb" ? "bolus" : TPM.miniRed === "bolus" ? "cfos" : "alb"), { on: TPM.miniRed === "alb" || TPM.miniRed === "bolus", key: "mred", size: 21 });
   vrpBtn(P, g, X, Y + 610, 330, 54, (TPM.motion ? "☑" : "☐") + (TPM.inst === "mini" ? " Mouse moves freely" : " Breathing & heartbeat"), () => { TPM.motion = !TPM.motion; }, { on: TPM.motion, key: "mot", size: 23 });
   vrpBtn(P, g, X + 345, Y + 610, 330, 54, (TPM.reg ? "☑" : "☐") + " Register (rigid)", () => { TPM.reg = !TPM.reg; }, { on: TPM.reg, key: "reg", size: 23 });
-  vrpBtn(P, g, X + 690, Y + 610, 340, 54, (TPM.blank ? "☑" : "☐") + " Pockels blanks the edges", () => { TPM.blank = !TPM.blank; }, { on: TPM.blank, key: "blank", size: 23 });
+  if (!TPM.epi) vrpBtn(P, g, X + 690, Y + 610, 340, 54, (TPM.blank ? "☑" : "☐") + " Pockels blanks the edges", () => { TPM.blank = !TPM.blank; }, { on: TPM.blank, key: "blank", size: 23 });
   if (TPM.inst === "mini"){ tpmLines(g, "Scanner: one 2 mm MEMS mirror, both axes. The fast axis resonates at ~1.65 kHz and a line is drawn each way: 3,300 lines/s, so " + TPM.px + " lines take " + (TPM.px / 3.3).toFixed(0) + " ms (" + (3300 / TPM.px).toFixed(1) + " frames/s). Its sine swing makes the edges brighter; the return lines need phase correction.", X, Y + 772, W, 22, "#e9d5ff", 3);
     tpmSlider(P, g, X, Y + 690, 600, "Bidirectional phase correction " + TPM.bidi.toFixed(1) + " px" + (Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "  ✓" : "  (the comb: line it up)"), TPM.bidi, -6, 6, v => { TPM.bidi = v; }, { step: 0.1, key: "bidi" }); }
   else if (!TPM.epi){
