@@ -12864,7 +12864,8 @@ function lspDraw(P, g){
   const W = P.W;
   g.fillStyle = tpmC("#f6ecff"); g.font = "700 36px system-ui, sans-serif"; g.fillText("🩸 Laser speckle imaging", 40, 74);
   ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 560 + i * 82, 30, 76, 64, TPM_MODES[k].label, () => { tpmSetInst("bench"); tpmSetMode(k); }, { key: "mode" + k, size: 28 }));
-  vrpBtn(P, g, 560 + 4 * 82, 30, 110, 64, "Speckle", () => {}, { on: true, key: "modelsp", size: 24 });
+  vrpBtn(P, g, 560 + 4 * 82, 30, 58, 64, "Speckle", () => {}, { on: true, key: "modelsp", size: 16 });
+  vrpBtn(P, g, 950, 30, 50, 64, "IOS", () => tpmSetInst("ios"), { key: "modeios", size: 19 });
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
   if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
@@ -13018,6 +13019,530 @@ function lspTabDls(P, g, X, Y, W){
   y += 22 + D.res.length * 30;
   tpmLines(g, "Why it matters: LSCI reads τc from K assuming n = 1 and no static light. Where the regime is n = 0.5 (parenchyma) or 2 (large vessels), or static light is present, that τc is off -- Postnov et al. report errors of up to 200 % for an occluded artery.", X, y + 14, W, 21, "#e9d5ff", 4);
 }
+/* ── INTRINSIC OPTICAL SIGNAL (IOS) IMAGING: the cortex under green and red light, a visual stimulus, haemoglobin and
+   oxygen use (2026-12-12) ───────────────────────────────────────────────────────────────────────────────────────────
+   Søren: "I would also like to have Intrinsic optical signal to look at vasculature" -- then: "a separate IOS button. We
+   should of course use visual stimulus, because we are in the visual cortex. Any stimulation should provide a blood flow
+   response, so like all other techniques that should be reflected in the IOS. Sure, do oxygen consumption. We already have
+   hypoxic pockets, make sure that anything you do is consistent with what we have produced previously."
+
+   NOTHING IS PAINTED ON. As for the scanners (section 45), every pixel is computed from the blood-flow model (section 30):
+   each vessel piece under the camera, with its radius in the flow (so every dilation -- this stimulus, the stimulator,
+   recorded activity, Ca²⁺ waves, CSD, sleep, a clot, blood pressure -- counts), its tube haematocrit and its oxygen
+   saturation carried along the flow. The tissue PO2 and the hypoxic pockets are the same model's.
+
+   THE LIGHT (sources):
+   · Green 530 nm (near-isosbestic: oxy- and deoxyhaemoglobin absorb about equally, so it reports blood volume, HbT) and
+     red 630 nm (mostly deoxyhaemoglobin), strobed one per camera frame, as in Ma et al. 2016 Phil Trans R Soc B 371:
+     20150360 (490/530/630 nm LEDs strobed on the camera's exposure signal).
+   · Molar extinction coefficients of HbO2 and Hb (cm⁻¹/M, per tetramer): Prahl, omlc.org/spectra/hemoglobin (530 nm:
+     39956.8 / 39036.4; 630 nm: 610 / 5148.8); blood with 150 g/L haemoglobin at haematocrit 0.45 (MW 64,500):
+     μa = 2.303 · ε · 150 / 64500 cm⁻¹, scaled here by the piece's own haematocrit.
+   · Modified Beer–Lambert law, ΔOD = Δμa · X: X the light's path in tissue -- for rodent cortex ~0.3–1 mm at 540–580 nm
+     and 3–7 mm near 680 nm (Ma et al. 2016, from Monte Carlo); "two wavelengths are the minimum" to solve for ΔHbO and
+     ΔHbR. Mean sampling depth ~0.45–0.6 mm at 560–610 nm (Dunn et al. 2005 NeuroImage 27:279).
+   · Oxygen use from flow and haemoglobin (Dunn et al. 2005, eq. 2): 1 + rCMRO2 = (1 + rCBF)(1 + cr ΔHbR/HbR0)/(1 + ct ΔHbT/HbT0),
+     cr = ct = 1, HbO0 60 µM and HbR0 40 µM assumed there. Measured ratio ΔCBF/ΔCMRO2 1.5–2 at the peak, 2.5–4.5 at the
+     plateau (rat forepaw and whisker).
+   MODEL ASSUMPTIONS (not from those papers): the detected light reaches depth d with weight exp(−d/δ), δ 300 µm at 530 nm
+   and 600 µm at 630 nm; the light's path in tissue (the forward model's X) 0.5 mm at 530 and 3 mm at 630 nm, and a vessel
+   at depth d absorbs over its blood thickness × X/δ × exp(−d/δ); light scattered from deeper is blurred (σ ≈ ½ the depth);
+   outside the dataset the cortex is taken as the dataset's average capillary bed (no vessels drawn), equally active.
+   THE STIMULUS: drifting gratings on a screen in front of the mouse, a block design (10 s on / 20 s off after 10 s of
+   rest, as section 45), dilating arterioles and capillaries with section 22's realistic gains through three 0.6 s lags,
+   either everywhere in this patch of V1 (full screen) or in a spot (a small patch of the screen, retinotopy). OXYGEN USE
+   rises with it (STK O2 use, shared with section 45): by 9 % at full drive, a little ahead of the flow -- which gives the
+   model a flow/oxygen-use ratio of ~1.5–2.3 (checked on the real network, 2026-12-12), inside Dunn et al.'s 1.5–4.5. Raised use extracts more oxygen from the blood
+   (STK_KX) and the tissue uses more (the PO2 grid), so the hypoxic pockets deepen a little during the stimulus.
+   NOT IN THE MODEL: the oxygen follows the flow at once (no transit), so there is no "initial dip"; no light scattering
+   change (the fast ~0.01 % signal). */
+const IOS_EPS = { g: { nm: 530, o: 39956.8, r: 39036.4 }, r: { nm: 630, o: 610, r: 5148.8 } };
+const IOS_HB = 150 / 0.45 / 64500;                    // M of haemoglobin (tetramer) in blood per unit haematocrit
+const IOS_O2GAIN = 0.09;
+const IOS = { fov: 2200, R: 160, fps: 30, T: 20, led: "both", power: 1, bin: 1, Xf: { g: 500, r: 3000 }, dep: { g: 300, r: 600 },
+  X: { g: 0.5, r: 3.0 }, pulse: true, vaso: true, breath: true, stim: true, area: "all", onS: 10, offS: 20, warm: 10,
+  t: 0, env: [0, 0, 0], u: 0, dil: null, w: null, wFor: "", o2: 0, _ld: 0, c: null, view: "g", info: "", k: 0, due: 0,
+  geo: null, map: null, mapFor: null, base: { g: null, r: null }, cur: { g: null, r: null }, sm: { g: null, r: null }, blk: null,
+  hist: [], uHist: [], tr: [], roi: null, cr: 1, ct: 1, b0: "model", rest: null, msg: "", starting: false, cv: null };
+const IOS_PARTS = [
+  ["ring", "LED ring", "Green (530 nm) and red (630 nm) LEDs round the lens, each behind a narrow band-pass filter, flashed in turn: one colour per camera frame (Ma et al. 2016). No laser, no scanning: the whole window is lit and every frame is a picture."],
+  ["g", "Green 530 nm", "Oxy- and deoxyhaemoglobin absorb green about equally (530 nm is near an isosbestic point), so green reports how much blood is there (HbT). Blood absorbs it very strongly: vessels are dark, and the light does not get deep -- mostly the top ~0.3 mm."],
+  ["r", "Red 630 nm", "Deoxyhaemoglobin absorbs red ~8× more than oxyhaemoglobin, so red reports deoxygenation (HbR). Absorbed far less than green: the light goes deeper and further sideways -- veins look darker than arteries, and the picture is blurrier."],
+  ["window", "Cranial window", "Glass over the cortex, sealed with dental cement. Intrinsic signals are small (tenths of a %), so the glass must be clean and the brain still."],
+  ["lens", "Macro lens", "A low-magnification lens with a long working distance: the whole window, millimetres across, on the camera. Here the field is set in the Rig tab."],
+  ["camera", "Camera", "A scientific camera, 12 bit. The intrinsic signal is a change of reflected light of ~0.1–1 %, below the shot noise of one pixel in one frame -- it is found by averaging pixels, frames and repeated stimuli."],
+  ["screen", "Visual stimulus", "A screen in front of the mouse: drifting gratings, on for 10 s, off for 20 s. The visual cortex under the window becomes active, its arterioles and capillaries dilate, more blood flows in -- and the blood leaving is redder (more oxygenated)."],
+  ["pc", "PC: ΔR/R → haemoglobin", "Each colour's change ΔR/R against rest → optical density ΔOD = −ln(1 + ΔR/R) → with the modified Beer–Lambert law and two colours, the changes in oxy-, deoxy- and total haemoglobin."]
+];
+function iosSig(){ return [IOS.fov, IOS.led, TPM.laserOn, TPM.live, IOS.u, IOS.stim].join("|"); }
+function iosFov(){ return IOS.fov; }
+function iosActive(){ return !!(TPM.on && TPM.inst === "ios" && IOS.dil); }
+/* oxygen use above rest from a visual stimulus (IOS, and the scanners' stimulus of section 45): a factor on the blood's
+   oxygen extraction and on the tissue's consumption (section 30) */
+function stimO2(){
+  let m = 0;
+  try { if (iosActive()) m = Math.max(m, IOS.o2); } catch (e){}
+  try { if (IMG.on && IMG.env) m = Math.max(m, IOS_O2GAIN * IMG.env[1] * (IMG.area === "all" ? 1 : 0.35)); } catch (e){}
+  return 1 + m;
+}
+/* the stimulus: a dilation per chain, as section 45's, around the field's centre (spot) or everywhere (full screen) */
+function iosDilation(){
+  const N = STK.net; if (!N) return;
+  if (!IOS.dil || IOS.dil.length !== N.nc) IOS.dil = new Float32Array(N.nc);
+  const c0 = tpmFocus(250), key = IOS.area + (IOS.area === "all" ? "" : [c0.x, c0.y, c0.z].map(Math.round).join(","));
+  if (!IOS.w || IOS.wFor !== key){
+    const w = new Float32Array(N.nc), all = IOS.area === "all";
+    for (let c = 0; c < N.nc; c++){
+      const nm = N.CL[N.ccls[c]]; if (IMG_GAIN[nm] == null) continue;
+      let d = Infinity;
+      if (!all) for (let k = N.off[c]; k < N.off[c+1]; k += 2){ const i = N.cp[k]; d = Math.min(d, Math.hypot(N.pos[i*3] - c0.x, N.pos[i*3+1] - c0.y, N.pos[i*3+2] - c0.z)); }
+      const Rr = nm === "pa" || nm === "part" || nm === "act" ? 450 : 200;
+      w[c] = IMG_GAIN[nm] * (all ? 1 : Math.exp(-((d / Rr) ** 2)));
+    }
+    IOS.w = w; IOS.wFor = key;
+  }
+  const a = IOS.env[2]; for (let c = 0; c < N.nc; c++) IOS.dil[c] = IOS.w[c] * a;
+  IOS.o2 = IOS_O2GAIN * IOS.env[1] * (IOS.area === "all" ? 1 : 0.35);
+}
+/* ── THE MAP: what each pixel sees, from the flow model, per colour and per vessel kind ── */
+function iosGeo(){
+  const S = imgSegs(); if (!S) return null;
+  const B = tpmBasis(), c0 = tpmFocus(0), F = IOS.fov, R = IOS.R;
+  const key = [S.m, F, R, c0.x.toFixed(0), c0.y.toFixed(0), c0.z.toFixed(0)].join("|");
+  if (IOS.geo && IOS.geo.key === key) return IOS.geo;
+  const pix = new Int32Array(S.m), dep = new Float32Array(S.m), p = new THREE.Vector3();
+  for (let s = 0; s < S.m; s++){
+    p.set(S.X[s*3], S.X[s*3+1], S.X[s*3+2]).sub(c0);
+    const u = Math.floor((p.dot(B.e1) / F + 0.5) * R), v = Math.floor((p.dot(B.e2) / F + 0.5) * R);
+    pix[s] = u >= 0 && v >= 0 && u < R && v < R ? v * R + u : -1; dep[s] = Math.max(0, p.dot(B.n));
+  }
+  /* the dataset's footprint: pixels whose point on the brain's surface lies over the data */
+  const ins = new Uint8Array(R * R); let nIn = 0;
+  for (let v = 0; v < R; v++) for (let u = 0; u < R; u++){
+    const q = c0.clone().addScaledVector(B.e1, ((u + 0.5) / R - 0.5) * F).addScaledVector(B.e2, ((v + 0.5) / R - 0.5) * F);
+    if (q.x >= S.mn[0] && q.x <= S.mx[0] && q.z >= S.mn[2] && q.z <= S.mx[2]){ ins[v * R + u] = 1; nIn++; }
+  }
+  IOS.geo = { key, pix, dep, ins, nIn, R, F };
+  IOS.base = { g: null, r: null }; IOS.sm = { g: null, r: null }; IOS.blk = null; IOS.rest = null; IOS.hist = [];
+  return IOS.geo;
+}
+function iosBlur(a, R, sp){                                 // three box passes ≈ a Gaussian of σ = sp pixels
+  if (sp < 0.5) return a;
+  const r = Math.max(1, Math.round(Math.sqrt(12 * sp * sp / 3 + 1) / 2)), t = new Float32Array(a.length);
+  for (let pass = 0; pass < 3; pass++){
+    for (let y = 0; y < R; y++){ let s = 0; for (let x = -r; x <= r; x++) s += a[y * R + Math.min(R - 1, Math.max(0, x))];
+      for (let x = 0; x < R; x++){ t[y * R + x] = s / (2 * r + 1); s += a[y * R + Math.min(R - 1, x + r + 1)] - a[y * R + Math.max(0, x - r)]; } }
+    for (let x = 0; x < R; x++){ let s = 0; for (let y = -r; y <= r; y++) s += t[Math.min(R - 1, Math.max(0, y)) * R + x];
+      for (let y = 0; y < R; y++){ a[y * R + x] = s / (2 * r + 1); s += t[Math.min(R - 1, y + r + 1) * R + x] - t[Math.max(0, y - r) * R + x]; } }
+  }
+  return a;
+}
+const IOS_SLAB = [[0, 60, 0], [60, 200, 65], [200, 450, 160], [450, 1e9, 320]];       // depth bands (µm) and their blur σ (µm): MODEL
+function iosMap(){
+  const N = STK.net, S = imgSegs(), G = iosGeo(); if (!N || !S || !G || !STK.Q || !STK.Si) return null;
+  if (IOS.map && IOS.mapFor === STK.Q && IOS.map.key === G.key) return IOS.map;
+  const R = G.R, NP = R * R, A = (G.F / R) ** 2, umPx = G.F / R;
+  const Fc = STK.F && STK.F.length === N.nc ? STK.F : null, H = STK.H, Q = STK.Q, Si = STK.Si, So = STK.So, Sstag = stkS(20);
+  const od = {}; for (const l of ["g", "r"]){ od[l] = []; for (let k = 0; k < 3; k++){ od[l][k] = IOS_SLAB.map(() => new Float32Array(NP)); } }
+  let tO = 0, tR = 0, vIn = 0;
+  for (let s = 0; s < S.m; s++){
+    const i = G.pix[s]; if (i < 0) continue;
+    const c = S.C[s], f = Fc ? Fc[c] : 1, V = S.V[s] * f * f, r = S.R[s] * f, d = G.dep[s];
+    let so = !isNaN(Si[c]) && !isNaN(So[c]) ? Si[c] + (So[c] - Si[c]) * S.F[s] : Sstag;
+    if (!(Math.abs(Q[c]) > 1)) so = Sstag;
+    const ht = H ? stkHT(H[c], 2 * r) : 0.3, t = V / A, kd = N.kind[c];
+    if (G.ins[i] && d < 300){ tO += V * ht * so; tR += V * ht * (1 - so); }
+    let sl = 0; while (sl < IOS_SLAB.length - 1 && d >= IOS_SLAB[sl][1]) sl++;
+    for (const l of ["g", "r"]){
+      const e = IOS_EPS[l], mu = 2.303 * (so * e.o + (1 - so) * e.r) * IOS_HB * ht * 1e-4;   // per µm
+      od[l][kd][sl][i] += mu * t * (IOS.Xf[l] / IOS.dep[l]) * Math.exp(-d / IOS.dep[l]);
+    }
+  }
+  vIn = G.nIn * A * 300;
+  const out = { key: G.key, g: [], r: [] };
+  for (const l of ["g", "r"]) for (let k = 0; k < 3; k++){
+    const sum = new Float32Array(NP);
+    IOS_SLAB.forEach((sb, j) => { const a = od[l][k][j]; iosBlur(a, R, sb[2] / umPx); for (let i = 0; i < NP; i++) sum[i] += a[i]; });
+    /* outside the data: the dataset's average capillary bed (kind 0), no large vessels */
+    if (k === 0 && G.nIn){ let m = 0; for (let i = 0; i < NP; i++) if (G.ins[i]) m += sum[i]; m /= G.nIn; for (let i = 0; i < NP; i++) if (!G.ins[i]) sum[i] = m; }
+    out[l][k] = sum;
+  }
+  /* the truth, for the haemoglobin and oxygen tabs: tissue haemoglobin (µM, tetramer) in the top 300 µm under the data in
+     the field; the inflow (as stkReport); the tissue's oxygen use -- section 30's grid, (0.45 + 0.55·activity)·P/(P + 1)
+     per voxel, times the stimulus's rise (stimO2) -- and its hypoxic share below the pockets' threshold */
+  out.hbo = vIn ? 1e6 * IOS_HB * tO / vIn : NaN; out.hbr = vIn ? 1e6 * IOS_HB * tR / vIn : NaN;
+  let inf = 0; for (let c = 0; c < N.nc; c++) for (const [j, sg] of [[N.ja[c], 1], [N.jb[c], -1]]) if (!isNaN(N.bcP[j]) && !N.bcVen[j]) inf += sg * Q[c];
+  out.cbf = inf; out.ext = NaN; out.hyp = NaN;
+  const g = STK.grid;
+  if (g && g.ok){ let n = 0, lo = 0, use = 0; for (let v = 0; v < g.n; v++) if (g.valid[v]){ n++; const P = g.Pd[v]; if (P < (STK.hypThr || 10)) lo++; use += (0.45 + 0.55 * g.act[v]) * P / (P + 1); }
+    out.hyp = n ? lo / n : NaN; out.ext = n ? use / n * stimO2() : NaN; }
+  IOS.map = out; IOS.mapFor = STK.Q;
+  return out;
+}
+/* ── ONE CAMERA FRAME: one LED, the light through the blood, shot noise ── */
+function iosGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function iosMod(t){
+  /* heartbeat, vasomotion and breathing on the blood VOLUME of arterioles / capillaries / venules: twice section 22's
+     realistic radius swings (pulse 2 / 0.6 / 0.3 %, vasomotion 3 / 0.4 / 0.2 % at ~0.1 Hz, breathing +0.1 / −0.1 / −0.5 %),
+     the heartbeat later downstream (section 30's delays) */
+  const Pr = NV_PRESET.real, hr = Pr.hr, out = [1, 1, 1], kn = [["mid", 0.12], ["pial_art", 0], ["ven", 0.22]];
+  for (let k = 0; k < 3; k++){
+    let m = 1; const [cl, dl] = kn[k];
+    if (IOS.pulse) m += 2 * (k === 1 ? 0.02 : k === 0 ? 0.006 : 0.003) * Math.sin(2 * Math.PI * (hr * t - dl));
+    if (IOS.vaso) m += 2 * (k === 1 ? 0.03 : k === 0 ? 0.004 : 0.002) * Math.sin(2 * Math.PI * Pr.vf * t + k);
+    if (IOS.breath) m += 2 * [-0.001, 0.001, -0.005][k] * Math.sin(2 * Math.PI * Pr.rr * t);
+    out[k] = m;
+  }
+  return out;
+}
+function iosLeds(){ return IOS.led === "both" ? ["g", "r"] : [IOS.led]; }
+function iosFrame1(){
+  const M = iosMap(); if (!M) return null;
+  const R = IOS.R, NP = R * R, L = iosLeds(), l = L[IOS.k % L.length], t = IOS.t, Tm = Math.min(IOS.T, 1000 / IOS.fps) / 1000;
+  const mods = [0, 1, 2, 3, 4].map(j => iosMod(t + (j / 4 - 0.5) * Tm)), m = [0, 1, 2].map(k => mods.reduce((s, q) => s + q[k], 0) / 5);
+  /* electrons at a vessel-free pixel: ~60 % of a 10,000 e⁻ well at 20 ms and power 1 (green), red reflects more */
+  const e0 = (l === "g" ? 5000 : 7000) * IOS.power * Tm / 0.02, out = new Float32Array(NP);
+  const odA = M[l][1], odC = M[l][0], odV = M[l][2];
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    const i = y * R + x, rx = (x + 0.5) / R - 0.5, ry = (y + 0.5) / R - 0.5, il = Math.exp(-(rx * rx + ry * ry) / (2 * 0.5 * 0.5));
+    let e = e0 * il * Math.exp(-(odA[i] * m[1] + odC[i] * m[0] + odV[i] * m[2]));
+    e += Math.sqrt(Math.max(0, e)) * iosGauss() + 8 * iosGauss();
+    out[i] = Math.max(0, Math.min(4095, e / 10000 * 4095));
+  }
+  /* binning: the average of b × b pixels (less noise, less detail) */
+  if (IOS.bin > 1){ const b = IOS.bin; for (let y = 0; y < R; y += b) for (let x = 0; x < R; x += b){ let s = 0, n = 0;
+    for (let yy = y; yy < Math.min(R, y + b); yy++) for (let xx = x; xx < Math.min(R, x + b); xx++){ s += out[yy * R + xx]; n++; }
+    s /= n; for (let yy = y; yy < Math.min(R, y + b); yy++) for (let xx = x; xx < Math.min(R, x + b); xx++) out[yy * R + xx] = s; } }
+  IOS.k++;
+  return { l, raw: out, t };
+}
+/* rest: the last 4 s of the warm-up and of every rest period (section 45's rule) */
+function iosRest(){ const per = IOS.onS + IOS.offS; return IOS.t > IOS.warm - 4 && (IOS.t <= IOS.warm || !IOS.stim || ((IOS.t - IOS.warm) % per) > per - 4); }
+function iosTb(){ return IOS.stim && IOS.t > IOS.warm ? (IOS.t - IOS.warm) % (IOS.onS + IOS.offS) : null; }
+/* ΔR/R → ΔHbO, ΔHbR (µM) with the modified Beer–Lambert law and the ASSUMED path lengths IOS.X (mm) */
+function iosMbll(dg, dr){
+  const ag = -Math.log(1 + dg) / (IOS.X.g * 0.1), ar = -Math.log(1 + dr) / (IOS.X.r * 0.1);     // Δμa, cm⁻¹
+  const g = IOS_EPS.g, r = IOS_EPS.r, det = 2.303 * 2.303 * (g.o * r.r - g.r * r.o);
+  const o = 2.303 * (ag * r.r - ar * g.r) / det, d = 2.303 * (ar * g.o - ag * r.o) / det;
+  return [o * 1e6, d * 1e6, (o + d) * 1e6];
+}
+function iosRoiMean(a){
+  const G = IOS.geo, R = IOS.R; if (!G) return NaN; let s = 0, n = 0;
+  if (IOS.roi){ const cx = IOS.roi.u * R, cy = IOS.roi.v * R, rp = Math.max(2, IOS.roi.r * R);
+    for (let y = Math.max(0, Math.floor(cy - rp)); y <= Math.min(R - 1, Math.ceil(cy + rp)); y++) for (let x = Math.max(0, Math.floor(cx - rp)); x <= Math.min(R - 1, Math.ceil(cx + rp)); x++)
+      if ((x - cx) ** 2 + (y - cy) ** 2 <= rp * rp){ s += a[y * R + x]; n++; } }
+  else for (let i = 0; i < a.length; i += 3) if (G.ins[i]){ s += a[i]; n++; }
+  return n ? s / n : NaN;
+}
+function iosTake(fr){
+  const l = fr.l, R = IOS.R, NP = R * R, rest = iosRest(), tb = iosTb(), M = IOS.map;
+  IOS.cur[l] = fr;
+  if (!IOS.base[l]) IOS.base[l] = Float32Array.from(fr.raw);
+  else if (rest){ const a = 0.08, B = IOS.base[l]; for (let i = 0; i < NP; i++) B[i] += a * (fr.raw[i] - B[i]); }
+  const B = IOS.base[l], d = new Float32Array(NP); for (let i = 0; i < NP; i++) d[i] = B[i] > 1 ? fr.raw[i] / B[i] - 1 : 0;
+  /* the picture of the change: smoothed over ~1 s of frames */
+  if (!IOS.sm[l]) IOS.sm[l] = Float32Array.from(d); else { const a = Math.min(1, 2 / (IOS.fps / iosLeds().length)), S = IOS.sm[l]; for (let i = 0; i < NP; i++) S[i] += a * (d[i] - S[i]); }
+  /* the block averages: mean during the stimulus (3–10 s) against the late rest (last 8 s) */
+  if (tb != null){ if (!IOS.blk) IOS.blk = { g: { on: new Float64Array(NP), off: new Float64Array(NP), nOn: 0, nOff: 0 }, r: { on: new Float64Array(NP), off: new Float64Array(NP), nOn: 0, nOff: 0 } };
+    const bk = IOS.blk[l], per = IOS.onS + IOS.offS;
+    if (tb > 3 && tb < IOS.onS){ for (let i = 0; i < NP; i++) bk.on[i] += d[i]; bk.nOn++; }
+    else if (tb > per - 8){ for (let i = 0; i < NP; i++) bk.off[i] += d[i]; bk.nOff++; } }
+  /* the time course (field over the data, or the ROI), with both colours' latest value */
+  const v = iosRoiMean(d), last = IOS.hist.length ? IOS.hist[IOS.hist.length - 1] : null;
+  const e = { t: IOS.t, tb, u: IOS.u, g: l === "g" ? v : last ? last.g : 0, r: l === "r" ? v : last ? last.r : 0 };
+  if (M){ if (!IOS.rest && rest && IOS.t > 3 && isFinite(M.ext)) IOS.rest = { hbo: M.hbo, hbr: M.hbr, ext: M.ext, cbf: M.cbf, hyp: M.hyp };
+    if (IOS.rest && rest){ const a = 0.02; IOS.rest.hbo += a * (M.hbo - IOS.rest.hbo); IOS.rest.hbr += a * (M.hbr - IOS.rest.hbr); if (isFinite(M.ext)) IOS.rest.ext += a * (M.ext - IOS.rest.ext); IOS.rest.cbf += a * (M.cbf - IOS.rest.cbf); if (isFinite(M.hyp)) IOS.rest.hyp = isFinite(IOS.rest.hyp) ? IOS.rest.hyp + a * (M.hyp - IOS.rest.hyp) : M.hyp; }
+    if (IOS.rest){ e.tO = M.hbo - IOS.rest.hbo; e.tR = M.hbr - IOS.rest.hbr; e.cbf = M.cbf / IOS.rest.cbf - 1; e.cmT = IOS.rest.ext > 0 && isFinite(M.ext) ? M.ext / IOS.rest.ext - 1 : null; e.hyp = M.hyp; } }
+  const hb = iosMbll(e.g, e.r); e.o = hb[0]; e.d = hb[1]; e.T = hb[2];
+  if (e.cbf != null){ const b = iosB0(), cm = (1 + e.cbf) * (1 + IOS.cr * e.d / b.r) / (1 + IOS.ct * e.T / (b.o + b.r)) - 1; e.cmE = cm; }
+  IOS.hist.push(e); if (IOS.hist.length > 6000) IOS.hist.shift();
+}
+function iosB0(){ return IOS.b0 === "dunn" || !IOS.rest ? { o: 60, r: 40 } : { o: IOS.rest.hbo, r: IOS.rest.hbr }; }
+/* ── THE STIMULUS, every frame in brain time ── */
+function iosStim(sdt){
+  if (!STK.on || !STK.net) return;
+  const per = IOS.onS + IOS.offS, tb = IOS.t - IOS.warm, u = IOS.stim && tb > 0 && (tb % per) < IOS.onS ? 1 : 0;
+  if (u !== IOS.u){ if (u) IOS.uHist.push({ t0: IOS.t, t1: IOS.t + IOS.onS }); IOS.u = u; IOS.uHist = IOS.uHist.filter(x => x.t1 > IOS.t - 200); TPM.built = ""; }
+  if (sdt > 0){ const st = Math.max(1, Math.ceil(sdt / 0.05)), dd = sdt / st;
+    for (let i = 0; i < st; i++){ const a = 1 - Math.exp(-dd / 0.6); IOS.env[0] += (IOS.u - IOS.env[0]) * a; IOS.env[1] += (IOS.env[0] - IOS.env[1]) * a; IOS.env[2] += (IOS.env[1] - IOS.env[2]) * a; } }
+  const now = IOS.env[2] + IOS.env[1];
+  if (!IOS.dil || Math.abs(now - IOS._ld) > 0.01){ IOS._ld = now; iosDilation(); STK.dirty = true; }
+}
+async function iosStart(){
+  if (IOS.starting) return; IOS.starting = true;
+  try {
+    if (!DSX.flowNet){ IOS.msg = "IOS needs the blood-flow network (MICrONS only)."; return; }
+    if (!STK.on){ IOS.msg = "Starting the blood-flow model…"; await setStroke(true, { quiet: true, rbc: false }); }
+    if (!STK.on){ IOS.msg = "The blood-flow model did not start."; return; }
+    IOS.msg = ""; IOS.t = 0; IOS.env = [0, 0, 0]; IOS.u = 0; IOS.w = null; IOS._ld = -1; IOS.hist = []; IOS.uHist = []; IOS.blk = null; IOS.rest = null;
+    IOS.base = { g: null, r: null }; IOS.sm = { g: null, r: null };
+    iosDilation(); STK.dirty = true; simRecommend("img");
+  } finally { IOS.starting = false; }
+}
+function iosStop(){ if (IOS.dil){ IOS.dil = null; IOS.o2 = 0; if (STK.on) STK.dirty = true; } }
+/* ── THE FRAME LOOP (from tpmFrame) ── */
+function iosFrame(dt, k){
+  if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.visible = false;
+  try { if (TPM.rigAnim && TPM.rigAnim.ios) iosRigAnim(dt * (k || 0), TPM.rigAnim); } catch (e){}
+  if (!(TPM.laserOn && TPM.live) || !k) return;
+  if (!STK.on || !STK.net || !IOS.dil){ iosStart(); return; }
+  const sdt = dt * k; iosStim(sdt);
+  if (!STK.Q || !STK.Si){ IOS.msg = "Solving the blood flow…"; return; }
+  if (!iosMap()){ IOS.msg = "Waiting for the flow model."; return; }
+  IOS.msg = "";
+  IOS.due = (IOS.due || 0) + sdt * IOS.fps; const t0 = performance.now(); let made = 0;
+  while (IOS.due >= 1 && performance.now() - t0 < 10){ IOS.due -= 1; const fr = iosFrame1(); if (!fr) break; iosTake(fr); IOS.t += 1 / IOS.fps; made++; }
+  if (IOS.due > 3) IOS.due = 3;
+  if (made){ iosPaint(); TPM.dirty = true; TPM.newFrame = true;
+    try { const A = TPM.rigAnim; if (A && A.sensor && IOS.cv){ A.sensor.material.map.image = IOS.cv; A.sensor.material.map.needsUpdate = true; } } catch (e){} }
+}
+/* ── PAINT ── */
+function iosPaint(){
+  const R = IOS.R, cv = IOS.cv || (IOS.cv = document.createElement("canvas")); cv.width = cv.height = R;
+  const g = cv.getContext("2d"), im = g.createImageData(R, R), D = im.data, v = IOS.view, G = IOS.geo;
+  const put = (i, c) => { D[i * 4] = c[0]; D[i * 4 + 1] = c[1]; D[i * 4 + 2] = c[2]; D[i * 4 + 3] = 255; };
+  const div = (x, s) => { const t = Math.max(-1, Math.min(1, x / s)); return t >= 0 ? [255, 255 - 200 * t, 255 - 230 * t] : [255 + 230 * t, 255 + 170 * t, 255]; };   // white → red (+) / blue (−)
+  if (v === "g" || v === "r"){
+    const fr = IOS.cur[v]; if (!fr) { g.fillStyle = "#000"; g.fillRect(0, 0, R, R); return; }
+    const a = fr.raw, lo = lspPct(a, 0.01), hi = lspPct(a, 0.995);
+    for (let i = 0; i < R * R; i++){ const u = Math.max(0, Math.min(1, (a[i] - lo) / Math.max(1, hi - lo))) * 255; put(i, v === "g" ? [u * 0.55, u, u * 0.5] : [u, u * 0.45, u * 0.4]); }
+  } else {
+    /* changes: the block average once a block is done, else the last ~1 s */
+    const chg = l => { const bk = IOS.blk && IOS.blk[l]; if (bk && bk.nOn > 5 && bk.nOff > 5){ const o = new Float32Array(R * R); for (let i = 0; i < R * R; i++) o[i] = bk.on[i] / bk.nOn - bk.off[i] / bk.nOff; return o; } return IOS.sm[l]; };
+    const dg = chg("g"), dr = chg("r");
+    if (v === "dg" || v === "dr"){ const a = v === "dg" ? dg : dr; if (!a) return; const s = Math.max(1e-4, lspPct(Float32Array.from(a, Math.abs), 0.98));
+      for (let i = 0; i < R * R; i++) put(i, div(a[i], s)); IOS.scale = s; }
+    else { if (!dg || !dr) return; const k = v === "o" ? 0 : v === "d" ? 1 : 2, o = new Float32Array(R * R);
+      for (let i = 0; i < R * R; i++) o[i] = iosMbll(dg[i], dr[i])[k];
+      const s = Math.max(1e-3, lspPct(Float32Array.from(o, Math.abs), 0.98)); for (let i = 0; i < R * R; i++) put(i, div(o[i], s)); IOS.scale = s; }
+  }
+  g.putImageData(im, 0, 0);
+  /* where the data end: beyond, the cortex is the dataset's average capillary bed (MODEL) */
+  if (G && G.nIn < R * R){ g.strokeStyle = "rgba(255,216,74,0.8)"; g.setLineDash([3, 3]); g.lineWidth = 1;
+    let x0 = R, y0 = R, x1 = 0, y1 = 0; for (let i = 0; i < R * R; i++) if (G.ins[i]){ const x = i % R, y = (i / R) | 0; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    if (x1 >= x0) g.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0); g.setLineDash([]); }
+}
+/* ── THE 3D RIG: lens and camera over the window, a ring of LEDs, the stimulus screen ── */
+function iosRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { ios: true };
+  const mat = (c, op, e, mt) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: mt != null ? mt : 0.2, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
+  const WD = 34, yW = -WD, live = TPM.laserOn && TPM.live;
+  const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
+  const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm, yG = yW + 0.21, Ra = (WIN_OPEN - 60) / mm;
+  /* macro lens, tube and camera on one axis */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 14 * mm, 50 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 25, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 1.5 * mm, 40), mat(0xbfe3ff, 0.45, 0x0b1a24)), 0, 1, 0);
+  tag("Macro lens · field " + (IOS.fov / 1000).toFixed(1) + " mm · WD 34 mm", [-16, 25], -1);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 60 * mm, 40, 1, true), mat(0x30363d, 1)), 0, 80, 0);
+  { const cam = new THREE.Mesh(new THREE.BoxGeometry(32 * mm, 32 * mm, 32 * mm), mat(0x0f766e, 1, 0, 0.4)); add(cam, 0, 126, 0);
+    const cv = IOS.cv || (() => { const c = document.createElement("canvas"); c.width = c.height = 8; return c; })(), tex = new THREE.CanvasTexture(cv);
+    const sen = new THREE.Mesh(new THREE.PlaneGeometry(12 * mm, 12 * mm), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })); sen.rotation.x = Math.PI / 2; add(sen, 0, 109.6, 0); A.sensor = sen;
+    tag("Camera · 12 bit · " + IOS.fps + " fps, " + iosLeds().length + " colour" + (iosLeds().length > 1 ? "s in turn" : ""), [16, 126], 1);
+    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 142 * mm, 0), new THREE.Vector3(0, 170 * mm, 0), new THREE.Vector3(80 * mm, 200 * mm, 0), new THREE.Vector3(160 * mm, 150 * mm, 0)], false, "centripetal");
+    grp.add(new THREE.Mesh(new THREE.TubeGeometry(cab, 48, 2.5 * mm, 8), mat(0x111111, 1))); }
+  { const pc = new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x1f2937, 1)); add(pc, 180, 130, 0); tag("PC: ΔR/R → ΔHbO, ΔHbR, ΔHbT", [210, 130], 1, 6000); }
+  /* the LED ring round the lens's front: green and red, each behind a filter */
+  { const ring = new THREE.Mesh(new THREE.TorusGeometry(20 * mm, 3 * mm, 12, 48), mat(0x2d333b, 1, 0, 0.6)); ring.rotation.x = Math.PI / 2; add(ring, 0, 3, 0);
+    A.leds = [];
+    for (let i = 0; i < 12; i++){ const a = i / 12 * Math.PI * 2, col = i % 2 ? "r" : "g";
+      const led = new THREE.Mesh(new THREE.SphereGeometry(2.2 * mm, 12, 8), new THREE.MeshStandardMaterial({ color: col === "g" ? 0x1f7a3a : 0x7a1f1f, emissive: 0x000000 }));
+      add(led, 20 * Math.cos(a), 0.5, 20 * Math.sin(a)); led.userData.col = col; A.leds.push(led); }
+    tag("LED ring: 530 nm (green) · 630 nm (red), band-pass filtered", [20, 3], 1); }
+  /* the light onto the window, in the colour of the LED that is on */
+  if (live){ const P = [], I = [], N = 48;
+    for (let i = 0; i <= N; i++){ const t = i / N * Math.PI * 2; P.push(20 * Math.cos(t) * mm, 0, 20 * Math.sin(t) * mm, (wx + Ra * Math.cos(t)) * mm, (yG + 0.01) * mm, (wz + Ra * Math.sin(t)) * mm); }
+    for (let i = 0; i < N; i++){ const k = 2 * i; I.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+    const bg = new THREE.BufferGeometry(); bg.setAttribute("position", new THREE.Float32BufferAttribute(P, 3)); bg.setIndex(I);
+    const cone = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: 0x30c050, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending })); grp.add(cone); A.cone = cone;
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(Ra * mm, 64), new THREE.MeshBasicMaterial({ color: 0x30c050, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    spot.rotation.x = -Math.PI / 2; add(spot, wx, yG + 0.02, wz); A.spot = spot; }
+  tag("Cranial window (glass + dental cement)", [wx - 6, yG + 2, wz], -1);
+  /* the screen with the drifting gratings, in front of the mouse (schematic place) */
+  { const cv = document.createElement("canvas"); cv.width = 256; cv.height = 160; const tex = new THREE.CanvasTexture(cv);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(160 * mm, 100 * mm), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(168 * mm, 108 * mm, 6 * mm), mat(0x111418, 1));
+    const sg = new THREE.Group(); sg.add(frame); scr.position.z = 3.2 * mm; sg.add(scr); sg.rotation.y = Math.PI / 2; add(sg, -170, -20, 0);
+    A.scr = { cv, tex, ph: 0 }; iosScreen(A.scr);
+    tag(IOS.u ? "Visual stimulus ON: drifting gratings" : "Visual stimulus: grey (rest)", [-170, 45], 1); }
+  TPM.rigAnim = A; return grp;
+}
+function iosScreen(S){
+  const g = S.cv.getContext("2d"), W = S.cv.width, H = S.cv.height;
+  if (!IOS.u){ g.fillStyle = "#7f7f7f"; g.fillRect(0, 0, W, H); }
+  else { const im = g.createImageData(W, H), D = im.data, ang = 0.6, ca = Math.cos(ang), sa = Math.sin(ang);
+    const full = IOS.area === "all";
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ const i = (y * W + x) * 4, inside = full || Math.hypot(x - W / 2, y - H / 2) < H * 0.22;
+      const v = inside ? 127 + 120 * Math.sign(Math.sin((x * ca + y * sa) * 0.12 - S.ph)) : 127; D[i] = D[i + 1] = D[i + 2] = v; D[i + 3] = 255; }
+    g.putImageData(im, 0, 0); }
+  S.tex.needsUpdate = true;
+}
+function iosRigAnim(sdt, A){
+  /* the LEDs: the one whose colour is in the current frame glows */
+  const L = iosLeds(), cur = L[(IOS.k + L.length - 1) % L.length], on = TPM.laserOn && TPM.live;
+  if (A.leds) for (const m of A.leds){ const lit = on && m.userData.col === cur; m.material.emissive.setHex(lit ? (m.userData.col === "g" ? 0x22ff55 : 0xff2a2a) : 0x000000); }
+  const c = cur === "g" ? 0x30c050 : 0xd03030; if (A.cone) A.cone.material.color.setHex(c); if (A.spot) A.spot.material.color.setHex(c);
+  if (A.scr && IOS.u && sdt > 0){ A.scr.ph += sdt * 2 * Math.PI * 2; iosScreen(A.scr); }      // 2 cycles/s drift (schematic)
+}
+/* ── THE PANEL ── */
+function iosDraw(P, g){
+  const W = P.W;
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🟢 Intrinsic signals (IOS)", 40, 74);
+  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 470 + i * 76, 30, 70, 64, TPM_MODES[k].label, () => { tpmSetInst("bench"); tpmSetMode(k); }, { key: "mode" + k, size: 28 }));
+  vrpBtn(P, g, 776, 30, 108, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 22 });
+  vrpBtn(P, g, 890, 30, 108, 64, "IOS", () => {}, { on: true, key: "modeios", size: 24 });
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "LEDs ON" : "LEDs off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
+  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
+  const tabs = [["rig", "Rig"], ["cam", "Camera"], ["stim", "Stimulus"], ["hb", "Haemoglobin"], ["o2", "O₂ use"]];
+  const tw = Math.floor(1040 / tabs.length);
+  tabs.forEach(([k, l], i) => vrpBtn(P, g, 40 + i * tw, 112, tw - 6, 62, l, () => { TPM.tab = k; }, { on: TPM.tab === k, key: "tab" + k, size: 22 }));
+  if (!tabs.some(t => t[0] === TPM.tab)) TPM.tab = "rig";
+  ({ rig: iosTabRig, cam: iosTabCam, stim: iosTabStim, hb: iosTabHb, o2: iosTabO2 })[TPM.tab](P, g, 40, 200, 1040);
+  iosMonitor(P, g, 1110, 112, 650);
+}
+function iosMonitor(P, g, x, y, s){
+  g.fillStyle = "#000"; g.fillRect(x, y, s, s);
+  if (IOS.cv && (IOS.cur.g || IOS.cur.r)){ g.imageSmoothingEnabled = false; g.drawImage(IOS.cv, x, y, s, s); g.imageSmoothingEnabled = true; }
+  else tpmLines(g, IOS.msg || (TPM.laserOn ? "Press ▶ Live: the camera records the cortex under green and red light." : "The LEDs are off."), x + 30, y + s / 2 - 20, s - 60, 26, "#aaa", 4);
+  if (IOS.msg && IOS.cv) tpmLines(g, IOS.msg, x + 20, y + s - 70, s - 40, 22, "#ffd27a", 2);
+  if (IOS.roi){ g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(x + IOS.roi.u * s, y + IOS.roi.v * s, Math.max(5, IOS.roi.r * s), 0, 7); g.stroke(); }
+  const F = IOS.fov, sb = F > 1500 ? 500 : F > 600 ? 200 : 100, L = sb / F * s;
+  g.fillStyle = "#fff"; g.fillRect(x + s - L - 24, y + s - 34, L, 8); tpmTxt(g, sb + " µm", x + s - L - 24, y + s - 44, 24, "#fff");
+  const blk = IOS.blk && IOS.blk.g && IOS.blk.g.nOn > 5 && IOS.blk.g.nOff > 5;
+  const unit = v => v === "dg" || v === "dr" ? (IOS.scale ? " ±" + (IOS.scale * 100).toFixed(2) + " %" : "") : IOS.scale ? " ±" + IOS.scale.toFixed(2) + " µM" : "";
+  const vn = { g: "530 nm (green): blood volume, vessels dark", r: "630 nm (red): deoxyhaemoglobin", dg: "ΔR/R 530", dr: "ΔR/R 630", o: "ΔHbO", d: "ΔHbR", T: "ΔHbT" }[IOS.view];
+  tpmTxt(g, vn + (["g", "r"].includes(IOS.view) ? "" : unit(IOS.view) + (blk ? " · stimulus vs rest, all blocks" : " · last ~1 s vs rest")) + " · t " + IOS.t.toFixed(1) + " s" + (IOS.u ? " · STIMULUS" : ""), x + 16, y + 36, 24, IOS.u ? "#7dffa0" : "#fff", s - 40);
+  const V = [["g", "530"], ["r", "630"], ["dg", "Δ530"], ["dr", "Δ630"], ["o", "HbO"], ["d", "HbR"], ["T", "HbT"]];
+  V.forEach(([k, l], i) => vrpBtn(P, g, x + i * 93, y + s + 14, 88, 52, l, () => { IOS.view = k; iosPaint(); }, { on: IOS.view === k, key: "iv" + k, size: 21 }));
+  const yy = y + s + 100, M = IOS.map;
+  tpmTxt(g, IOS.R + "×" + IOS.R + " px · " + (IOS.fov / IOS.R).toFixed(1) + " µm/px" + (IOS.bin > 1 ? " · binned " + IOS.bin + "×" + IOS.bin : "") + " · " + IOS.fps + " fps → " + (IOS.fps / iosLeds().length).toFixed(1) + " per colour", x, yy, 23, "#d1fae5", s + 40);
+  if (M) tpmTxt(g, (IOS.rest ? "Inflow " + ((M.cbf / IOS.rest.cbf - 1) * 100 >= 0 ? "+" : "") + ((M.cbf / IOS.rest.cbf - 1) * 100).toFixed(1) + " % vs rest" : "Inflow: measuring rest") + " (flow model) · tissue HbO " + M.hbo.toFixed(0) + ", HbR " + M.hbr.toFixed(0) + " µM (top 300 µm)" + (isFinite(M.hyp) ? " · below " + (STK.hypThr || 10) + " mmHg: " + (M.hyp * 100).toFixed(1) + " %" : ""), x, yy + 34, 21, "#d1fae5", s + 40);
+  tpmTxt(g, "Dashed yellow: where the data end; beyond, an average capillary bed (MODEL).", x, yy + 64, 19, "#8b949e", s + 40);
+  P.btns.push({ x, y, w: s, h: s, key: P.id + ":iosmon", hold: null, act: () => {
+    const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (TPM.tab === "stim" || TPM.tab === "hb" || TPM.tab === "o2"){ IOS.roi = IOS.roi && Math.hypot(IOS.roi.u - u, IOS.roi.v - v) < 0.04 ? null : { u, v, r: 0.06 }; IOS.hist = []; return; }
+    TPM.cx += (u - 0.5) * IOS.fov; TPM.cy += (v - 0.5) * IOS.fov; TPM.built = ""; } });
+  vrpBtn(P, g, x + s - 132, y + 12, 56, 52, "−", () => { IOS.fov = Math.min(5000, Math.round(IOS.fov * 1.25 / 100) * 100); TPM.built = ""; }, { key: "izo", size: 32 });
+  vrpBtn(P, g, x + s - 68, y + 12, 56, 52, "+", () => { IOS.fov = Math.max(600, Math.round(IOS.fov / 1.25 / 100) * 100); TPM.built = ""; }, { key: "izi", size: 32 });
+}
+function iosTabRig(P, g, X, Y, W){
+  let y = tpmLines(g, "Intrinsic optical signals: no dye, no laser -- the brain's own haemoglobin absorbs the light. Lit with green, the vessels stand out dark; when the cortex is active, its vessels dilate and fill with blood (darker in green) and the blood leaving becomes redder (brighter in red). Through the glass cranial window, with a camera.", X, Y + 10, W, 23, "#f6ecff", 4) + 8;
+  IOS_PARTS.forEach(([id, name], i) => vrpBtn(P, g, X + (i % 4) * 260, y + Math.floor(i / 4) * 62, 252, 54, name, () => { IOS.info = IOS.info === id ? "" : id; }, { on: IOS.info === id, key: "ios" + id, size: 20 }));
+  y += 2 * 62 + 10;
+  const part = IOS_PARTS.find(q => q[0] === IOS.info);
+  y = tpmLines(g, part ? part[1] + ": " + part[2] : "Press a part to see what it does.", X, y + 20, W, 23, part ? "#ffe9a0" : "#8b949e", 5) + 10;
+  tpmSlider(P, g, X, y + 10, 480, "Field " + (IOS.fov / 1000).toFixed(1) + " mm (" + (IOS.fov / IOS.R).toFixed(1) + " µm/px)", IOS.fov, 600, 5000, v => { IOS.fov = Math.round(v / 100) * 100; TPM.built = ""; }, { step: 100, key: "ifov" });
+  tpmSlider(P, g, X + 540, y + 10, 480, "LED power ×" + IOS.power.toFixed(2), IOS.power, 0.1, 1.6, v => { IOS.power = v; }, { step: 0.05, key: "ipow", log: true });
+  y += 90;
+  [["both", "Green + red in turn"], ["g", "Green only"], ["r", "Red only"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 300, y, 290, 54, l, () => { IOS.led = k; TPM.built = ""; }, { on: IOS.led === k, key: "iled" + k, size: 21 }));
+  y += 66;
+  y = tpmLines(g, IOS.led === "both" ? "Two colours: enough to separate oxy- from deoxyhaemoglobin (Haemoglobin tab)." : "One colour: a volume (green) or an oxygenation (red) picture, but no separation into HbO and HbR -- that needs two.", X, y + 18, W, 22, IOS.led === "both" ? "#b9ffc8" : "#ffb070", 2) + 6;
+  vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the imager in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+  tpmLines(g, "Every pixel comes from the blood-flow model (vessel widths, haematocrit, oxygen saturation), not from a picture. Sources: Ma et al. 2016 Phil Trans R Soc B 371:20150360; Dunn et al. 2005 NeuroImage 27:279; Prahl, omlc.org (extinction coefficients). Depth reach and blur are a MODEL.", X, y + 84, W, 20, "#8b949e", 3);
+}
+function iosTabCam(P, g, X, Y, W){
+  let y = Y + 10;
+  tpmSlider(P, g, X, y, 500, "Frame rate " + IOS.fps + " fps → " + (IOS.fps / iosLeds().length).toFixed(1) + " per colour", IOS.fps, 2, 120, v => { IOS.fps = Math.round(v); IOS.T = Math.min(IOS.T, 1000 / IOS.fps); }, { log: true, key: "ifps" });
+  tpmSlider(P, g, X + 540, y, 500, "Exposure " + Math.min(IOS.T, 1000 / IOS.fps).toFixed(1) + " ms", IOS.T, 1, Math.min(200, 1000 / IOS.fps), v => { IOS.T = Math.round(v * 10) / 10; }, { log: true, key: "iexp" });
+  y += 90;
+  [1, 2, 4].forEach((b, i) => vrpBtn(P, g, X + i * 150, y, 140, 54, b === 1 ? "No binning" : "Bin " + b + "×" + b, () => { IOS.bin = b; }, { on: IOS.bin === b, key: "ibin" + b, size: 21 }));
+  y += 70;
+  const hr = NV_PRESET.real.hr, fc = IOS.fps / iosLeds().length, Tm = Math.min(IOS.T, 1000 / IOS.fps);
+  const sig = (l) => { const e = (l === "g" ? 5000 : 7000) * IOS.power * Tm / 20; return 100 / Math.sqrt(e * IOS.bin * IOS.bin); };
+  y = tpmLines(g, "Shot noise in one pixel of one frame: ±" + sig("g").toFixed(2) + " % (green), ±" + sig("r").toFixed(2) + " % (red) -- larger than the signal (~0.1–1 %). Binning, longer exposures, more frames and repeated stimuli bring the noise down (it falls as 1/√N).", X, y + 18, W, 22, "#e9d5ff", 3) + 8;
+  y = tpmLines(g, "Each colour is sampled " + fc.toFixed(1) + " times a second. The heartbeat (" + hr + " Hz, awake mouse, as in the vessels' model) " + (fc < 2 * hr ? "is above half of that: it aliases to " + lspAlias(hr, fc).toFixed(2) + " Hz -- a slow flicker in the blood volume that is not slow at all." : "is sampled fast enough to be seen.") + " Vasomotion (~0.1 Hz) is slow and large: it is the main nuisance in intrinsic imaging, and why responses are averaged over many stimuli.", X, y + 10, W, 22, fc < 2 * hr ? "#ffb070" : "#b9ffc8", 4) + 8;
+  vrpBtn(P, g, X, y + 6, 240, 54, (IOS.pulse ? "☑" : "☐") + " Heartbeat", () => { IOS.pulse = !IOS.pulse; }, { on: IOS.pulse, key: "ipul", size: 22 });
+  vrpBtn(P, g, X + 250, y + 6, 260, 54, (IOS.vaso ? "☑" : "☐") + " Vasomotion", () => { IOS.vaso = !IOS.vaso; }, { on: IOS.vaso, key: "ivas", size: 22 });
+  vrpBtn(P, g, X + 520, y + 6, 250, 54, (IOS.breath ? "☑" : "☐") + " Breathing", () => { IOS.breath = !IOS.breath; }, { on: IOS.breath, key: "ibre", size: 22 });
+  y += 80;
+  iosPlot(g, X, y, W, 230, 20, [{ k: "g", col: "#5ef08a", lab: "ΔR/R 530" }, { k: "r", col: "#ff6a6a", lab: "ΔR/R 630" }], "%", 100, "last 20 s, field over the data" + (IOS.roi ? " (your ROI)" : ""));
+}
+/* a time-course plot over the last `win` seconds, with the stimulus shaded */
+function iosPlot(g, X, y, W, H, win, ser, unit, mul, title){
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const h = IOS.hist, tE = IOS.t, L = X + 70, Rr = X + W - 12, T = y + 30, B = y + H - 24;
+  for (const u of IOS.uHist){ const a = L + (Rr - L) * (1 - (tE - u.t0) / win), b = L + (Rr - L) * (1 - (tE - u.t1) / win); if (b < L) continue; g.fillStyle = "rgba(94,240,138,0.12)"; g.fillRect(Math.max(L, a), T, Math.min(Rr, b) - Math.max(L, a), B - T); }
+  const vis = h.filter(e => e.t >= tE - win); let mx = 1e-9;
+  for (const e of vis) for (const s of ser) if (e[s.k] != null && isFinite(e[s.k])) mx = Math.max(mx, Math.abs(e[s.k] * mul));
+  const yy = v => (T + B) / 2 - (B - T) / 2 * Math.max(-1, Math.min(1, v / mx));
+  g.strokeStyle = "#30363d"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, yy(0)); g.lineTo(Rr, yy(0)); g.stroke();
+  ser.forEach((s, si) => { g.strokeStyle = s.col; g.lineWidth = 2; if (s.dash) g.setLineDash([6, 5]); g.beginPath(); let f = true;
+    for (const e of vis){ const v = e[s.k]; if (v == null || !isFinite(v)) { f = true; continue; } const xx = L + (Rr - L) * (1 - (tE - e.t) / win), yv = yy(v * mul); f ? g.moveTo(xx, yv) : g.lineTo(xx, yv); f = false; }
+    g.stroke(); g.setLineDash([]); tpmTxt(g, s.lab, L + 10 + si * 210, B + 20, 18, s.col); });
+  tpmTxt(g, "+" + mx.toPrecision(2) + " " + unit, X + 4, T + 8, 17, "#8b949e"); tpmTxt(g, "−" + mx.toPrecision(2) + " " + unit, X + 4, B, 17, "#8b949e");
+  tpmTxt(g, title + (vis.length < 3 ? " -- appears while live" : ""), X + 10, y + 20, 18, "#8b949e", W - 20);
+}
+/* the average over the blocks so far, 0.5 s bins over one period */
+function iosBlockPlot(g, X, y, W, H, ser, unit, mul, title){
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const per = IOS.onS + IOS.offS, nb = Math.round(per / 0.5), L = X + 70, Rr = X + W - 12, T = y + 30, B = y + H - 24;
+  g.fillStyle = "rgba(94,240,138,0.12)"; g.fillRect(L, T, (Rr - L) * IOS.onS / per, B - T);
+  const avg = ser.map(s => { const sum = new Float64Array(nb), n = new Uint16Array(nb); for (const e of IOS.hist){ if (e.tb == null || e[s.k] == null || !isFinite(e[s.k])) continue; const b = Math.min(nb - 1, Math.floor(e.tb / per * nb)); sum[b] += e[s.k]; n[b]++; } return Array.from(sum, (v, i) => n[i] ? v / n[i] : NaN); });
+  let mx = 1e-9; avg.forEach(a => a.forEach(v => { if (isFinite(v)) mx = Math.max(mx, Math.abs(v * mul)); }));
+  const yy = v => (T + B) / 2 - (B - T) / 2 * Math.max(-1, Math.min(1, v / mx));
+  g.strokeStyle = "#30363d"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, yy(0)); g.lineTo(Rr, yy(0)); g.stroke();
+  ser.forEach((s, si) => { const a = avg[si]; g.strokeStyle = s.col; g.lineWidth = s.dash ? 2 : 3; if (s.dash) g.setLineDash([6, 5]); g.beginPath(); let f = true;
+    a.forEach((v, b) => { if (!isFinite(v)){ f = true; return; } const xx = L + (Rr - L) * (b + 0.5) / nb, yv = yy(v * mul); f ? g.moveTo(xx, yv) : g.lineTo(xx, yv); f = false; }); g.stroke(); g.setLineDash([]);
+    tpmTxt(g, s.lab, L + 10 + si * Math.min(300, (W - 90) / ser.length), B + 20, 17, s.col); });
+  const nBlk = IOS.stim ? Math.max(0, Math.floor((IOS.t - IOS.warm) / per)) : 0;
+  tpmTxt(g, "+" + mx.toPrecision(2) + " " + unit, X + 4, T + 8, 17, "#8b949e"); tpmTxt(g, "−" + mx.toPrecision(2) + " " + unit, X + 4, B, 17, "#8b949e");
+  tpmTxt(g, title + " · " + nBlk + " block" + (nBlk === 1 ? "" : "s") + " so far (" + IOS.onS + " s on / " + IOS.offS + " s off)", X + 10, y + 20, 18, "#8b949e", W - 20);
+  return avg;
+}
+function iosTabStim(P, g, X, Y, W){
+  let y = tpmLines(g, "The visual stimulus: drifting gratings on the screen, " + IOS.onS + " s on and " + IOS.offS + " s off, after " + IOS.warm + " s of rest. The arterioles and capillaries of this patch of V1 dilate (section 22's sizes), more blood flows in, and oxygen use rises a little. Any other stimulation in the scene (the stimulator, recorded activity, Ca²⁺ waves, a clot) changes the same flow and shows here too. Press the picture for an ROI.", X, Y + 10, W, 22, "#f6ecff", 5) + 6;
+  vrpBtn(P, g, X, y, 300, 56, (IOS.stim ? "☑" : "☐") + " Visual stimulus", () => { IOS.stim = !IOS.stim; }, { on: IOS.stim, key: "istim", size: 22 });
+  vrpBtn(P, g, X + 310, y, 260, 56, "Full screen", () => { IOS.area = "all"; IOS.w = null; IOS._ld = -1; }, { on: IOS.area === "all", key: "iall", size: 21 });
+  vrpBtn(P, g, X + 580, y, 300, 56, "Small patch (a spot)", () => { IOS.area = "spot"; IOS.w = null; IOS._ld = -1; }, { on: IOS.area !== "all", key: "ispot", size: 21 });
+  vrpBtn(P, g, X + 890, y, 150, 56, "Restart", () => { IOS.t = 0; IOS.hist = []; IOS.uHist = []; IOS.blk = null; IOS.rest = null; IOS.base = { g: null, r: null }; }, { key: "irst", size: 21 });
+  y += 70;
+  iosPlot(g, X, y, W, 220, 90, [{ k: "g", col: "#5ef08a", lab: "ΔR/R 530" }, { k: "r", col: "#ff6a6a", lab: "ΔR/R 630" }], "%", 100, "last 90 s" + (IOS.roi ? ", your ROI" : ", field over the data"));
+  y += 232;
+  const a = iosBlockPlot(g, X, y, W, 220, [{ k: "g", col: "#5ef08a", lab: "ΔR/R 530" }, { k: "r", col: "#ff6a6a", lab: "ΔR/R 630" }], "%", 100, "average");
+  y += 232;
+  const pk = arr => { let m = 0; arr.forEach(v => { if (isFinite(v) && Math.abs(v) > Math.abs(m)) m = v; }); return m; };
+  tpmLines(g, "Green goes down (more blood absorbs more), red goes up (the blood leaving carries less deoxyhaemoglobin): peak " + (pk(a[0]) * 100).toFixed(2) + " % and " + (pk(a[1]) * 100 >= 0 ? "+" : "") + (pk(a[1]) * 100).toFixed(2) + " % here. The model's oxygen follows the flow at once, so the early red \"initial dip\" some labs see is not in it.", X, y + 14, W, 21, "#e9d5ff", 3);
+}
+function iosTabHb(P, g, X, Y, W){
+  let y = tpmLines(g, "Modified Beer–Lambert law: each colour's ΔOD = −ln(1 + ΔR/R) = (ε_HbO·ΔHbO + ε_HbR·ΔHbR) · 2.303 · X, with X the light's path in the tissue. Two colours, two unknowns. X cannot be measured here: it comes from Monte Carlo models (rodent cortex ~0.3–1 mm in green, 3–7 mm near 680 nm; Ma et al. 2016). Set what you ASSUME; the model's own light path is 0.5 and 3 mm.", X, Y + 10, W, 22, "#f6ecff", 5) + 6;
+  tpmSlider(P, g, X, y + 10, 500, "Assumed path 530 nm: " + IOS.X.g.toFixed(2) + " mm", IOS.X.g, 0.1, 2, v => { IOS.X.g = Math.round(v * 100) / 100; }, { step: 0.01, key: "ixg", log: true, mark: 0.5 });
+  tpmSlider(P, g, X + 540, y + 10, 500, "Assumed path 630 nm: " + IOS.X.r.toFixed(1) + " mm", IOS.X.r, 0.5, 10, v => { IOS.X.r = Math.round(v * 10) / 10; }, { step: 0.1, key: "ixr", log: true, mark: 3 });
+  y += 86;
+  const a = iosBlockPlot(g, X, y, W, 300, [{ k: "o", col: "#ff6a6a", lab: "ΔHbO" }, { k: "d", col: "#6b8cff", lab: "ΔHbR" }, { k: "T", col: "#5ef08a", lab: "ΔHbT" },
+    { k: "tO", col: "#ff6a6a", lab: "true ΔHbO", dash: true }, { k: "tR", col: "#6b8cff", lab: "true ΔHbR", dash: true }], "µM", 1, "solid: from the camera (MBLL) · dashed: the model's tissue, top 300 µm");
+  y += 312;
+  const pk = arr => { let m = 0; arr.forEach(v => { if (isFinite(v) && Math.abs(v) > Math.abs(m)) m = v; }); return m; };
+  const ok = !IOS.hist.some(e => e.tO != null);
+  tpmLines(g, ok ? "The model's truth appears once the rest baseline is in." : "Peaks: camera ΔHbO " + pk(a[0]).toFixed(2) + ", ΔHbR " + pk(a[1]).toFixed(2) + ", ΔHbT " + pk(a[2]).toFixed(2) + " µM; model ΔHbO " + pk(a[3]).toFixed(2) + ", ΔHbR " + pk(a[4]).toFixed(2) + " µM. They differ because the camera weighs the surface most (the pial vessels and the top ~0.3 mm) and assumes one path for all of it; change an assumed path and the HbO/HbR split shifts (cross-talk).", X, y + 14, W, 21, "#e9d5ff", 4);
+}
+function iosTabO2(P, g, X, Y, W){
+  let y = tpmLines(g, "Oxygen use from flow and haemoglobin (Dunn et al. 2005): 1 + rCMRO2 = (1 + rCBF)·(1 + cr·ΔHbR/HbR0) / (1 + ct·ΔHbT/HbT0). The flow change rCBF would come from laser speckle; here it is the flow model's inflow. HbR0 and HbT0 are the resting amounts -- assumed (Dunn: HbO 60, HbR 40 µM) or the model's own.", X, Y + 10, W, 22, "#f6ecff", 4) + 6;
+  tpmSlider(P, g, X, y + 10, 320, "cr " + IOS.cr.toFixed(2), IOS.cr, 0.5, 2, v => { IOS.cr = Math.round(v * 20) / 20; }, { step: 0.05, key: "icr", mark: 1 });
+  tpmSlider(P, g, X + 350, y + 10, 320, "ct " + IOS.ct.toFixed(2), IOS.ct, 0.5, 2, v => { IOS.ct = Math.round(v * 20) / 20; }, { step: 0.05, key: "ict", mark: 1 });
+  vrpBtn(P, g, X + 700, y, 340, 56, IOS.b0 === "dunn" ? "Baseline: Dunn's 60 / 40 µM" : "Baseline: the model's own", () => { IOS.b0 = IOS.b0 === "dunn" ? "model" : "dunn"; }, { on: IOS.b0 !== "dunn", key: "ib0", size: 20 });
+  y += 80;
+  /* recompute the estimate with the current settings (they can change after recording) */
+  const b = iosB0(); for (const e of IOS.hist) if (e.cbf != null) e.cmE = (1 + e.cbf) * (1 + IOS.cr * e.d / b.r) / (1 + IOS.ct * e.T / (b.o + b.r)) - 1;
+  const a = iosBlockPlot(g, X, y, W, 280, [{ k: "cbf", col: "#ffd84a", lab: "rCBF (flow model)" }, { k: "cmE", col: "#ff9ad5", lab: "rCMRO2 from IOS" }, { k: "cmT", col: "#ff9ad5", lab: "rCMRO2, the model's", dash: true }], "%", 100, "average");
+  y += 292;
+  const pk = arr => { let m = 0; arr.forEach(v => { if (isFinite(v) && Math.abs(v) > Math.abs(m)) m = v; }); return m; };
+  const f = pk(a[0]), cE = pk(a[1]), cT = pk(a[2]);
+  y = tpmLines(g, IOS.hist.some(e => e.cbf != null) ? "Peaks: flow +" + (f * 100).toFixed(1) + " %, oxygen use from IOS " + (cE * 100 >= 0 ? "+" : "") + (cE * 100).toFixed(1) + " %, the model's " + (cT * 100 >= 0 ? "+" : "") + (cT * 100).toFixed(1) + " %. Flow/oxygen-use ratio " + (Math.abs(cT) > 1e-3 ? (f / cT).toFixed(1) : "–") + " (model; Dunn et al. 1.5–4.5). Flow rises more than oxygen use -- which is why the blood leaving is redder and why BOLD is positive." : "Run a few blocks (Stimulus tab) to see the estimate against the model.", X, y + 14, W, 21, "#e9d5ff", 4) + 6;
+  const M = IOS.map, r0 = IOS.rest;
+  const on = IOS.hist.filter(e => e.tb != null && e.tb > 5 && e.tb < IOS.onS && isFinite(e.hyp)), hOn = on.length ? on.reduce((s, e) => s + e.hyp, 0) / on.length : NaN;
+  y = tpmLines(g, "Hypoxic pockets (section 30, tissue below " + (STK.hypThr || 10) + " mmHg): " + (r0 && isFinite(r0.hyp) ? (r0.hyp * 100).toFixed(1) + " % at rest" : "–") + (isFinite(hOn) ? ", " + (hOn * 100).toFixed(1) + " % during the stimulus" : "") + ". More flow brings more oxygen, more use takes more: the pockets shrink where the flow wins and can deepen where it does not.", X, y + 10, W, 21, "#b9ffc8", 3) + 6;
+  vrpBtn(P, g, X, y + 4, 380, 56, (STK.on && STK.hyp ? "☑" : "☐") + " Show the hypoxic pockets", () => stkFromPanel("hyp", !(STK.on && STK.hyp)), { on: STK.on && STK.hyp, key: "ihyp", size: 21 });
+}
 function mpmOn(){ return TPM.inst === "mini"; }
 function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
 /* the mouse runs in bouts (5 s of every 12): the brain moves more then */
@@ -13026,6 +13551,7 @@ function tpmSetInst(k){
   /* three instruments (2026-12-12): the bench 2P, the MINI2P miniscope, the laser speckle imager. Leaving the bench saves
      its settings; coming back restores them. */
   const cur = TPM.inst || "bench"; if (cur === k) return;
+  if (cur === "ios") iosStop();                                       // the IOS stimulus ends with it (2026-12-12)
   if (cur !== "bench"){
     const b = MPM.bench || {};
     TPM.obj = b.obj || Object.assign({}, TPM_OBJ[0]); TPM.lam["2p"] = b.lam || 920; TPM.flt["2p"] = b.flt || Object.assign({}, TPM_FLT0["2p"]);
@@ -13043,6 +13569,7 @@ function tpmSetInst(k){
       TPM.pmt[0].name = "Green SiPM · GCaMP6f"; TPM.pmt[1].name = "Red SiPM · cFos-mCherry";
       TPM.depth = MPM.base; TPM.tab = "rig";
     } else if (k === "lsci"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; LSP.fr = null; LSP.trace = []; }
+    else if (k === "ios"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; IOS.cur = { g: null, r: null }; IOS.geo = null; IOS.map = null; }
   }
   TPM.inst = k; TPM.built = ""; TPM.cur = TPM.prev = null; TPM._opt = null; TPM.park = null; TPM.job = null;
   TPM.stack.planes = []; TPM.stack.run = null; try { tpmStack3d(); } catch (e){}
@@ -13367,7 +13894,7 @@ function tpmOpt(){
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
 function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
-function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
+function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
@@ -14296,6 +14823,7 @@ function tpmSeg(m, a, b){ const d = b.clone().sub(a), L = d.length(); if (L < 1)
 function tpmRigBuild(){
   if (TPM.inst === "mini") return mpmRigBuild();
   if (TPM.inst === "lsci") return lspRigBuild();
+  if (TPM.inst === "ios") return iosRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o)); m.position.set(x, y, z); grp.add(m); return m; };
@@ -14484,7 +15012,7 @@ function tpmRigBuild(){
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
   if (A.mini) return mpmRigAnim(dt, A);
-  if (A.lsp) return;
+  if (A.lsp || A.ios) return;
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -14602,18 +15130,18 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : TPM.inst === "ios" ? iosSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
-    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
+    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" || TPM.inst === "ios" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
     if (cutActive()) tpmClipObj();
     if (TPM.lsMesh){ TPM.grp.remove(TPM.lsMesh); TPM.lsMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM.lsMesh = null; }
     if (TPM.mode === "ls"){ TPM.lsMesh = lsBuild(); TPM.grp.add(TPM.lsMesh); lsPial(); }
     else if (TPM.lsPial && TPM.lsPial.parent) TPM.lsPial.parent.remove(TPM.lsPial);
-    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
+    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci" && TPM.inst !== "ios"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
     if (!TPM.fovLine){
       TPM.fovLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: "#5ff2ff", transparent: true, opacity: 0.85 }));
       TPM.scanLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8 }));
@@ -14621,7 +15149,7 @@ function tpm3dBuild(){
     }
   }
   const f = tpmFocus(TPM.depth), F = tpmFov(), e1 = B.e1, e2 = B.e2.clone().negate();
-  if (TPM.inst === "lsci") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -LSP.wd * 1000);      // the speckle imager's objective, 34 mm over the window
+  if (TPM.inst === "lsci" || TPM.inst === "ios") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -(TPM.inst === "ios" ? 34 : LSP.wd) * 1000);      // the speckle imager's objective, 34 mm over the window
   else TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
   if (TPM.rigMesh){ TPM.rigMesh.position.copy(TPM.objMesh.position); TPM.rigMesh.visible = TPM.showRig && TPM.mode !== "ls"; }
   if (TPM.mode === "ls") lsFrame3d();
@@ -14752,6 +15280,7 @@ function tpmFrame(dt){
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
+  else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else {
   const running = TPM.rig && (TPM.live || TPM.stack.run) && !TPM.park;
   if (running){
@@ -14796,7 +15325,7 @@ function tpmFrame(dt){
     if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
     if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
-    { const t = ov.querySelector("span"), want = TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
+    { const t = ov.querySelector("span"), want = TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
@@ -14878,6 +15407,7 @@ function tpmLines(g, s, x, y, w, size, col, max){ g.font = (size || 26) + "px sy
 function tpmDraw(P, g){
   TPM.sl = {};
   if (TPM.inst === "lsci") return lspDraw(P, g);                       // the laser speckle imager has its own panel (2026-12-12)
+  if (TPM.inst === "ios") return iosDraw(P, g);                         // and the intrinsic-signal imager (2026-12-12)
   const W = P.W, M = tpmM();
   const LSm = TPM.mode === "ls";
   const MINI = TPM.inst === "mini";
@@ -14886,7 +15416,8 @@ function tpmDraw(P, g){
   if (!LSm) vrpBtn(P, g, 450, 30, 120, 64, MINI ? "⇄ Bench" : "⇄ MINI2P", () => tpmSetInst(MINI ? "bench" : "mini"), { key: "inst", size: 22 });
   /* the modes: 1P · 2P · 3P · light sheet (the miniscope is 2P only) · laser speckle (2026-12-12) */
   ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 576 + i * 76, 30, 70, 64, TPM_MODES[k].label, () => { if (MINI && k !== "2p") tpmSetInst("bench"); tpmSetMode(k); }, { on: TPM.mode === k, key: "mode" + k, size: 28, off: MINI && k !== "2p" }));
-  vrpBtn(P, g, 880, 30, 118, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 24 });
+  vrpBtn(P, g, 880, 30, 66, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 17 });
+  vrpBtn(P, g, 950, 30, 50, 64, "IOS", () => tpmSetInst("ios"), { key: "modeios", size: 19 });
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
   /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
@@ -15742,6 +16273,7 @@ function tpmTabAna(P, g, X, Y, W){
 /* ── on and off; the PC's copy of the panel ── */
 function setTpm(on){
   TPM.on = !!on;
+  if (!TPM.on) try { iosStop(); } catch (e){}
   if (!TPM.on) try { if (PHYS.dT){ TPM.temp = 0; PHYS.dT = 0; physApply(true); } } catch (e){}      // (PHYS is declared further down)      // no laser, no warming
   /* opening it with cells loaded: the focus starts in the middle of the nearest labelled one, not at a fixed 150 µm */
   if (TPM.on && TPM.mode !== "ls") try { const rg = tpmCellRanges(), ex = rg.filter(r => r.expr), pool = ex.length ? ex : rg;
@@ -21250,6 +21782,7 @@ function stkConductances(base){
       if (csd){ const tau = CSD.t - Math.hypot(N.mid[c*3] - CSD.o.x, N.mid[c*3+1] - CSD.o.y, N.mid[c*3+2] - CSD.o.z) / 50; if (tau >= 0) f *= 1 + csdVes(tau, STK_KIND[kd]); }
       if (neK[kd]) f *= 1 + neK[kd];
       if (IMG.on && IMG.dil && IMG.dil[c]) f *= 1 + IMG.dil[c];                  // the imaging stimulus (section 45)
+      if (iosActive() && IOS.dil[c]) f *= 1 + IOS.dil[c];                       // the IOS visual stimulus (2026-12-12)
     }
     F[c] = f;
     const hd = H ? H[c] : 0.3;
@@ -21264,7 +21797,8 @@ function stkConductances(base){
       if (!base){ if (act && act[c]) t *= 1 + Math.min(0.75, 1.5 * act[c]);
         if (csd){ const tau = CSD.t - Math.hypot(N.mid[c*3] - CSD.o.x, N.mid[c*3+1] - CSD.o.y, N.mid[c*3+2] - CSD.o.z) / 50; if (tau >= 0) t *= 1 + 1.3 * csdVes(tau, "art"); }
         if (DRUG.iso) t *= 1.1;
-        if (IMG.on && IMG.dil && IMG.dil[c]) t *= 1 + 1.5 * IMG.dil[c]; }
+        if (IMG.on && IMG.dil && IMG.dil[c]) t *= 1 + 1.5 * IMG.dil[c];
+        if (iosActive() && IOS.dil[c]) t *= 1 + 1.5 * IOS.dil[c]; }
       sp.rs = Math.max(0.6, 0.64 * sp.r0 * f * t);
       Rs += 8 * 1.2e-3 * stkVisc(2 * sp.rs, hd) * sp.L / (Math.PI * sp.rs ** 4);
     }
@@ -21471,7 +22005,7 @@ function stkO2(){
   if (!STK.Sj || STK.Sj.length !== nJ) STK.Sj = new Float32Array(nJ); STK.Sj.fill(NaN);
   const order = []; for (let j = 0; j < nJ; j++) if (isFinite(p[j])) order.push(j);
   order.sort((a, b) => p[b] - p[a]);
-  const St = stkS(STK_PT), QMIN = 1, H = STK.H;
+  const St = stkS(STK_PT), QMIN = 1, H = STK.H, KX = STK_KX * stimO2();     // more oxygen use during a visual stimulus, more extraction (2026-12-12)
   for (const j of order){
     let q = 0, o = 0;
     for (let t = N.jdeg[j]; t < N.jdeg[j+1]; t++){
@@ -21485,7 +22019,7 @@ function stkO2(){
       if (!out) continue;
       const aq = Math.abs(Q[c]) * Math.max(0.02, H ? H[c] : 0.45) / 0.45, n = Math.max(1, Math.ceil(N.len[c] / 10)), dx = N.len[c] / n;   // oxygen carried ∝ haematocrit
       let s = Sj;
-      for (let k = 0; k < n; k++){ s -= (STK_KX / aq) * (stkP(s) - STK_PT) * dx; if (s <= St){ s = St; break; } }
+      for (let k = 0; k < n; k++){ s -= (KX / aq) * (stkP(s) - STK_PT) * dx; if (s <= St){ s = St; break; } }
       Si[c] = Sj; So[c] = s;
     }
   }
@@ -21599,7 +22133,7 @@ async function stkGridSolve(){
         }
         g.edgeCut = cut;
       }
-      const { nx, ny, nz, src, valid, act } = g, P = g.Pss, c = STK.lam * g.h * g.h * physMet(), sxy = nx * ny, R = g.ref || 25;
+      const { nx, ny, nz, src, valid, act } = g, P = g.Pss, c = STK.lam * g.h * g.h * physMet() * stimO2(), sxy = nx * ny, R = g.ref || 25;
       for (let v = 0; v < g.n; v++) if (!isNaN(src[v])) P[v] = src[v];
       for (let it = 0; it < 360; it++){
         for (let par = 0; par < 2; par++){
