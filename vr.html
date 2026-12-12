@@ -11333,7 +11333,7 @@ function vrpHit(P, h){
   _vrpRay.ray.origin.setFromMatrixPosition(h.ctl.matrixWorld); _vrpRay.ray.direction.set(0, 0, -1).applyMatrix4(tmpM);
   const hit = _vrpRay.intersectObject(P.mesh, false)[0]; if (!hit || !hit.uv) return null;
   const x = hit.uv.x * P.W, y = (1 - hit.uv.y) * P.H;
-  let btn = null; for (const b of P.btns) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h){ btn = b; break; }
+  let btn = null; for (const b of P.btns) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h && (!btn || b.w * b.h < btn.w * btn.h)) btn = b;   // the smallest wins (2026-12-12)
   return { x, y, btn, dist: hit.distance };
 }
 /* trigger pressed: true = a panel took it */
@@ -12802,12 +12802,12 @@ function lspRigBuild(){
   const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
     const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
     grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
-  const yW = -LSP.wd, live = TPM.laserOn && TPM.live;
+  const yW = -LSP.wd, live = TPM.laserOn && TPM.live, K = rigKit(grp, mm);
   /* objective (5×, long working distance), the zoom, polariser, iris, tube and camera, on one vertical axis */
-  add(new THREE.Mesh(new THREE.CylinderGeometry(15 * mm, 12 * mm, 60 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 30, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(15 * mm, 12 * mm, 60 * mm, 48, 1, true), mat(0x2b2f36, 0.45)), 0, 30, 0);
   { const fl = new THREE.Mesh(new THREE.CylinderGeometry(10 * mm, 10 * mm, 1.5 * mm, 40), mat(0xbfe3ff, 0.45, 0x0b1a24)); add(fl, 0, 1, 0); }
   tag("Objective 5× · NA 0.14 · WD 34 mm", [-15, 30], -1);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 16 * mm, 40 * mm, 48, 1, true), mat(0x3a3f4a, 1)), 0, 85, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 16 * mm, 40 * mm, 48, 1, true), mat(0x3a3f4a, 0.45)), 0, 85, 0);
   tag("Zoom " + LSP.mag.toFixed(1) + "× · field " + (lspFov() / 1000).toFixed(2) + " mm", [16, 85], 1);
   { const p = new THREE.Mesh(new THREE.CylinderGeometry(14 * mm, 14 * mm, 2 * mm, 40), mat(LSP.pol ? 0x556070 : 0x2a2f38, LSP.pol ? 0.75 : 0.25)); add(p, 0, 108, 0);
     if (LSP.pol) for (let k = -5; k <= 5; k++) add(new THREE.Mesh(new THREE.BoxGeometry(0.3 * mm, 2.2 * mm, Math.sqrt(Math.max(0, 196 - 6.25 * k * k)) * 2 * mm), mat(0x9aa6b8, 1)), k * 2.5, 108, 0);
@@ -12815,15 +12815,17 @@ function lspRigBuild(){
   { const ir = new THREE.Group(), ap = Math.max(1.2, 10 / LSP.fn); ir.add(new THREE.Mesh(new THREE.RingGeometry(ap * mm, 15 * mm, 48), mat(0x1b1f25, 1, 0, 0.6)));
     for (let k = 0; k < 8; k++){ const bl = new THREE.Mesh(new THREE.RingGeometry(ap * mm, (ap + 3) * mm, 12, 1, k * Math.PI / 4, Math.PI / 3.5), mat(0x2d333b, 1, 0, 0.7)); bl.position.z = 0.05 * k; ir.add(bl); }
     ir.rotation.x = -Math.PI / 2; add(ir, 0, 116, 0); tag("Iris F/" + LSP.fn.toFixed(1) + " → speckle " + lspSpeckle().toFixed(1) + " px", [15, 116], 1); }
-  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 50 * mm, 40, 1, true), mat(0x30363d, 1)), 0, 145, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 50 * mm, 40, 1, true), mat(0x30363d, 0.45)), 0, 145, 0);
   { const cam = new THREE.Mesh(new THREE.BoxGeometry(29 * mm, 29 * mm, 29 * mm), mat(0x1d4ed8, 1, 0, 0.4)); add(cam, 0, 185, 0);
     /* the sensor: shows the latest raw frame */
     const cv = (LSP.fr && LSP.fr.cv) || (() => { const c = document.createElement("canvas"); c.width = c.height = 8; return c; })(), tex = new THREE.CanvasTexture(cv);
     const sen = new THREE.Mesh(new THREE.PlaneGeometry(11 * mm, 11 * mm), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })); sen.rotation.x = Math.PI / 2; add(sen, 0, 170.4, 0); A.sensor = sen;
     tag("Camera (4.4 µm px) · " + LSP.fps + " fps · " + Math.min(LSP.T, 1000 / LSP.fps).toFixed(LSP.T < 1 ? 2 : 1) + " ms", [15, 185], 1);
-    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 199.5 * mm, 0), new THREE.Vector3(0, 230 * mm, 0), new THREE.Vector3(80 * mm, 260 * mm, 0), new THREE.Vector3(160 * mm, 200 * mm, 0)], false, "centripetal");
+    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 199.5 * mm, 0), new THREE.Vector3(0, 230 * mm, 0), new THREE.Vector3(80 * mm, 260 * mm, -10 * mm), new THREE.Vector3(150 * mm, 210 * mm, -22 * mm), new THREE.Vector3(174.5 * mm, 200 * mm, -22 * mm)], false, "centripetal");
     grp.add(new THREE.Mesh(new THREE.TubeGeometry(cab, 48, 2.5 * mm, 8), mat(0x111111, 1))); }
-  { const pc = new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x1f2937, 1)); add(pc, 180, 180, 0); tag("PC: K = σ/⟨I⟩ (7×7) → 1/K²", [210, 180], 1, 6000); }
+  K.pc(195, 150, 0, () => LSP.fr && LSP.fr.cv, "Speckle · K = σ/⟨I⟩", A); tag("PC: K = σ/⟨I⟩ (7×7) → 1/K²", [215, 210], 1, 6000);
+  /* the light that comes back: up through the objective, the zoom, the polariser, the iris to the sensor */
+  if (live){ const ap = Math.max(1.2, 10 / LSP.fn); K.column([[1, 9], [60, 9], [105, 7.5], [116, ap], [170.4, 5.5]], 0xc03050, 0.2); tag("Scattered light → the camera: the iris sets the speckle size", [-12, 140], -1, 4000); }
   /* the laser: diode in a mount, collimator, beam expander; oblique onto the window. Aimed at the WINDOW's centre (not the
      imaged field over the cells) and spread to fill its clear 3 mm, and the beam runs from the diffuser right down onto
      the glass (2026-12-12, Søren: "The laser seems to miss the window a bit and stop in the middle of the air") */
@@ -12837,6 +12839,11 @@ function lspRigBuild(){
     lg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), Lc.clone().normalize()); add(lg, wx + Lc.x, yG + Lc.y, wz);
     tag(LSP.laser === "vhg" ? "785 nm VHG-stabilised diode (single mode)" : "785 nm multimode diode", [wx + Lc.x + 8, yG + Lc.y + 10, wz], 1);
     tag("Beam expander + diffuser", [wx + Lc.x * 0.72 + 6, yG + Lc.y * 0.72, wz], 1);
+    /* the laser's controller: constant current and a TEC that holds the diode's temperature (and so its wavelength) */
+    { const d = Lc.clone().normalize(), rx = wx + Lc.x + d.x * 15, ry = yG + Lc.y + d.y * 15, dx = wx + Lc.x + 70, dy = yW - 12;
+      const D = K.driver(dx, dy, -40, 64, 28, 52, ["785 nm LD " + (LSP.laser === "vhg" ? "VHG" : "MM"), "I " + (TPM.laserOn ? (90 + 60 * Math.min(1, LSP.power / 2)).toFixed(1) : "  0.0") + " mA", "TEC 25.00 C"], !!TPM.laserOn);
+      K.cable([[rx, ry, wz], [rx + 12, ry + 18, wz - 10], [dx - 10, dy + 50, -40], D.top], 1.3, 0x161b22);
+      tag("Laser controller: constant current + TEC (temperature → wavelength stays put)", [dx + 32, dy + 20, -40], 1, 4000); }
     if (live){
       /* the beam: from the diffuser's face (a circle across the beam) to the clear glass (a circle on the window), point for point */
       const d = Lc.clone().normalize(), u = new THREE.Vector3(d.y, -d.x, 0), w = new THREE.Vector3(0, 0, 1), N = 48;
@@ -12899,6 +12906,7 @@ function lspMonitor(P, g, x, y, s){
   /* a press on the picture: an ROI (Pulsatility), a point (DLSI), or move the field */
   P.btns.push({ x, y, w: s, h: s, key: P.id + ":lspmon", hold: null, act: () => {
     const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (u > 1 - 140 / s && v < 72 / s) return;                                     // the − / + buttons, not the picture
     if (TPM.tab === "pul"){ if (LSP.rois.length >= 4) LSP.rois.shift(); LSP.rois.push({ u, v, r: 0.03 }); return; }
     if (TPM.tab === "dls"){ const R = LSP.map ? LSP.map.R : LSP.R; LSP.dlPick = Math.floor(v * R) * R + Math.floor(u * R); return; }
     const F = lspFov(); TPM.cx += (u - 0.5) * F; TPM.cy += (v - 0.5) * F; TPM.built = ""; } });
@@ -13329,21 +13337,27 @@ function iosRigBuild(){
   const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
     const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
     grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
-  const WD = 34, yW = -WD, live = TPM.laserOn && TPM.live;
+  const WD = 34, yW = -WD, live = TPM.laserOn && TPM.live, K = rigKit(grp, mm);
   const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
   const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm, yG = yW + 0.21, Ra = (WIN_OPEN - 60) / mm;
   /* macro lens, tube and camera on one axis */
-  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 14 * mm, 50 * mm, 48, 1, true), mat(0x2b2f36, 1)), 0, 25, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 14 * mm, 50 * mm, 48, 1, true), mat(0x2b2f36, 0.45)), 0, 25, 0);
   add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 1.5 * mm, 40), mat(0xbfe3ff, 0.45, 0x0b1a24)), 0, 1, 0);
   tag("Macro lens · field " + (IOS.fov / 1000).toFixed(1) + " mm · WD 34 mm", [-16, 25], -1);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 60 * mm, 40, 1, true), mat(0x30363d, 1)), 0, 80, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 60 * mm, 40, 1, true), mat(0x30363d, 0.45)), 0, 80, 0);
   { const cam = new THREE.Mesh(new THREE.BoxGeometry(32 * mm, 32 * mm, 32 * mm), mat(0x0f766e, 1, 0, 0.4)); add(cam, 0, 126, 0);
     const cv = IOS.cv || (() => { const c = document.createElement("canvas"); c.width = c.height = 8; return c; })(), tex = new THREE.CanvasTexture(cv);
     const sen = new THREE.Mesh(new THREE.PlaneGeometry(12 * mm, 12 * mm), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide })); sen.rotation.x = Math.PI / 2; add(sen, 0, 109.6, 0); A.sensor = sen;
     tag("Camera · 12 bit · " + IOS.fps + " fps, " + iosLeds().length + " colour" + (iosLeds().length > 1 ? "s in turn" : ""), [16, 126], 1);
-    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 142 * mm, 0), new THREE.Vector3(0, 170 * mm, 0), new THREE.Vector3(80 * mm, 200 * mm, 0), new THREE.Vector3(160 * mm, 150 * mm, 0)], false, "centripetal");
+    const cab = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 142 * mm, 0), new THREE.Vector3(0, 170 * mm, 0), new THREE.Vector3(80 * mm, 200 * mm, -10 * mm), new THREE.Vector3(150 * mm, 160 * mm, -22 * mm), new THREE.Vector3(174.5 * mm, 150 * mm, -22 * mm)], false, "centripetal");
     grp.add(new THREE.Mesh(new THREE.TubeGeometry(cab, 48, 2.5 * mm, 8), mat(0x111111, 1))); }
-  { const pc = new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x1f2937, 1)); add(pc, 180, 130, 0); tag("PC: ΔR/R → ΔHbO, ΔHbR, ΔHbT", [210, 130], 1, 6000); }
+  K.pc(195, 100, 0, () => IOS.cv, "IOS · ΔR/R", A); tag("PC: ΔR/R → ΔHbO, ΔHbR, ΔHbT", [215, 160], 1, 6000);
+  if (live){ A.col = K.column([[1, 11], [50, 7], [109.6, 6]], 0x30c050, 0.18); tag("Reflected light → the camera", [-12, 70], -1, 4000); }
+  /* the LED driver: switches green and red in step with the camera's frames */
+  { const D = K.driver(-75, -46, -40, 56, 24, 44, ["LED driver", "530 nm " + (TPM.laserOn ? "ON " : "off") + "  630 nm", "sync: camera"], !!TPM.laserOn);
+    K.cable([[-20, 3, 0], [-30, 10, -15], [-60, 5, -40], D.top], 1.1, 0x161b22);
+    K.cable([[-75, -34, -62], [-40, -60, -80], [150, -60, -60], [174.5, 150, -26]], 1, 0x161b22);
+    tag("LED driver: green/red in turn, triggered by the camera", [-103, -34, -40], -1, 4000); }
   /* the LED ring round the lens's front: green and red, each behind a filter */
   { const ring = new THREE.Mesh(new THREE.TorusGeometry(20 * mm, 3 * mm, 12, 48), mat(0x2d333b, 1, 0, 0.6)); ring.rotation.x = Math.PI / 2; add(ring, 0, 3, 0);
     A.leds = [];
@@ -13383,7 +13397,7 @@ function iosRigAnim(sdt, A){
   /* the LEDs: the one whose colour is in the current frame glows */
   const L = iosLeds(), cur = L[(IOS.k + L.length - 1) % L.length], on = TPM.laserOn && TPM.live;
   if (A.leds) for (const m of A.leds){ const lit = on && m.userData.col === cur; m.material.emissive.setHex(lit ? (m.userData.col === "g" ? 0x22ff55 : 0xff2a2a) : 0x000000); }
-  const c = cur === "g" ? 0x30c050 : 0xd03030; if (A.cone) A.cone.material.color.setHex(c); if (A.spot) A.spot.material.color.setHex(c);
+  const c = cur === "g" ? 0x30c050 : 0xd03030; if (A.cone) A.cone.material.color.setHex(c); if (A.spot) A.spot.material.color.setHex(c); if (A.col) A.col.forEach(m => m.material.color.setHex(c));
   if (A.scr && IOS.u && sdt > 0){ A.scr.ph += sdt * 2 * Math.PI * 2; iosScreen(A.scr); }      // 2 cycles/s drift (schematic)
 }
 /* ── THE PANEL ── */
@@ -13422,6 +13436,7 @@ function iosMonitor(P, g, x, y, s){
   tpmTxt(g, "Dashed yellow: where the data end; beyond, an average capillary bed (MODEL).", x, yy + 64, 19, "#8b949e", s + 40);
   P.btns.push({ x, y, w: s, h: s, key: P.id + ":iosmon", hold: null, act: () => {
     const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (u > 1 - 140 / s && v < 72 / s) return;                                     // the − / + buttons, not the picture
     if (TPM.tab === "stim" || TPM.tab === "hb" || TPM.tab === "o2"){ IOS.roi = IOS.roi && Math.hypot(IOS.roi.u - u, IOS.roi.v - v) < 0.04 ? null : { u, v, r: 0.06 }; IOS.hist = []; return; }
     TPM.cx += (u - 0.5) * IOS.fov; TPM.cy += (v - 0.5) * IOS.fov; TPM.built = ""; } });
   vrpBtn(P, g, x + s - 132, y + 12, 56, 52, "−", () => { IOS.fov = Math.min(5000, Math.round(IOS.fov * 1.25 / 100) * 100); TPM.built = ""; }, { key: "izo", size: 32 });
@@ -13861,6 +13876,7 @@ function octFluxRun(cp){
 /* ── THE FRAME LOOP ── */
 function octFrame(dt, k){
   if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.visible = false;
+  if (OCT.vs && OCT.vs.run){ if (!TPM.laserOn || !k || !STK.Q){ octBeam(false); return; } const sd = dt * k; OCT.t += sd; OCT.scanU = (OCT.scanU + dt * 4) % 1; octVolStep(sd); octBeam(true); TPM.dirty = true; TPM.newFrame = true; return; }   // a volume scan (2026-12-12)
   const on = TPM.laserOn && TPM.live;
   if (!on || !k){ octBeam(false); return; }
   if (!STK.on || !STK.net){ OCT.msg = "Starting the blood-flow model…"; if (!OCT.starting){ OCT.starting = true; (async () => { try { if (DSX.flowNet) await setStroke(true, { quiet: true, rbc: false }); else OCT.msg = "OCT needs the blood-flow network (MICrONS only)."; } finally { OCT.starting = false; } })(); } return; }
@@ -13906,7 +13922,7 @@ function octPlane3d(){
   OCT.g3.grp.visible = TPM.inst === "oct";
   OCT.g3.tex.needsUpdate = true;
 }
-function octClear3d(){ if (OCT.g3 && OCT.g3.grp.parent) OCT.g3.grp.parent.remove(OCT.g3.grp); OCT.g3 = null; if (OCT.beam) OCT.beam.visible = false; }
+function octClear3d(){ if (OCT.g3 && OCT.g3.grp.parent) OCT.g3.grp.parent.remove(OCT.g3.grp); OCT.g3 = null; if (OCT.beam) OCT.beam.visible = false; if (OCT.vs){ OCT.vs.run = false; if (OCT.vs.grp) OCT.vs.grp.visible = false; } }
 /* ── PAINT: the en-face picture and the B-scan ── */
 const octHot = t => { t = Math.max(0, Math.min(1, t)); return [255 * Math.min(1, 1.6 * t), 255 * Math.max(0, Math.min(1, 1.8 * t - 0.5)), 255 * Math.max(0, 2.2 * t - 1.2)]; };
 const octDepthCol = (t, b) => { const h = (1 - t) * 0.75; const f = k => { const x = (k + h * 6) % 6; return Math.max(0, Math.min(1, Math.abs(x - 3) - 1)); }; return [255 * b * f(5), 255 * b * f(3), 255 * b * f(1)]; };
@@ -13928,6 +13944,7 @@ function octMap(kind, a, nX, nY, extra){
   g.putImageData(im, 0, 0); return cv;
 }
 function octPaint(){
+  if (OCT.vs && OCT.vs.enCv) octVolEn();
   const P = OCT.prod; if (!P) return;
   const v = OCT.view, nL = P.nL, nZ = P.nZ;
   const en = { struct: ["struct", P.struct], angio: ["angio", P.angio], adep: ["adep", P.adep, P.angio], dop: ["dop", P.dop, P.struct ? Float32Array.from(P.struct, x => Math.min(1, x * 3)) : null], spd: ["spd", P.spd], dif: ["dif", P.dif] }[v];
@@ -13937,42 +13954,259 @@ function octPaint(){
   const b = OCT.bcv || (OCT.bcv = document.createElement("canvas")); b.width = nL; b.height = nZ; b.getContext("2d").drawImage(OCT.bimg, 0, 0);
 }
 /* ── THE 3D RIG: the OCT engine (source, interferometer, spectrometer), fibre, scan head with galvos, objective ── */
-function octRigBuild(){
-  const grp = new THREE.Group(), mm = 1000, A = { oct: true }, O = OCT_OBJ[OCT.obj];
-  const mat = (c, op, e) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: 0.25, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+/* ── SHARED RIG PARTS (2026-12-12, Søren: "The PC is just a black box, it could look a bit more like a real PC";
+   "the laser should be connected to some box"): a tower PC with a glass side, a monitor showing the live picture,
+   a desk; a front-panelled driver/controller box; light columns through see-through barrels. Sizes in mm. ── */
+function rigKit(grp, mm){
+  const mat = (c, op, e, mt, ei) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.45, metalness: mt != null ? mt : 0.3, transparent: op < 1, opacity: op, emissive: e || 0x000000, emissiveIntensity: ei || 1, side: THREE.DoubleSide, depthWrite: op >= 1 });
   const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const box = (w, h, d, c, x, y, z, op, e) => add(new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), typeof c === "object" ? c : mat(c, op == null ? 1 : op, e)), x, y, z);
+  const disc = (r, t, c, x, y, z, ax, e) => { const m = add(new THREE.Mesh(new THREE.CylinderGeometry(r * mm, r * mm, t * mm, 28), mat(c, 1, e)), x, y, z); if (ax === "x") m.rotation.z = Math.PI / 2; if (ax === "z") m.rotation.x = Math.PI / 2; return m; };
+  const ring = (r, t, c, x, y, z, ax, e) => { const m = add(new THREE.Mesh(new THREE.TorusGeometry(r * mm, t * mm, 8, 32), mat(c, 1, e, 0.2)), x, y, z); if (ax === "x") m.rotation.y = Math.PI / 2; return m; };
+  const panelTex = (w, h, draw) => { const cv = document.createElement("canvas"); cv.width = w; cv.height = h; draw(cv.getContext("2d"), w, h); const t = new THREE.CanvasTexture(cv); return { cv, t }; };
+  const K = {
+    mat, add, box,
+    /* a tower PC (front panel +x, glass side +z, back with the ports -x) on a desk, its monitor and keyboard beside it.
+       (x, y, z): the tower's centre on the desk top. src(): the canvas the software is showing, or null. */
+    pc(x, y, z, src, title, A){
+      const W = 40, H = 80, D = 70, cx = x, cy = y + H / 2;
+      /* the desk */
+      box(150, 3, 95, 0x3d2f22, x + 50, y - 1.5, z, 1);
+      for (const [dx, dz] of [[-22, -44], [122, -44], [-22, 44], [122, 44]]) box(3, 40, 3, 0x2a2f36, x + dx, y - 23, z + dz);
+      /* the case: steel shell, tempered-glass side */
+      const steel = mat(0x1c2128, 1, 0, 0.6);
+      box(W, 2, D, steel, cx, y + H - 1, z); box(W, 2, D, steel, cx, y + 1, z);
+      box(2, H, D, steel, cx + W / 2 - 1, cy, z); box(2, H, D, steel, cx - W / 2 + 1, cy, z); box(W, H, 1.5, steel, cx, cy, z - D / 2 + 0.75);
+      box(W - 2, H - 2, 0.8, 0x9fb4c8, cx, cy, z + D / 2 - 0.4, 0.14);
+      /* inside: motherboard, CPU cooler, RAM, graphics card, power supply, fans that glow */
+      box(30, 44, 1, 0x0e2a1f, cx - 2, y + 54, z - D / 2 + 2);
+      box(13, 13, 11, 0x8b949e, cx - 4, y + 62, z - D / 2 + 9); disc(6, 1.5, 0x30363d, cx - 4, y + 62, z - D / 2 + 15.5, "z"); ring(6, 0.5, 0x58a6ff, cx - 4, y + 62, z - D / 2 + 16.4, null, 0x58a6ff);
+      for (let i = 0; i < 4; i++) box(1, 13, 3, i % 2 ? 0x30363d : 0x484f58, cx + 6 + i * 1.8, y + 62, z - D / 2 + 4);
+      box(30, 5, 15, 0x161b22, cx - 3, y + 42, z - D / 2 + 9.5); box(30, 0.6, 0.6, 0x000000, cx - 3, y + 44.6, z - D / 2 + 17, null, 0x3fb950);
+      disc(5, 0.8, 0x30363d, cx - 10, y + 39.3, z - D / 2 + 9.5); disc(5, 0.8, 0x30363d, cx + 4, y + 39.3, z - D / 2 + 9.5);
+      box(W - 4, 1, D - 4, 0x21262d, cx, y + 20, z); box(22, 12, 30, 0x30363d, cx - 7, y + 10, z - D / 2 + 17);
+      for (const fy of [24, 44, 64]){ disc(7, 1.2, 0x21262d, cx + W / 2 - 3, y + fy, z, "x"); ring(7, 0.5, 0x79c0ff, cx + W / 2 - 3.8, y + fy, z, "x", 0x79c0ff); }
+      disc(6, 1.2, 0x21262d, cx - W / 2 + 3, y + 66, z - 18, "x");
+      /* the front: mesh, power button with its ring, USB */
+      for (let i = 0; i < 9; i++) box(0.3, H - 10, 0.6, 0x0d1117, cx + W / 2 + 0.2, cy, z - 28 + i * 7);
+      disc(2, 0.8, 0x30363d, cx + W / 2 + 0.5, y + H - 8, z + 25, "x"); ring(2.2, 0.3, 0x58a6ff, cx + W / 2 + 0.9, y + H - 8, z + 25, "x", 0x58a6ff);
+      box(0.5, 1.2, 3, 0x0d1117, cx + W / 2 + 0.3, y + H - 8, z + 18); box(0.5, 1.2, 3, 0x0d1117, cx + W / 2 + 0.3, y + H - 8, z + 13);
+      /* the back: I/O shield and slot covers, where the instrument's cables go in */
+      box(0.5, 16, 6, 0x8b949e, cx - W / 2 - 0.3, y + 62, z - 26); for (let i = 0; i < 4; i++) box(0.5, 1.6, 14, 0x8b949e, cx - W / 2 - 0.3, y + 46 - i * 3.5, z - 22);
+      /* the monitor, the keyboard and mouse */
+      const mx = x + 75;
+      box(26, 1.2, 16, 0x21262d, mx, y + 0.6, z - 10); box(3, 26, 3, 0x30363d, mx, y + 13, z - 14);
+      box(90, 54, 3, 0x0d1117, mx, y + 50, z - 14);
+      const scr = panelTex(384, 224, g => { g.fillStyle = "#0d1117"; g.fillRect(0, 0, 384, 224); });
+      const sm = new THREE.Mesh(new THREE.PlaneGeometry(86 * mm, 50 * mm), new THREE.MeshBasicMaterial({ map: scr.t, side: THREE.FrontSide })); add(sm, mx, y + 50, z - 12.4);
+      box(62, 2, 18, 0x21262d, mx, y + 1, z + 22); for (let r = 0; r < 4; r++) box(56, 0.6, 3, 0x484f58, mx, y + 2.2, z + 16 + r * 4);
+      box(6, 2, 10, 0x21262d, mx + 42, y + 1, z + 22);
+      if (A){ A.pcScr = { cv: scr.cv, tex: scr.t, src, title, t: 0 }; rigScreenDraw(A.pcScr); }
+      return { back: [cx - W / 2 - 0.5, y + 50, z - 22], top: [cx, y + H, z] };
+    },
+    /* a driver/controller box with a front panel facing +z: an LCD, a knob, a key and a power LED */
+    driver(x, y, z, w, h, d, lines, on){
+      box(w, h, d, 0x30363d, x, y + h / 2, z); box(w + 0.4, h * 0.15, d + 0.4, 0x484f58, x, y + h - h * 0.075, z);
+      const lcd = panelTex(256, 96, (g, W, H) => { g.fillStyle = on ? "#0b2a14" : "#0b0f0b"; g.fillRect(0, 0, W, H); g.fillStyle = on ? "#7ee787" : "#2d4a33"; g.font = "bold 22px monospace"; lines.forEach((t, i) => g.fillText(t, 10, 30 + i * 28)); });
+      const lm = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.55 * mm, h * 0.42 * mm), new THREE.MeshBasicMaterial({ map: lcd.t })); add(lm, x - w * 0.15, y + h * 0.58, z + d / 2 + 0.2);
+      disc(h * 0.13, 3, 0x8b949e, x + w * 0.3, y + h * 0.55, z + d / 2 + 1.5, "z");
+      disc(h * 0.06, 2, 0xd4af37, x + w * 0.3, y + h * 0.22, z + d / 2 + 1, "z");
+      add(new THREE.Mesh(new THREE.SphereGeometry(h * 0.05 * mm, 10, 8), mat(on ? 0x3fb950 : 0x1f3a24, 1, on ? 0x3fb950 : 0)), x - w * 0.4, y + h * 0.22, z + d / 2 + 0.5);
+      return { back: [x, y + h / 2, z - d / 2], top: [x, y + h, z] };
+    },
+    cable(pts, r, c){ const cv = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0] * mm, p[1] * mm, p[2] * mm)), false, "centripetal"); const m = new THREE.Mesh(new THREE.TubeGeometry(cv, Math.max(16, pts.length * 14), (r || 1.2) * mm, 8), mat(c || 0x161b22, 1, 0, 0.1)); grp.add(m); return m; },
+    /* light along the optical axis: [[y, r], …] joined by open cones, additive */
+    column(stops, col, op){
+      const ms = [];
+      for (let i = 0; i + 1 < stops.length; i++){ const [y0, r0] = stops[i], [y1, r1] = stops[i + 1];
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r1 * mm, r0 * mm, (y1 - y0) * mm, 32, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op || 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+        m.renderOrder = 10; add(m, 0, (y0 + y1) / 2, 0); ms.push(m); }
+      return ms;
+    }
+  };
+  return K;
+}
+/* the monitor: the software's window with the live picture in it */
+function rigScreenDraw(S){
+  const g = S.cv.getContext("2d"), W = S.cv.width, H = S.cv.height;
+  g.fillStyle = "#0d1117"; g.fillRect(0, 0, W, H);
+  g.fillStyle = "#161b22"; g.fillRect(0, 0, W, 22); g.fillStyle = "#c9d1d9"; g.font = "bold 13px system-ui, sans-serif"; g.fillText(S.title || "Acquisition", 8, 16);
+  ["#ff5f56", "#ffbd2e", "#27c93f"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(W - 14 - i * 14, 11, 4, 0, 7); g.fill(); });
+  let src = null; try { src = S.src && S.src(); } catch (e){}
+  if (src && src.width){ const s = Math.min((W - 120) / src.width, (H - 32) / src.height), w = src.width * s, h = src.height * s; g.imageSmoothingEnabled = false; g.drawImage(src, 6, 27, w, h); g.imageSmoothingEnabled = true;
+    g.fillStyle = "#8b949e"; g.font = "11px system-ui, sans-serif"; ["Live", "Exposure", "Gain", "ROI", "Save"].forEach((t, i) => { g.fillStyle = "#21262d"; g.fillRect(W - 106, 30 + i * 30, 100, 24); g.fillStyle = "#c9d1d9"; g.fillText(t, W - 98, 46 + i * 30); }); }
+  else { g.fillStyle = "#484f58"; g.font = "14px system-ui, sans-serif"; g.fillText("No picture yet", W / 2 - 50, H / 2); }
+  S.tex.needsUpdate = true;
+}
+function rigScreenTick(A, dt){
+  const S = A && A.pcScr; if (!S) return;
+  S.t += dt; if (S.t < 0.25) return; S.t = 0; rigScreenDraw(S);
+}
+/* AUTO RANGE AFTER "BEST" (2026-12-12, Søren: "When pressing Best … the detectors also had the auto range, so that the
+   picture is not over-saturated"): for the next few new frames, the PMT gains (or the speckle laser's power) are
+   stepped until nothing saturates and the brightest 1 % sit at ~65 % of the 12-bit range; then each channel's display
+   window is set as its Auto button does. */
+function toptArTick(){
+  const R = TOPT.ar; if (!R) return;
+  if (R.t === "lsci"){
+    const fr = LSP.fr; if (!fr || fr === R.last || !(fr.mean > 0)) return; R.last = fr; R.left--;
+    const ok = fr.sat < 0.002 && fr.mean > 1200 && fr.mean < 2200;
+    if (!ok){ LSP.power = toptClamp(LSP.power * Math.max(0.5, Math.min(2, 1600 / fr.mean)) * (fr.sat >= 0.002 ? 0.8 : 1), 0.1, 4); }
+    if (ok || R.left <= 0){ TOPT.ar = null; TOPT.arMsg = "Auto range: mean " + Math.round(fr.mean) + " / 4095, saturated " + (fr.sat * 100).toFixed(2) + " %"; }
+    return;
+  }
+  const cur = TPM.cur, h = TPM.pmt[0].hist; if (!cur || cur === R.last || h === R.lastH) return; R.last = cur; R.lastH = h; R.left--;
+  if (R.skip > 0){ R.skip--; return; }                    // the first frame after Apply was taken with the old settings
+  if (TPM.mode === "ls"){ TPM.pmt.forEach(pm => { if (pm.on) tpmAutoLS(pm); }); TOPT.ar = null; TOPT.arMsg = "Auto range: display windows set"; return; }
+  let done = true;
+  TPM.pmt.forEach(pm => {
+    if (!pm.on) return; const st = tpmChanStat(pm); if (!st) return;
+    if (st.sat > 0.0005){ (R.down || (R.down = {}))[pm.key] = 1; pm.gain = toptClamp(pm.gain - Math.max(0.05, Math.min(0.15, st.sat * 4)), 0, 1); done = false; }
+    else if (st.p99 < 0.45 && pm.gain < 1 && !(R.down && R.down[pm.key])){ pm.gain = toptClamp(pm.gain + Math.min(0.12, Math.log10(0.65 / Math.max(0.02, st.p99)) / 3), 0, 1); done = false; }
+  });
+  if (!done){ R.skip = Math.max(0, (TPM.avg || 1) > 1 ? 1 : 0); }
+  if (done || R.left <= 0){
+    TPM.pmt.forEach(pm => { if (pm.on) tpmAuto(pm); });
+    TOPT.ar = null; TOPT.arMsg = "Auto range: " + TPM.pmt.filter(p => p.on).map(p => p.key.toUpperCase() + " gain " + p.gain.toFixed(2) + ", saturated " + ((p.sat || 0) * 100).toFixed(2) + " %").join(" · ");
+  }
+}
+function octRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { oct: true }, O = OCT_OBJ[OCT.obj], on = !!TPM.laserOn;
+  const mat = (c, op, e) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: 0.25, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const glass = (op) => new THREE.MeshStandardMaterial({ color: 0xbfe3ff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: op || 0.45, emissive: 0x0b1a24, side: THREE.DoubleSide, depthWrite: false });
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const box = (w, h, d, c, x, y, z, op) => add(new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), mat(c, op == null ? 1 : op)), x, y, z);
+  const cyl = (r1, r2, h, c, x, y, z, ax, op) => { const m = add(new THREE.Mesh(new THREE.CylinderGeometry(r1 * mm, r2 * mm, h * mm, 28), typeof c === "object" ? c : mat(c, op == null ? 1 : op)), x, y, z); if (ax === "x") m.rotation.z = Math.PI / 2; if (ax === "z") m.rotation.x = Math.PI / 2; return m; };
+  const tube = (pts, r, c, op) => { const cv = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(p[0] * mm, p[1] * mm, p[2] * mm)), false, "centripetal"); const m = new THREE.Mesh(new THREE.TubeGeometry(cv, Math.max(12, pts.length * 12), r * mm, 8), mat(c, op == null ? 1 : op)); grp.add(m); return m; };
   const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
-  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
+  const tag = (t, part, side, h, dx) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * (dx || 30);
     const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
     grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
-  /* objective, then the scan lens and two galvo mirrors in a block, a collimator and the fibre */
-  add(new THREE.Mesh(new THREE.CylinderGeometry(13 * mm, 10 * mm, 40 * mm, 40), mat(0x2b2f36, 1)), 0, 20, 0);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(8 * mm, 8 * mm, 1.2 * mm, 32), mat(0xbfe3ff, 0.5, 0x0b1a24)), 0, 0.6, 0);
-  tag("Objective " + OCT.obj + " NA " + O.na + " · " + O.w0 + " µm spot", [-13, 20], -1);
-  /* the scan head: a see-through housing with the two galvo mirrors INSIDE it, each on its motor (2026-12-12: they sat
-     at z 21 mm, outside the 40 mm deep box) */
-  add(new THREE.Mesh(new THREE.BoxGeometry(50 * mm, 40 * mm, 40 * mm), mat(0x3b4252, 0.28)), 0, 62, 0);
-  for (let i = 0; i < 2; i++){
-    const m = new THREE.Mesh(new THREE.BoxGeometry(12 * mm, 1.2 * mm, 12 * mm), mat(0xdde6f0, 1, 0x101820)); m.rotation.z = Math.PI / 4; m.rotation.y = i ? Math.PI / 2 : 0; add(m, i ? -10 : 10, 62, 0);
-    const mo = new THREE.Mesh(new THREE.CylinderGeometry(3.5 * mm, 3.5 * mm, 8 * mm, 20), mat(0x6e7681, 1));
-    if (i){ mo.rotation.z = Math.PI / 2; add(mo, -19, 62, 0); } else { mo.rotation.x = Math.PI / 2; add(mo, 10, 62, -12); }      // x mirror's motor behind it, y mirror's beside it
+  /* light: violet, additive, so it glows through the see-through housings (1310 nm is invisible; drawn violet) */
+  const lightM = op => new THREE.MeshBasicMaterial({ color: 0xb07cff, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false });
+  const UY = new THREE.Vector3(0, 1, 0);
+  const segMesh = (op, cone) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(cone ? 0 : 1, 1, 1, cone ? 24 : 10), lightM(op)); m.renderOrder = 10; grp.add(m); return m; };
+  const setSeg = (m, a, b, r) => { const d = b.clone().sub(a), L = d.length(); if (L < 1){ m.visible = false; return; } m.visible = true; m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(UY, d.multiplyScalar(1 / L)); m.scale.set(r, L, r); };
+  const V = (x, y, z) => new THREE.Vector3(x * mm, y * mm, z * mm);
+  const ray = (a, b, r, op) => { const m = segMesh(op || 0.75); setSeg(m, V(...a), V(...b), r * mm); return m; };
+
+  /* ── THE OBJECTIVE (2026-12-12): a see-through barrel with its lens groups, the focus ring, the thread ── */
+  cyl(13, 10, 40, 0x2b2f36, 0, 20, 0, null, 0.3);
+  cyl(10.5, 10.5, 3, 0x8b949e, 0, 41.5, 0);                                // RMS/M25 thread to the scan head
+  cyl(13.4, 13.4, 5, 0x161b22, 0, 31, 0);                                  // knurled correction/focus ring
+  cyl(12.6, 12.4, 1.4, OCT.obj === "5x" ? 0xd73a49 : 0xe3b341, 0, 25, 0); // the magnification colour band
+  cyl(9, 9, 2.6, glass(0.5), 0, 36, 0);                                    // the back lens (entrance pupil)
+  cyl(9.3, 9.3, 2, glass(0.5), 0, 29, 0); cyl(9.3, 9.3, 2, glass(0.35), 0, 27, 0);   // a cemented doublet: colour correction 1250–1370 nm
+  cyl(8.2, 8.2, 2.4, glass(0.5), 0, 18, 0);
+  cyl(7, 7, 2.2, glass(0.5), 0, 9, 0);
+  cyl(8, 8, 1.2, glass(0.55), 0, 0.6, 0);                                  // the front lens
+  tag("Objective " + OCT.obj + " NA " + O.na + " · " + O.w0 + " µm spot · " + O.wd + " mm working distance", [-13, 20], -1);
+  tag("Lens groups, coated for 1250–1370 nm; a doublet corrects the colour", [-10, 28], -1, 3600, 24);
+  tag("Back aperture: the beam pivots here", [-9, 36], -1, 3600, 18);
+
+  /* ── THE SCAN HEAD: see-through housing; collimator → x galvo → y galvo → scan lens → objective ── */
+  box(50, 40, 40, 0x3b4252, 0, 62, 0, 0.22);
+  box(50, 2, 40, 0x30363d, 0, 43, 0);                                       // base plate with the objective thread
+  const mirror = (x, axis, motorAt, motorAx) => {
+    const g = new THREE.Group(); g.position.set(x * mm, 62 * mm, 0); grp.add(g);
+    const holder = new THREE.Group(); g.add(holder);
+    const n = new THREE.Vector3(-1, 1, 0).normalize();
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(12 * mm, 1.2 * mm, 12 * mm), mat(0xe8eef7, 1, 0x4a5260)); plate.quaternion.setFromUnitVectors(UY, n); holder.add(plate);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(12.4 * mm, 0.8 * mm, 12.4 * mm), mat(0x6e7681, 1)); back.quaternion.copy(plate.quaternion); back.position.copy(n).multiplyScalar(-1000); holder.add(back);
+    cyl(3.5, 3.5, 10, 0x3b4a63, motorAt[0], motorAt[1], motorAt[2], motorAx);
+    return { holder, axis };
+  };
+  A.mx = mirror(16, new THREE.Vector3(0, 1, 0), [16, 51, 0], null);         // x galvo: turns about the incoming beam, motor under it
+  A.my = mirror(0, new THREE.Vector3(0, 0, 1), [0, 62, -12], "z");           // y galvo: turns about z, motor behind it
+  tag("x galvo: sweeps the beam along each B-scan", [22, 66], 1, 4000, 24);
+  tag("y galvo: one step per B-scan", [-6, 70, -12], -1, 4000, 26);
+  cyl(8, 8, 1.6, glass(0.5), 0, 48, 0);                                     // scan lens
+  tag("Scan lens: the beam enters the objective tilted but always through the back aperture", [8, 48], 1, 3600, 24);
+  /* galvo drivers: servo boards that make the mirrors follow the DAQ's voltage */
+  box(14, 2, 24, 0x1f6f43, -36, 52, 0); box(4, 3, 4, 0x111111, -36, 54, -6); box(4, 3, 4, 0x111111, -36, 54, 6);
+  tube([[-36, 53, 8], [-20, 56, 10], [-5, 60, -12]], 0.5, 0x333333);
+  tube([[-36, 53, -8], [-10, 50, -8], [16, 51, -3]], 0.5, 0x333333);
+  tag("Galvo drivers (servo boards)", [-43, 52], -1, 3600, 16);
+
+  /* the collimator over the x galvo: the fibre's light leaves the tip and a lens makes it a parallel 2 mm beam */
+  cyl(4, 4, 30, 0x6e7681, 16, 97, 0, null, 0.35);
+  cyl(3.4, 3.4, 1.4, glass(0.6), 16, 86, 0);
+  tag("Collimator: fibre tip + lens → 2 mm parallel beam", [20, 97], 1);
+  tube([[16, 112, 0], [16, 160, 0], [90, 185, 0], [175, 150, 0], [200, 118, 0]], 1.6, 0xffb000);
+  tag("Sample-arm fibre", [60, 180], -1, 3600, 20);
+
+  /* ── THE OCT ENGINE, OPENED UP ── */
+  box(150, 60, 90, 0x1f2937, 230, 85, 0, 0.2);
+  box(150, 2, 90, 0x30363d, 230, 56, 0);                                    // breadboard
+  tag("OCT engine (housing drawn see-through)", [230, 115, -45], -1, 4500, 90);
+  /* the source: two superluminescent diodes in butterfly packages, combined into one fibre */
+  for (const z of [-34, -20]){ box(14, 5, 9, 0x9a6b2f, 172, 60, z); for (let i = 0; i < 7; i++){ box(0.6, 0.6, 3, 0xd4af37, 166 + i * 2, 59, z - 6); box(0.6, 0.6, 3, 0xd4af37, 166 + i * 2, 59, z + 6); } }
+  tag("1310 nm source: two SLDs (1250 + 1370 nm) → 170 nm wide", [165, 60, -34], -1, 3600, 22);
+  cyl(1.6, 1.6, 10, 0x8b949e, 190, 60, -27, "x"); tag("WDM combiner", [190, 63, -27], -1, 3000, 40);
+  cyl(2.4, 2.4, 12, 0x58606b, 205, 60, -27, "x"); tag("Isolator: nothing returns into the SLDs", [205, 64, -27], -1, 3000, 60);
+  cyl(2.2, 2.2, 14, 0x58a6ff, 222, 60, 0, "x"); tag("50/50 fibre coupler = the interferometer", [222, 64, 0], 1, 3600, 22);
+  for (let i = 0; i < 3; i++) cyl(4, 4, 1, 0x30363d, 205 + i * 7, 75, 25, "x");
+  tag("Polarisation paddles: match the two arms' polarisation", [198, 75, 25], -1, 3000, 22);
+  /* the reference arm: collimator → dispersion glass → ND filter → mirror on a stage */
+  cyl(2.5, 2.5, 8, 0x6e7681, 240, 62, -30, "x"); box(8, 6, 6, 0xbfe3ff, 255, 62, -30, 0.45); box(1, 8, 8, 0x444c56, 268, 62, -30, 0.7);
+  box(2, 10, 10, 0xe8eef7, 292, 62, -30); box(16, 3, 14, 0x58606b, 292, 58, -30);
+  tag("Reference arm: dispersion glass, ND filter, mirror on a stage (path = brain path)", [292, 66, -30], 1, 3600, 22);
+  /* the spectrometer: collimator → transmission grating → lens → 1024-px InGaAs line camera */
+  cyl(2.5, 2.5, 8, 0x6e7681, 240, 62, 20, "x");
+  { const gr = box(1, 10, 10, 0x8957e5, 256, 62, 20, 0.7); gr.rotation.y = -0.5; }
+  cyl(9, 9, 1.6, glass(0.5), 274, 62, 31, "x");
+  box(4, 8, 22, 0x0f766e, 293, 62, 33);
+  tag("Spectrometer: grating spreads the wavelengths over a 1024-px line camera", [295, 66, 33], 1, 3600, 18);
+  /* fibres inside the engine */
+  tube([[179, 60, -34], [185, 60, -30], [190, 60, -27]], 0.5, 0xffb000); tube([[179, 60, -20], [185, 60, -24], [190, 60, -27]], 0.5, 0xffb000);
+  tube([[211, 60, -27], [216, 60, -10], [215, 60, 0]], 0.5, 0xffb000);
+  tube([[229, 60, 0], [232, 62, -20], [236, 62, -30]], 0.5, 0xffb000);
+  tube([[229, 60, 0], [205, 75, 18], [226, 75, 25], [232, 62, 20], [236, 62, 20]], 0.5, 0xffb000);
+  tube([[229, 61, 2], [215, 90, 0], [200, 118, 0]], 0.5, 0xffb000);
+  /* ── THE PC: frame grabber in, GPU for the FFTs, DAQ out to the galvos ── */
+  const K = rigKit(grp, mm), PC = K.pc(345, 30, 0, () => OCT.cv, "OCT · " + OCT.view, A);
+  tag("PC · GPU: an FFT per spectrum → A-scans; then decorrelation, phase, g1 fits", [342, 72, -26], 1, 4200, 50);
+  tag("Frame grabber in (the camera's spectra), DAQ card out (galvo voltages, a trigger per A-scan)", [324.5, 76, -22], -1, 3600, 20);
+  tube([[295, 62, 44], [312, 70, 30], [318, 84, -22], [324.5, 80, -22]], 0.9, 0x161b22);
+  tube([[324.5, 74, -26], [300, 40, 50], [100, 20, 60], [-30, 30, 30], [-36, 51, 0]], 0.9, 0x161b22);
+
+  /* ── THE LIGHT (2026-12-12, Søren: "there should actually be light, and the mirrors moving when scanning") ── */
+  if (on){
+    /* the fixed parts inside the engine */
+    ray([244, 62, -30], [291, 62, -30], 0.9, 0.6);                         // reference arm, free space
+    ray([244, 62, 20], [256, 62, 20], 0.9, 0.6);                           // into the spectrometer
+    const C = [0xb07cff, 0x9a6bff, 0xc07cf0, 0xd07ce0, 0xe07cc8];          // the spread spectrum, false colour
+    C.forEach((c, i) => { const z = 25 + i * 4, m = segMesh(0.7); m.material.color.setHex(c); setSeg(m, V(256, 62, 20), V(274, 62, z), 0.35 * mm);
+      const m2 = segMesh(0.7); m2.material.color.setHex(c); setSeg(m2, V(274, 62, z), V(291, 62, 25 + i * 4.4), 0.3 * mm); });
+    /* the fibre tip spreads inside the collimator, then a parallel beam to the x galvo */
+    { const m = segMesh(0.7, true); setSeg(m, V(16, 86, 0), V(16, 111, 0), 1 * mm); }
+    ray([16, 86, 0], [16, 62, 0], 1);
+    A.seg = [segMesh(0.75), segMesh(0.75), segMesh(0.75)];                 // x galvo → y galvo → scan lens → back aperture
+    A.cone = segMesh(0.45, true);                                          // through the objective to the focus
+    tag("Back-scattered light returns the same way to the coupler", [-4, 80], -1, 3600, 22);
   }
-  tag("Two galvo mirrors: x (B-scan) and y", [25, 62], 1);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(4 * mm, 4 * mm, 30 * mm, 20), mat(0x6e7681, 1)), 0, 97, 0);
-  tag("Collimator", [4, 97], 1);
-  const fib = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 112 * mm, 0), new THREE.Vector3(0, 160 * mm, 0), new THREE.Vector3(90 * mm, 180 * mm, 0), new THREE.Vector3(170 * mm, 110 * mm, 0)], false, "centripetal");
-  grp.add(new THREE.Mesh(new THREE.TubeGeometry(fib, 48, 1.6 * mm, 8), mat(0xffb000, 1)));
-  /* the OCT engine: source, fibre coupler, reference arm, spectrometer with line camera */
-  add(new THREE.Mesh(new THREE.BoxGeometry(150 * mm, 60 * mm, 90 * mm), mat(0x1f2937, 1)), 230, 85, 0);
-  add(new THREE.Mesh(new THREE.BoxGeometry(30 * mm, 14 * mm, 20 * mm), mat(0x9a6b2f, 1)), 190, 122, -25); tag("1310 nm source (SLDs, 170 nm)", [175, 122, -25], -1, 4500);
-  add(new THREE.Mesh(new THREE.CylinderGeometry(5 * mm, 5 * mm, 22 * mm, 16), mat(0x58a6ff, 1)), 230, 122, 0); tag("Interferometer + reference mirror", [235, 134, 0], 1, 4500);
-  add(new THREE.Mesh(new THREE.BoxGeometry(40 * mm, 14 * mm, 26 * mm), mat(0x0f766e, 1)), 275, 122, 25); tag("Spectrometer: grating + 1024-px line camera", [295, 118, 25], 1, 4500);
-  add(new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x111827, 1)), 360, 85, 0); tag("PC: FFT → A-scans; decorrelation, phase, g1 fits", [390, 100], 1, 5500);
   /* the window under it */
   const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert(), wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi);
   tag("Cranial window (glass + dental cement)", [wc.x / mm - 6, -O.wd + 2.2, wc.z / mm], -1);
   tag("1310 nm beam: near-infrared, invisible (drawn violet)", [6, -O.wd / 2], 1);
   TPM.rigAnim = A; return grp;
+}
+/* every frame while the rig is shown: turn the galvos to the point being scanned, and redraw the beam through them */
+function octRigAnim(dt, A){
+  const R = TPM.rigMesh; if (!R || !TPM.grp) return;
+  const Bs = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, mm = 1000;
+  const p = c0.clone().addScaledVector(Bs.e1, (OCT.scanU - 0.5) * F).addScaledVector(Bs.e2, (OCT.by - 0.5) * F);
+  TPM.grp.updateMatrixWorld(true);
+  const s = R.worldToLocal(TPM.grp.localToWorld(p));                       // the spot, in the rig's own frame (µm)
+  const nx = Math.max(-0.6, Math.min(0.6, s.x / F)), nz = Math.max(-0.6, Math.min(0.6, s.z / F));
+  const ax = nz * 0.35, ay = nx * 0.35;                                    // mirror angles, exaggerated to be seen
+  A.mx.holder.quaternion.setFromAxisAngle(A.mx.axis, ax); A.my.holder.quaternion.setFromAxisAngle(A.my.axis, ay);
+  if (!A.seg) return;
+  const P1 = new THREE.Vector3(16 * mm, 62 * mm, 0), P2 = new THREE.Vector3(0, 62 * mm, 16 * mm * Math.tan(2 * ax));
+  const L = new THREE.Vector3(14 * mm * Math.tan(2 * ay), 48 * mm, P2.z), P3 = new THREE.Vector3(0, 36 * mm, 0);
+  const set = (m, a, b, r) => { const d = b.clone().sub(a), n = d.length(); m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.multiplyScalar(1 / n)); m.scale.set(r, n, r); };
+  set(A.seg[0], P1, P2, mm); set(A.seg[1], P2, L, mm); set(A.seg[2], L, P3, mm);
+  set(A.cone, P3, s, 1.2 * mm);
 }
 /* ── THE PANEL ── */
 function octDraw(P, g){
@@ -13995,8 +14229,9 @@ function octMonitor(P, g, x, y, s){
   const Pr = OCT.prod, en = OCT.plane !== "b";
   if (Pr && OCT.cv){
     g.imageSmoothingEnabled = false;
-    if (en) g.drawImage(OCT.cv, x, y, s, s);
-    else { const h = s * OCT.zMax / OCT.fov; g.drawImage(OCT.bimg, x, y, s, Math.min(s, h)); }
+    const VS = octVsShow();
+    if (en) g.drawImage(VS && VS.enCv ? VS.enCv : OCT.cv, x, y, s, s);
+    else { const h = s * OCT.zMax / OCT.fov; g.drawImage(VS && VS.rows[VS.sel] ? octVolRowCv(VS.rows[VS.sel]) : OCT.bimg, x, y, s, Math.min(s, h)); }
     g.imageSmoothingEnabled = true;
     if (en){ g.strokeStyle = "rgba(255,216,74,0.8)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, y + OCT.by * s); g.lineTo(x + s, y + OCT.by * s); g.stroke(); g.setLineDash([]); }
     else { const h = s * OCT.zMax / OCT.fov, zy = y + OCT.zD / OCT.zMax * Math.min(s, h); g.strokeStyle = "rgba(255,216,74,0.7)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, zy); g.lineTo(x + s, zy); g.stroke(); g.setLineDash([]); }
@@ -14017,6 +14252,7 @@ function octMonitor(P, g, x, y, s){
   tpmTxt(g, en ? "Press the picture: move the B-scan line (yellow)" + (TPM.tab === "dls" ? " / pick a voxel" : "") : "Press the B-scan: " + (TPM.tab === "flux" ? "pick a capillary" : TPM.tab === "dls" ? "pick a voxel" : "set the en-face depth"), x, yy + 60, 19, "#8b949e", s + 40);
   P.btns.push({ x, y, w: s, h: s, key: P.id + ":octmon", hold: null, act: () => {
     const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (u > 1 - 140 / s && v < 72 / s) return;                                     // the − / + buttons, not the picture
     if (en){ if (TPM.tab === "dls") OCT.pick = { u, z: OCT.zD, yv: v }; OCT.by = Math.max(0.005, Math.min(0.995, v)); octAcquire(); octPaint(); octPlane3d(); return; }
     const h = Math.min(s, s * OCT.zMax / OCT.fov), z = v * s / h * OCT.zMax; if (z > OCT.zMax) return;
     if (TPM.tab === "flux" && OCT.caps && OCT.caps.length){ let bi = 0, bd = 1e9; OCT.caps.forEach((c, i) => { const d = Math.hypot((c.x - u) * OCT.fov, c.z - z); if (d < bd){ bd = d; bi = i; } }); OCT.cap = bi; OCT.flux = null; return; }
@@ -14038,16 +14274,105 @@ function octTabRig(P, g, X, Y, W){
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
   tpmLines(g, "In 3D: the violet box is the scanned volume; the B-scan stands in the tissue at the yellow line. Every signal comes from the blood-flow model (vessel lumens, flow, haematocrit). Sources: Srinivasan et al. 2010 Opt Lett 35:43 and Opt Express 18:2477; Lee et al. 2012 Opt Express 20:22262; Lee et al. 2013 JCBFM 33:1707. Attenuation, tails and diffusion are a MODEL.", X, y + 84, W, 20, "#8b949e", 4);
 }
+/* ── OCT: MOVING THE FIELD, AND A VOLUME SCAN YOU CAN WATCH (2026-12-12) ───────────────────────────────────────────────
+   Søren: "where in the menu I move the scan around? I don't want to move to the 2p every time ... It should show how the
+   volume is scanned, like we do for 2P with xy scans over z, but here it will be xz scans over y."
+   The Scans tab now has the stage (← → ↑ ↓, a quarter field a step, and "Centre on the cells") and "▶ Scan a volume":
+   B-scans (x × depth) one after another along y, each from the flow model at its moment. Each finished B-scan stands in
+   the tissue at its y, so the volume fills up in 3D (additive: vessels glow, dark tissue stays clear), the en-face picture
+   is built line by line, and the beam steps across. The real scan is fast (128 B-scans × 2 at 47k A-scans/s ≈ 0.7 s), so
+   slow motion (×1/10, ×1/50) lets it be watched. Afterwards the volume can be browsed B-scan by B-scan (slider). */
+function octVolRow(iy){
+  const G = octGeo(); if (!G || !STK.Q) return null;
+  const { nL, nZ, dz, bf } = G, tau = 1 / OCT.aRate, dtB = 0.011, w0 = OCT_OBJ[OCT.obj].w0, qq = 4 * Math.PI * OCT_N / OCT_LAM, floor = 1e-4;
+  const k0 = Math.max(0, Math.floor(OCT.z0 / dz)), k1 = Math.min(nZ - 1, Math.ceil(OCT.z1 / dz)), kzD = Math.max(0, Math.min(nZ - 1, Math.floor(OCT.zD / dz)));
+  const S = new Float32Array(nL * nZ), A = new Float32Array(nL * nZ), D = new Float32Array(nL * nZ), mip = new Float32Array(nL), dep = new Float32Array(nL), sD = new Float32Array(nL), pD = new Float32Array(nL), vv = [0, 0, 0];
+  for (let ix = 0; ix < nL; ix++){
+    let blood = 0, flowB = 0, mx = 0, mk = 0;
+    for (let iz = 0; iz < nZ; iz++){
+      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = (iz + 0.5) * dz;
+      octVel(G, v, vv); const vz = vv[0], vt = vv[1], sp = Math.hypot(vz, vt), mov = b * Math.min(1, sp / 20);
+      const att = Math.exp(-2 * (0.002 * z + 0.02 * blood)), sc = att * (1 + 2 * b), I = sc * octSpk() + floor * octSpk(), snr = sc / floor;
+      const dec = mov * (1 - Math.exp(-((vt * dtB / w0) ** 2) - ((vz * dtB / OCT_WZ) ** 2))) + (1 - Math.exp(-0.015 * flowB)) * 0.6, nse = 1 / (1 + snr);
+      const Dc = Math.min(1, dec + nse * (0.5 + 0.5 * Math.random()));
+      const wB = 2 * b / (2 * b + (1 - b) + 1e-9), ph = qq * vz * tau, sN = 1 / Math.sqrt(4 * snr + 1e-9);
+      const dph = Math.atan2(wB * Math.sin(ph) + sN * octGauss(), (1 - wB) + wB * Math.cos(ph) + sN * octGauss());
+      const j = iz * nL + ix; S[j] = I; A[j] = Dc; D[j] = dph;
+      if (iz >= k0 && iz <= k1 && Dc > mx){ mx = Dc; mk = z; }
+      if (iz === kzD){ sD[ix] = I; pD[ix] = dph; }
+      blood += b * dz; flowB += mov * dz;
+    }
+    mip[ix] = mx; dep[ix] = mk;
+  }
+  return { S, A, D, mip, dep, sD, pD };
+}
+function octVsShow(){ const V = OCT.vs; return V && (V.run || (V.done && !TPM.live)) ? V : null; }
+function octVsKind(){ return OCT.view === "struct" || OCT.view === "dif" ? "struct" : OCT.view === "dop" ? "dop" : "angio"; }
+function octVolStart(){
+  if (!STK.Q || !octGeo()){ OCT.msg = "Press ▶ Live first: the flow model starts with it."; return; }
+  octVolClear();
+  const n = OCT.nL, z = new Float32Array(n * n);
+  OCT.vs = { run: true, done: false, j: 0, acc: 0, n, rows: new Array(n), enA: z.slice(), enD: z.slice(), enS: z.slice(), enP: z.slice(), sel: 0, t0: OCT.t, slow: OCT.slow || 0.1,
+             kind: octVsKind(), grp: new THREE.Group(), enCv: null };
+  OCT.vs.grp.name = "OCT volume"; if (TPM.grp) TPM.grp.add(OCT.vs.grp);
+  TPM.live = false; if (!OCT.prod){ octAcquire(); octPaint(); }
+}
+function octVolClear(){ const V = OCT.vs; if (V && V.grp){ if (V.grp.parent) V.grp.parent.remove(V.grp); V.grp.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material){ if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); } OCT.vs = null; }
+function octVolEn(){
+  const V = OCT.vs, n = V.n, k = OCT.view;
+  V.enCv = k === "adep" ? octMap("adep", V.enD, n, n, V.enA) : k === "dop" ? octMap("dop", V.enP, n, n, null) : k === "struct" || k === "dif" ? octMap("struct", V.enS.map(x => x || 1e-6), n, n) : octMap("angio", V.enA, n, n);
+}
+function octVolRowCv(r){ const k = octVsKind(); if (!r.cv || r.cvK !== k){ r.cv = octMap(k, k === "struct" ? r.S : k === "dop" ? r.D : r.A, OCT.nL, OCT.nZ, k === "dop" ? Float32Array.from(r.S, x => Math.min(1, x * 3)) : null); r.cvK = k; } return r.cv; }
+function octVolStep(sdt){
+  const V = OCT.vs, rate = OCT.aRate / (V.n * 2);                // B-scans per second (each twice)
+  V.acc += sdt * rate * V.slow;
+  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, Z = OCT.zMax, t0 = performance.now(); let made = 0;
+  while (V.acc >= 1 && V.j < V.n && performance.now() - t0 < 25){
+    V.acc -= 1; const j = V.j, r = octVolRow(j); if (!r) break;
+    V.rows[j] = r; V.sel = j;
+    for (let i = 0; i < V.n; i++){ V.enA[j * V.n + i] = r.mip[i]; V.enD[j * V.n + i] = r.dep[i]; V.enS[j * V.n + i] = r.sD[i]; V.enP[j * V.n + i] = r.pD[i]; }
+    /* the B-scan, standing in the tissue at its y */
+    const cv = octMap(V.kind, V.kind === "struct" ? r.S : V.kind === "dop" ? r.D : r.A, V.n, OCT.nZ, null), tex = new THREE.CanvasTexture(cv), v = (j + 0.5) / V.n;
+    const P = (u, z) => c0.clone().addScaledVector(B.e1, (u - 0.5) * F).addScaledVector(B.e2, (v - 0.5) * F).addScaledVector(B.n, z);
+    const q = [P(0, 0), P(1, 0), P(1, Z), P(0, Z)], g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(q.flatMap(p => [p.x, p.y, p.z]), 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, opacity: V.kind === "struct" ? 0.12 : 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    m.renderOrder = 9; V.grp.add(m);
+    V.j++; made++;
+  }
+  OCT.by = Math.min(0.995, (V.j + 0.5) / V.n);
+  if (made){ octVolEn(); if (V.rows[V.sel]){ OCT.bimg = octVolRowCv(V.rows[V.sel]); const b = OCT.bcv || (OCT.bcv = document.createElement("canvas")); b.width = V.n; b.height = OCT.nZ; b.getContext("2d").drawImage(OCT.bimg, 0, 0); octPlane3d(); } }
+  if (V.j >= V.n){ V.run = false; V.done = true; V.tScan = OCT.t - V.t0; OCT.msg = ""; }
+}
+function octVolBrowse(j){
+  const V = OCT.vs; if (!V || !V.done) return; V.sel = Math.max(0, Math.min(V.n - 1, j)); OCT.by = (V.sel + 0.5) / V.n;
+  const r = V.rows[V.sel]; if (!r) return; OCT.bimg = octVolRowCv(r); const b = OCT.bcv || (OCT.bcv = document.createElement("canvas")); b.width = V.n; b.height = OCT.nZ; b.getContext("2d").drawImage(OCT.bimg, 0, 0); octPlane3d();
+  V.grp.children.forEach((m, i) => { m.material.opacity = (V.kind === "struct" ? 0.12 : 0.55) * (Math.abs(i - V.sel) < 1 ? 1.8 : 1); });
+}
+function octMoveField(a, b){ TPM.cx += a * OCT.fov / 4; TPM.cy += b * OCT.fov / 4; TPM.built = ""; octVolClear(); OCT.prod = null; OCT.flux = null; }
 function octTabScan(P, g, X, Y, W){
-  let y = tpmLines(g, "A-scan: one line into the depth, from one spectrum. B-scan: A-scans side by side (x and depth). Volume: B-scans stacked along y. Depth comes from the light's coherence (~3.5 µm), not from the focus -- so one A-scan holds the whole millimetre.", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  let y = tpmLines(g, "A-scan: one line into the depth from one spectrum. B-scan: A-scans side by side along x -- an x × depth picture. Volume: B-scans stepped along y. (Two-photon builds a volume from x-y frames stepped in z; OCT from x-z B-scans stepped in y.)", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
   tpmSlider(P, g, X, y + 10, 500, "A-scan rate " + (OCT.aRate / 1000).toFixed(0) + " kHz", OCT.aRate, 10000, 200000, v => { OCT.aRate = Math.round(v / 1000) * 1000; }, { log: true, key: "oar", mark: 47000 });
   tpmSlider(P, g, X + 540, y + 10, 500, "En-face depth " + OCT.zD + " µm", OCT.zD, 0, 990, v => { OCT.zD = Math.round(v / 10) * 10; }, { step: 10, key: "ozd" });
-  y += 90;
-  const tv = OCT.nL * OCT.nL * 2 / OCT.aRate, vmax = OCT.aRate * OCT_LAM / (4 * OCT_N) / 1000;
-  y = tpmLines(g, "A volume of " + OCT.nL + " × " + OCT.nL + " A-scans, each B-scan twice: " + tv.toFixed(2) + " s. Faster A-scans: quicker volumes and a larger Doppler range (±" + vmax.toFixed(1) + " mm/s before the phase wraps) -- but less light per A-scan, more noise.", X, y + 14, W, 21, "#e9d5ff", 3) + 8;
-  vrpBtn(P, g, X, y, 360, 56, (OCT.stim ? "☑" : "☐") + " Visual stimulus (IOS's blocks)", () => { OCT.stim = !OCT.stim; if (!OCT.stim) iosStop(); }, { on: OCT.stim, key: "ostim", size: 21 });
+  y += 92;
+  /* the stage */
+  tpmTxt(g, "Move the field", X, y + 36, 24, "#fff");
+  [["←", -1, 0], ["→", 1, 0], ["↑", 0, -1], ["↓", 0, 1]].forEach(([l, a, b], i) => vrpBtn(P, g, X + 180 + i * 92, y, 84, 56, l, () => octMoveField(a, b), { key: "omv" + i, size: 28 }));
+  vrpBtn(P, g, X + 560, y, 270, 56, "Centre on the cells", () => { TPM.cx = TPM.cy = 0; TPM.centre = null; TPM.built = ""; octVolClear(); OCT.prod = null; }, { key: "octr", size: 22 });
+  tpmTxt(g, "offset " + Math.round(TPM.cx) + ", " + Math.round(TPM.cy) + " µm", X + 845, y + 36, 19, "#8b949e", 190);
   y += 74;
-  tpmLines(g, "Any stimulation in the scene changes the flow model, and so the Doppler flows and red-cell fluxes here. With the visual stimulus: 10 s on, 20 s off (as in IOS), arterioles and capillaries dilate.", X, y, W, 21, "#b9ffc8", 3);
+  /* the volume scan */
+  const V = OCT.vs, tv = OCT.nL * OCT.nL * 2 / OCT.aRate;
+  vrpBtn(P, g, X, y, 340, 58, V && V.run ? "■ Stop the volume" : "▶ Scan a volume", () => { if (OCT.vs && OCT.vs.run){ OCT.vs.run = false; OCT.vs.done = true; } else octVolStart(); }, { on: !!(V && V.run), key: "ovol", size: 23 });
+  [[1, "Real time"], [0.1, "× 1/10"], [0.02, "× 1/50"]].forEach(([f, l], i) => vrpBtn(P, g, X + 350 + i * 150, y, 142, 58, l, () => { OCT.slow = f; if (OCT.vs) OCT.vs.slow = f; }, { on: (OCT.slow || 0.1) === f, key: "oslow" + i, size: 21 }));
+  vrpBtn(P, g, X + 810, y, 230, 58, "Clear the volume", () => octVolClear(), { key: "ovclr", size: 21, off: !V });
+  y += 72;
+  y = tpmLines(g, V ? (V.run ? "Scanning: B-scan " + (V.j + 1) + " of " + V.n + " at y = " + Math.round((V.j + 0.5) / V.n * OCT.fov) + " µm · " + (OCT.slow || 0.1) + "× speed · the whole volume takes " + tv.toFixed(2) + " s in reality." : "Volume done: " + V.n + " B-scans × " + V.n + " A-scans × " + OCT.nZ + " depths, " + tv.toFixed(2) + " s of scanning. In 3D each B-scan stands in the tissue; browse them below.")
+    : "One volume: " + OCT.nL + " B-scans of " + OCT.nL + " A-scans, each B-scan twice (for angiography): " + tv.toFixed(2) + " s. Choose the view first (Struct, Angio, Doppler) -- the 3D stack shows that signal.", X, y + 14, W, 21, V ? "#b9ffc8" : "#e9d5ff", 3) + 6;
+  if (V && V.done){ tpmSlider(P, g, X, y + 6, 1000, "Browse: B-scan " + (V.sel + 1) + " of " + V.n + " (y = " + Math.round((V.sel + 0.5) / V.n * OCT.fov) + " µm)", V.sel, 0, V.n - 1, v => octVolBrowse(Math.round(v)), { step: 1, key: "ovbr" });
+    vrpBtn(P, g, X + 1000 - 330, y + 80, 330, 52, (V.grp.visible ? "☑" : "☐") + " Show the volume in 3D", () => { V.grp.visible = !V.grp.visible; }, { on: V.grp.visible, key: "ovsh", size: 20 }); y += 140; }
+  vrpBtn(P, g, X, y, 360, 56, (OCT.stim ? "☑" : "☐") + " Visual stimulus (IOS's blocks)", () => { OCT.stim = !OCT.stim; if (!OCT.stim) iosStop(); }, { on: OCT.stim, key: "ostim", size: 21 });
+  tpmLines(g, "Live (header) rescans the whole volume continuously; the views show its slices. ▶ Scan a volume does one, slowly enough to watch.", X + 380, y + 22, W - 380, 19, "#8b949e", 2);
 }
 function octTabAngio(P, g, X, Y, W){
   let y = tpmLines(g, "Angiography: every place is scanned twice, 11 ms apart. Static tissue gives the same signal twice; where red cells move, the speckle has changed (decorrelated). The maximum decorrelation over a depth range is the vessel map -- capillaries included, no dye (Srinivasan et al. 2010).", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
@@ -14187,7 +14512,7 @@ function toptBenchPlan(goal){
   return { s, lines, why };
 }
 function toptBenchApply(goal){
-  const { s } = toptBenchPlan(goal), M = tpmM(), C = toptBenchCtx();
+  const { s } = toptBenchPlan(goal), M = tpmM(), C = toptBenchCtx(); TOPT.ar = { t: "bench", left: 16, skip: 1 }; TOPT.arMsg = "";
   if (s.scanner && TPM.inst !== "mini"){ TPM.scanner = s.scanner; TPM.bidir = s.bidir; if (s.bidir) TPM.bidi = TPM.bidiErr; }
   if (TPM.inst === "mini" && TPM.bidiErr != null) TPM.bidi = TPM.bidiErr;
   TPM.px = s.px; TPM.avg = s.avg; TPM.zoom = s.zoom; TPM.cur = TPM.prev = null;
@@ -14244,7 +14569,7 @@ function toptLsPlan(goal){
   return { s, lines, why };
 }
 function toptLsApply(goal){
-  const { s } = toptLsPlan(goal), L = TPM.ls;
+  const { s } = toptLsPlan(goal), L = TPM.ls; TOPT.ar = { t: "ls", left: 6, skip: 1 }; TOPT.arMsg = "";
   L.w0 = s.w0; L.aslm = s.aslm; L.exp = s.exp; L.dual = s.dual; L.pivot = s.pivot; L.xw = 0; TPM.avg = s.avg;
   if (s.obj && s.obj.name !== TPM.obj.name) TPM.obj = Object.assign({}, s.obj);          // in light-sheet mode TPM.obj is the detection objective
   TPM.pmt.forEach((pm, i) => { if (i >= s.chans) pm.on = false; else pm.on = true; });
@@ -14271,7 +14596,7 @@ function toptLspPlan(goal){
   return { s, lines, why };
 }
 function toptLspApply(goal){
-  const { s } = toptLspPlan(goal); Object.assign(LSP, { win: s.win, tk: s.tk, fps: s.fps, T: s.T, mag: s.mag, fn: s.fn, pol: true, laser: "vhg" }); LSP.tbuf = null; LSP.trace = [];
+  const { s } = toptLspPlan(goal); TOPT.ar = { t: "lsci", left: 10 }; TOPT.arMsg = ""; Object.assign(LSP, { win: s.win, tk: s.tk, fps: s.fps, T: s.T, mag: s.mag, fn: s.fn, pol: true, laser: "vhg" }); LSP.tbuf = null; LSP.trace = [];
   const fr = LSP.fr; if (fr && fr.mean > 0){ LSP.power = toptClamp(LSP.power * 1600 / fr.mean * (LSP.T > 0 ? 1 : 1), 0.1, 4); if (fr.sat > 0.01) LSP.power *= 0.7; }
   TPM.built = "";
 }
@@ -15850,7 +16175,9 @@ function tpmRigBuild(){
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
   if (A.mini) return mpmRigAnim(dt, A);
-  if (A.lsp || A.ios || A.oct) return;
+  rigScreenTick(A, dt);
+  if (A.oct) return octRigAnim(dt, A);
+  if (A.lsp || A.ios) return;
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -16117,6 +16444,7 @@ function tpmFrame(dt){
   const now = performance.now() / 1000, VR = renderer.xr.isPresenting;
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
+  try { toptArTick(); } catch (e){}                                    // auto range after "Best" (2026-12-12)
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
@@ -17199,7 +17527,7 @@ function tpmOverlay(){
   window.addEventListener("resize", () => { if (TPM.ov) layout(); });
   TPM.ovLayout = layout;
   const at = e => { const r = TPP.cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * TPP.W, y: (e.clientY - r.top) / r.height * TPP.H }; };
-  const find = p => TPP.btns.find(b => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+  const find = p => { let r = null; for (const b of TPP.btns) if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h && (!r || b.w * b.h < r.w * r.h)) r = b; return r; };   // the smallest wins (2026-12-12)
   body.addEventListener("pointerdown", e => {
     e.stopPropagation(); e.preventDefault(); const p = at(e), b = find(p); TPM.ptr = p; if (!b) return;
     const s = TPM.sl[b.key];
