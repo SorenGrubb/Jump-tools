@@ -5510,9 +5510,11 @@ async function mouseLoad(){
   })().catch(e => { MOUSE.loading = null; throw e; });
   return MOUSE.loading;
 }
+function mouseVis(){ return MOUSE.on && MOUSE.body !== false; }
+function mouseBtnSync(){ const b = document.getElementById("mouseBtn"); if (b) b.classList.toggle("on", mouseVis()); MENU.dirty = true; }
 async function setMouse(v){
-  MOUSE.on = !!v; MENU.dirty = true;
-  const b = document.getElementById("mouseBtn"); if (b) b.classList.toggle("on", MOUSE.on);
+  MOUSE.on = !!v; MENU.dirty = true; if (!MOUSE.on) MOUSE.body = true;
+  const b = document.getElementById("mouseBtn"); if (b) b.classList.toggle("on", mouseVis());
   if (!MOUSE.on){ if (WIN.on) await setWindow(false); if (MOUSE.group) content.remove(MOUSE.group); return; }
   try { await mouseLoad(); } catch (e){ ctxNote.textContent = "The mouse could not be loaded: " + (e.message || e); MOUSE.on = false; return; }
   if (!MOUSE.on) return;
@@ -5535,6 +5537,7 @@ function mousePeel(){
      should be visible even from far away") */
   if (WIN.on){ op.brain = (1 - 0.5 * smooth01(0.15, 0.3, d)) * (1 - smooth01(0.6, 1.2, d));   /* solid until close, then half, gone only among the cells (Søren: "a point where ... the brain is no longer visible") */
     if (WIN.collar){ const fo = Math.max(0, Math.min(1, op.mouse / 0.94)); WIN.collar.visible = fo > 0.02; WIN.collar.material.opacity = fo; WIN.collar.material.depthWrite = fo > 0.9; } }   /* see-through with the window open, so the penetrating vessels show diving in */
+  if (MOUSE.body === false){ for (const k in op) op[k] = 0; if (WIN.collar) WIN.collar.visible = false; }
   for (const k in MOUSE.parts){ const m = MOUSE.parts[k], o = Math.max(0, Math.min(1, op[k]));
     m.visible = o > 0.01; m.material.opacity = o; m.material.depthWrite = o > 0.9; }
   /* no orange block (2026-11-18, Søren: "there is no need to make the orange box around the dataset. That was just the
@@ -5593,8 +5596,12 @@ function fbLabel(fb){ const l = fb.querySelector(".lbl"); const t = mouseOut() ?
    Pressing window shows the window without the mouse."): seen from among the cells you are inside the mouse, which is
    peeled away there -- so turning it on also flies out to it; the window brings the mouse with it the same way. */
 async function mouseShow(on){
-  if (!on){ await setMouse(false); return; }
-  if (!MOUSE.on) await setMouse(true);
+  if (!on){
+    if (MOUSE.on && (WIN.on || (typeof TPM !== "undefined" && TPM.on && TPM.mode !== "ls"))){ MOUSE.body = false; mouseBtnSync(); mousePeel();
+      ctxNote.textContent = "Mouse hidden: the cranial window and the microscope stay where they are. Press Mouse to bring it back."; return; }
+    await setMouse(false); return; }
+  MOUSE.body = true;
+  if (!MOUSE.on) await setMouse(true); else { mouseBtnSync(); mousePeel(); }
   if (!mouseOut() && !MOUSE.fly) mouseFly();
 }
 async function winShow(on){
@@ -5603,7 +5610,7 @@ async function winShow(on){
   await setWindow(true);
   if (!mouseOut() && !MOUSE.fly) mouseFly();
 }
-document.getElementById("mouseBtn").addEventListener("click", () => mouseShow(!MOUSE.on));
+document.getElementById("mouseBtn").addEventListener("click", () => mouseShow(!mouseVis()));
 document.getElementById("mouseFly").addEventListener("click", () => mouseFly());
 
 /* ── THE CRANIAL WINDOW (2026-11-18, Søren: "show the cranial window as they made it when recording Ca2+ imaging ...
@@ -5740,7 +5747,6 @@ function winBuild(){
 }
 async function setWindow(v){
   WIN.on = !!v; MENU.dirty = true;
-  if (!WIN.on && typeof TPM !== "undefined" && TPM.on && TPM.mode !== "ls") setTpm(false);
   const b = document.getElementById("winBtn"); if (b) b.classList.toggle("on", WIN.on);
   if (WIN.on){
     if (!MOUSE.on) await setMouse(true);
@@ -12928,7 +12934,7 @@ function lspTabRig(P, g, X, Y, W){
   y += 70;
   y = tpmLines(g, "β = " + lspBeta().toFixed(2) + ": the contrast of a still speckle on this camera. Speckle size, the polariser and the laser's coherence all set it; K is only comparable between setups with the same β.", X, y + 20, W, 22, "#b9ffc8", 3) + 10;
   vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
-  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
   vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the imager in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
   vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
@@ -13455,7 +13461,7 @@ function iosTabRig(P, g, X, Y, W){
   y += 66;
   y = tpmLines(g, IOS.led === "both" ? "Two colours: enough to separate oxy- from deoxyhaemoglobin (Haemoglobin tab)." : "One colour: a volume (green) or an oxygenation (red) picture, but no separation into HbO and HbR -- that needs two.", X, y + 18, W, 22, IOS.led === "both" ? "#b9ffc8" : "#ffb070", 2) + 6;
   vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
-  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
   vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the imager in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
   vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
@@ -14268,7 +14274,7 @@ function octTabRig(P, g, X, Y, W){
   [["5x", "Objective 5× · 7 µm · 2 mm field"], ["10x", "Objective 10× · 3.5 µm · 1 mm field"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 520, y, 510, 56, l, () => octSetObj(k), { on: OCT.obj === k, key: "oobj" + k, size: 21 }));
   y += 70;
   vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
-  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
   vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the OCT in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
   vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
@@ -14980,7 +14986,7 @@ function mpmTabRig(P, g, X, Y, W){
     (MPM.solid ? " · solid fibre: 2P signal ×" + MPM.solidGain.toFixed(2) : "") + (MPM.bundleOn ? " · bundle: light ×" + (MPM.bundle / MPM.collect).toFixed(2) : "") + (MPM.unmix && MPM.kx ? " · unmixing " + MPM.kx.toFixed(2) + " of green from red (paper: 0.318)" : ""), X, y + 20, W, 23, "#b9ffc8", 3);
   y += 100;
   vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
-  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
   vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the miniscope in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
   vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
@@ -16760,7 +16766,7 @@ function tpmTabRig(P, g, X, Y, W){
   if (G.msg) tpmLines(g, G.msg, X, ty + (left.length ? 64 * Math.ceil(left.length / 6) + 32 : 136), left.length ? W : 740, 25, G.msg.startsWith("✓") || G.msg.startsWith("🎉") ? "#b9ffc8" : "#ffc29a", 3);
   if (!left.length){
     vrpBtn(P, g, X + 320, ty, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
-    vrpBtn(P, g, X + 550, ty, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+    vrpBtn(P, g, X + 550, ty, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
     vrpBtn(P, g, X + 780, ty, 260, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the rig in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 24 });
     vrpBtn(P, g, X + 780, ty + 66, 125, 52, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
     vrpBtn(P, g, X + 915, ty + 66, 125, 52, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
@@ -17448,7 +17454,8 @@ function setTpm(on){
       TPM.depth = Math.max(tpmMinDepth(), Math.min(tpmMaxDepth(), Math.round(near.zc))); } } catch (e){}
   /* the microscope looks through the cranial window, so it brings the mouse and the window with it (2026-11-19, Søren:
      "Having the mouse and 2p without a cranial window does not make sense. I think the mouse should also be shown when
-     showing the 2p") -- and turning the window off puts the microscope away */
+     showing the 2p"); turning the window off no longer puts the microscope away, and the mouse can be hidden on its
+     own (2026-12-12, Søren: "remove the mouse and still have the cranial window and the microscope") */
   /* ...and flies out to show them (2026-11-19, Søren: "It still does not turn on the mouse when I press 2p microscope"
      -- it did, but seen from among the cells the mouse is peeled away, so it looked as if nothing happened) */
   if (TPM.on && TPM.mode !== "ls" && TPM.fromTimeline) (async () => { try { if (!MOUSE.on) await setMouse(true); if (!WIN.on) await setWindow(true); } catch (e){} })();
@@ -18746,7 +18753,7 @@ function menuRowsRaw(t){
     if (DS_HAS.v1) rows.push({ label: "Visual areas (V1 · RL · AL · LM)", on: AREAS.on, act: () => setAreas(!AREAS.on) });
     if (DS_HAS.mouse){
       rows.push({ label: "Cranial window", on: WIN.on, act: () => winShow(!WIN.on) });
-      rows.push({ label: "Mouse, skull & brain", on: MOUSE.on, act: () => mouseShow(!MOUSE.on) });
+      rows.push({ label: "Mouse, skull & brain", on: mouseVis(), act: () => mouseShow(!mouseVis()) });
       rows.push({ label: "🔬 Microscope (2P · light sheet)", on: TPM.on, act: () => setTpm(!TPM.on) });
       rows.push({ label: MOUSE.fly ? "Flying…" : mouseOut() ? "Fly in" : "Fly out", icon: "brain", act: () => mouseFly() });
     }
