@@ -13563,7 +13563,8 @@ function tpmTech(k){
   TPM.built = "";
 }
 function tpmTechBtn(P, g, x, y, w){
-  vrpBtn(P, g, x, y, w, 64, "Technique: " + tpmTechName() + " ▾", () => { TPM.chooser = !TPM.chooser; }, { on: !!TPM.chooser, key: "techsel", size: 24 });
+  vrpBtn(P, g, x, y, w - 150, 64, "Technique: " + tpmTechName() + " ▾", () => { TPM.chooser = !TPM.chooser; TPM.optOpen = false; }, { on: !!TPM.chooser, key: "techsel", size: 24 });
+  vrpBtn(P, g, x + w - 144, y, 144, 64, "🎯 Best", () => { TPM.optOpen = !TPM.optOpen; TPM.chooser = false; }, { on: !!TPM.optOpen, key: "optbtn", size: 24 });     // best settings and a check (2026-12-12)
 }
 function tpmChooserDraw(P, g){
   const W = P.W;
@@ -14110,6 +14111,266 @@ function octTabFlux(P, g, X, Y, W){
   tpmTxt(g, "Capillary " + (OCT.cap + 1) + " of " + C.length + " (" + Math.round(c.z) + " µm deep): the signal at its centre, first " + (nShow * F.dt).toFixed(2) + " s of " + (F.n * F.dt).toFixed(1) + " s", X + 10, y + 20, 18, "#8b949e", W - 20);
   y += 232;
   tpmLines(g, "Counted " + (F.flux).toFixed(0) + " cells/s (model " + F.fluxT.toFixed(0) + "); speed " + (isFinite(F.v) ? F.v.toFixed(2) : "–") + " mm/s (model " + F.vT.toFixed(2) + "); line density " + (isFinite(F.dens) ? (F.dens / 1000).toFixed(2) : "–") + " cells/µm. In the model the cells here are " + (F.fluxT > 0 ? (F.vT * 1000 / F.fluxT).toFixed(0) : "–") + " µm apart; closer than ~" + (6.5 + OCT_OBJ[OCT.obj].w0).toFixed(0) + " µm (cell + beam) their peaks merge into one. Peaks closer than a sample merge and narrow peaks fall between samples: at " + OCT.fluxDt + " ms, flux above ~" + Math.round(200 / OCT.fluxDt) + "/s and speeds above ~" + ((6.5 + OCT_OBJ[OCT.obj].w0) / 1000 / (2 * OCT.fluxDt / 1000)).toFixed(1) + " mm/s are missed (Lee et al.: ~50/s and ~1.8 mm/s at 4 ms).", X, y + 10, W, 21, "#e9d5ff", 5);
+}
+/* ── BEST SETTINGS, AND A CHECK OF YOURS (2026-12-12) ───────────────────────────────────────────────────────────────────
+   Søren: "For all of the techniques, there should be a button to get the optimal signal at that depth and for the
+   cells/vessels involved. This should also be a test, like do I have the best possible settings to show this? ... give
+   examples of how the settings would be for high temporal and high spatial imaging and then the perfect setting for in
+   between."
+   One "🎯 Best" button beside "Technique ▾" in every microscope panel. It opens three plans worked out for the technique,
+   the focus depth and what is in the field (labelled cells cut by the plane, vessels, the capillary or vessel picked):
+   HIGH TEMPORAL (fast), IN BETWEEN and HIGH SPATIAL (fine). Each can be applied. Below them, a check: every setting that
+   matters, yours against the chosen plan, ✓ / ~ / ✗ with the reason, and a score.
+   THE RULES (sources):
+   · Sampling: pixels at most half the resolution (Nyquist; Pawley, Handbook of Biological Confocal Microscopy 2006,
+     ch. 4) for fine detail; ≥ 5 pixels across a soma (10–15 µm) for activity.
+   · GCaMP6s: rise ~0.2 s, decay ~1–2 s (Chen et al. 2013 Nature 499:295): ≥ ~5 frames/s follow it, ≥ 30 frames/s time
+     single events. The MICrONS functional scans ran at ~6–9 Hz per field (MICrONS Consortium 2025 Nature 640:435).
+   · Depth: two-photon excitation falls as exp(−z/ℓs), so the power rises as exp(z/ℓs) to keep the signal (Helmchen &
+     Denk 2005 Nat Methods 2:932); at 920 nm keep the average power under ~250 mW to avoid heating (Podgorski &
+     Ranganathan 2016 J Neurophysiol 116:1012); three-photon reaches beyond ~700 µm (Horton et al. 2013 Nat Photonics
+     7:205). One-photon widefield sees mostly the top ~100 µm.
+   · Laser speckle: speckle ≥ 2 pixels (Kirkpatrick et al. 2008 Opt Lett 33:2886); spatial contrast is fast but coarse,
+     temporal contrast over frames is fine but slow; Postnov et al. 2018: 114 fps, 5 ms, 7 × 7 px for pulsatility.
+   · IOS: two colours for HbO and HbR; ~10–30 Hz per colour (Ma et al. 2016).
+   · OCT: Doppler range ±λ·f_A/(4n) -- the A-scan rate must exceed the fastest axial speed; red-cell flux needs samples
+     closer than a cell's passage (Lee et al. 2013); 10× (3.5 µm) for capillaries, 5× for the field (Srinivasan 2010).
+   · Light sheet: the sheet should stay thin across the field: Rayleigh range xR = π·w0²·n / (1.386·λ); ASLM keeps it thin
+     everywhere at the cost of speed; the objective's immersion should match the clearing's refractive index.
+   Targets that are judgement (MODEL): focal power ×1.3 for fast (short dwell) / ×0.8 for fine (averaging); the PMT
+   brightest 1 % at 35–90 % of the range; frame-rate bands per goal. */
+const TOPT = { goal: "bal" };
+const TOPT_GOALS = [["fast", "⚡ High temporal", "Fast frames: activity, pulsatility, single events."], ["bal", "⚖ In between", "Good detail at a frame rate that follows the signal."], ["fine", "🔍 High spatial", "The finest detail: structure, processes, capillaries."]];
+function toptTech(){ return TPM.inst === "lsci" ? "lsci" : TPM.inst === "ios" ? "ios" : TPM.inst === "oct" ? "oct" : TPM.inst === "mini" ? "mini" : TPM.mode; }
+const toptClamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toptNear = (v, arr) => arr.reduce((a, b) => Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a, arr[0]);
+/* ── THE BENCH (1P / 2P / 3P) AND THE MINISCOPE ── */
+function toptBenchCtx(){
+  const M = tpmM(), z = TPM.depth, psf = tpmPsf(Math.max(0, z)), rg = (() => { try { return tpmCellRanges(); } catch (e){ return []; } })();
+  const ex = rg.filter(r => r.expr), cut = ex.filter(r => z >= r.z0 && z <= r.z1);
+  const near = ex.length ? ex.reduce((a, r) => Math.abs(r.zc - z) < Math.abs(a.zc - z) ? r : a, ex[0]) : null;
+  let ves = 0; try { ves = tpmVesselMeshes().length; } catch (e){}
+  const tgt = cut.length ? cut.length + " labelled cell" + (cut.length > 1 ? "s" : "") + " cut by the plane" : ves ? "vessels (red plasma dye)" : near ? "no labelled cell in this plane (nearest at " + Math.round(near.zc) + " µm)" : "no labelled cells loaded";
+  return { M, z, psf, cut, near, ves, tgt };
+}
+function toptBenchPlan(goal){
+  const C = toptBenchCtx(), M = C.M, mini = TPM.inst === "mini", mag = TPM.obj.mag, one = M.nph === 1;
+  const nyq = C.psf.xy / 2.3, pxUm = goal === "fine" ? nyq : goal === "bal" ? Math.max(nyq, 1.0) : 2.0;
+  const pxOpts = mini ? [128, 256, 400, 512] : [64, 128, 256, 512];
+  const s = {};
+  if (mini){ s.px = goal === "fast" ? 128 : goal === "bal" ? 256 : 512; s.avg = goal === "fine" ? 4 : 1; }
+  else if (one){ s.px = goal === "fast" ? 256 : 512; s.avg = goal === "fine" ? 4 : goal === "bal" ? 2 : 1; s.scanner = TPM.scanner; s.bidir = TPM.bidir; }
+  else { s.scanner = goal === "fine" ? "galvo" : "res"; s.bidir = true; s.px = goal === "fast" ? 256 : 512; s.avg = goal === "fine" ? 4 : goal === "bal" ? 2 : 1; }
+  const fovFull = mini ? MPM.fov : Math.min(5000, 18000 / mag), fovT = s.px * pxUm;
+  s.zoom = toptClamp(fovFull / fovT, 1, 16);
+  /* the power for this depth: the focus gets ~pRef (×1.3 fast, ×0.8 fine), within the damage and heating limits */
+  const TL = Math.max(0.01, tpmOpt().TL), k = goal === "fast" ? 1.3 : goal === "fine" ? 0.8 : 1;
+  let Pf = M.pRef * k; if (isFinite(M.pth)) Pf = Math.min(Pf, 0.7 * M.pth);
+  let P = one ? M.pRef * k : Pf * Math.exp(Math.max(0, C.z) / M.ls) / TL; const lim = M.nph === 2 ? Math.min(M.pMax, 250) : M.pMax;
+  s.capped = P > lim; s.P = Math.min(P, lim);
+  if (M.nph === 2 && !mini) s.lam = 920; if (M.nph === 3) s.lam = 1300;
+  s.prechirp = M.nph > 1;
+  const fr = mini ? s.px / MPM.lineRate * s.avg : s.scanner === "galvo" ? (s.px * s.px * 2e-6 + s.px * 3e-4) * s.avg : s.px / (s.bidir ? 15000 : 8000) * s.avg;
+  s.hz = 1 / fr; s.pxUm = (fovFull / s.zoom) / s.px; s.fov = fovFull / s.zoom;
+  const lines = [
+    (mini ? "MEMS, " : one ? "Camera, " : (s.scanner === "galvo" ? "Galvo-galvo, " : "Resonant ⇄, ")) + s.px + " px, average " + s.avg + " → " + (s.hz >= 1 ? s.hz.toFixed(1) + " frames/s" : (1 / s.hz).toFixed(1) + " s/frame"),
+    "Zoom " + s.zoom.toFixed(1) + "× → field " + Math.round(s.fov) + " µm, " + s.pxUm.toFixed(2) + " µm/px",
+    "Power " + s.P.toFixed(s.P < 10 ? 1 : 0) + " mW at the objective" + (s.capped ? " (limit!)" : "") + (s.lam ? " · " + s.lam + " nm" : "")
+  ];
+  const why = goal === "fast" ? "≥ 5 px across a soma, ≥ 30 frames/s: single Ca²⁺ events are timed." : goal === "fine" ? "Pixels at half the resolution (" + C.psf.xy.toFixed(2) + " µm → " + nyq.toFixed(2) + " µm), averaged: processes and fine structure." : "~1 µm pixels at ~10–15 frames/s: somata and their GCaMP6s responses, as most population imaging.";
+  return { s, lines, why };
+}
+function toptBenchApply(goal){
+  const { s } = toptBenchPlan(goal), M = tpmM(), C = toptBenchCtx();
+  if (s.scanner && TPM.inst !== "mini"){ TPM.scanner = s.scanner; TPM.bidir = s.bidir; if (s.bidir) TPM.bidi = TPM.bidiErr; }
+  if (TPM.inst === "mini" && TPM.bidiErr != null) TPM.bidi = TPM.bidiErr;
+  TPM.px = s.px; TPM.avg = s.avg; TPM.zoom = s.zoom; TPM.cur = TPM.prev = null;
+  if (s.lam) TPM.lam[TPM.mode] = s.lam;
+  TPM.prechirp = s.prechirp || TPM.prechirp;
+  try { if (TPM_FLT0[TPM.mode] && tpmOpt().n.g.gcamp < 0.8) TPM.flt[TPM.mode] = Object.assign({}, TPM_FLT0[TPM.mode]); } catch (e){}
+  const rk = TPM.ramp && M.nph > 1 && !tpmZtRun() ? Math.exp((TPM.depth - TPM.rampZ0) / M.ls) : 1; TPM.power[TPM.mode] = s.P / rk;
+  if (!C.cut.length && C.near && !C.ves) TPM.depth = Math.round(C.near.zc);
+  /* the PMTs, from the last picture: the brightest 1 % at ~60 % of the range */
+  TPM.pmt.forEach(pm => { const st = tpmChanStat(pm); if (!pm.on || !st || !st.p99) return; let d = Math.log10(0.6 / Math.max(0.02, st.p99)) / 3; if (st.sat > 0.001) d = Math.min(d, -0.08); pm.gain = toptClamp(pm.gain + d, 0, 1); });
+  if (TPM.motion) TPM.reg = true;
+  TPM.built = "";
+}
+function toptBenchChecks(goal){
+  const { s } = toptBenchPlan(goal), C = toptBenchCtx(), M = C.M, out = [], mini = TPM.inst === "mini", z = C.z;
+  const add = (st, name, txt) => out.push({ st, name, txt });
+  /* the technique for this depth */
+  if (M.nph === 1) add(z <= 100 ? 2 : z <= 200 ? 1 : 0, "Technique for the depth", z <= 100 ? "One-photon widefield sees the top ~100 µm well." : "At " + Math.round(z) + " µm one-photon light is scattered: out-of-focus blur. Two-photon sections optically.");
+  else if (M.nph === 2) add(s.capped ? (z > 700 ? 0 : 1) : 2, "Technique for the depth", s.capped ? "At " + Math.round(z) + " µm two-photon needs more than ~250 mW at the objective" + (z > 700 ? ": three-photon (1300 nm) reaches this deep." : ": the signal is below the best.") : "Two-photon reaches " + Math.round(z) + " µm within the power limits.");
+  else add(z >= 500 ? 2 : 1, "Technique for the depth", z >= 500 ? "Three-photon: the right choice this deep." : "Three-photon works here, but two-photon is enough above ~500 µm (and faster).");
+  add(C.cut.length ? 2 : C.ves ? 1 : 0, "Focus on the target", C.cut.length ? C.cut.length + " labelled cell(s) in the plane." : C.near ? "No labelled cell in this plane; the nearest is at " + Math.round(C.near.zc) + " µm (Apply moves there)." : "No labelled cells loaded.");
+  /* power */
+  const Pf = tpmFocal(Math.max(0, z)), Pt = tpmPower(z), want = s.P * Math.max(0.01, tpmOpt().TL) * Math.exp(-Math.max(0, z) / M.ls), r = Pf / Math.max(1e-6, want);
+  add(r > 0.7 && r < 1.45 ? 2 : r > 0.45 && r < 2 ? 1 : 0, "Power for " + Math.round(z) + " µm", Pt.toFixed(Pt < 10 ? 1 : 0) + " mW now → " + s.P.toFixed(s.P < 10 ? 1 : 0) + " mW best (" + Pf.toFixed(1) + " → " + want.toFixed(1) + " mW at the focus; ∝ e^(z/" + Math.round(M.ls) + " µm)).");
+  if (M.nph === 2) add(Pt <= 250 ? 2 : 0, "Heating", Pt <= 250 ? "Under ~250 mW at the objective." : Pt.toFixed(0) + " mW: brain heating (> 250 mW at 920 nm).");
+  if (isFinite(M.pth)) add(Pf <= 0.75 * M.pth ? 2 : 0, "Damage at the focus", Pf <= 0.75 * M.pth ? "Focal power below the nonlinear-damage range." : Pf.toFixed(0) + " mW at the focus: risk of nonlinear damage.");
+  /* sampling */
+  const pxNow = tpmFov() / TPM.px, pxBest = s.pxUm, rp = pxNow / pxBest;
+  add(rp > 0.7 && rp < 1.4 ? 2 : rp > 0.5 && rp < 2 ? 1 : 0, "Pixel size", pxNow.toFixed(2) + " µm/px now → " + pxBest.toFixed(2) + " best (resolution " + C.psf.xy.toFixed(2) + " µm" + (goal === "fine" && pxNow > C.psf.xy / 2 * 1.05 ? "; coarser than half the resolution: detail is lost" : pxNow < C.psf.xy / 4 ? "; finer than needed: fewer photons per pixel, no gain" : "") + ").");
+  const hz = 1 / tpmRealFrame(), band = goal === "fast" ? [mini ? 20 : 30, 1e9] : goal === "bal" ? [5, 40] : [0, 1e9];
+  add(hz >= band[0] && hz <= band[1] ? 2 : hz >= band[0] * 0.6 ? 1 : 0, "Frame rate", (hz >= 1 ? hz.toFixed(1) + " frames/s" : (1 / hz).toFixed(1) + " s/frame") + (goal === "fast" ? " (≥ " + band[0] + " for single events)" : goal === "bal" ? " (5–40 follows GCaMP6s)" : " (any; detail matters)") + ".");
+  add(TPM.avg === s.avg ? 2 : Math.abs(Math.log2(TPM.avg / s.avg)) <= 1 ? 1 : 0, "Averaging", TPM.avg + " frame" + (TPM.avg > 1 ? "s" : "") + " now, " + s.avg + " for this plan" + (goal === "fast" && TPM.avg > 1 ? ": averaging blurs fast events in time" : goal === "fine" && TPM.avg < 4 ? ": more frames, less noise (√n)" : "") + ".");
+  if (!mini && M.nph > 1) add(TPM.scanner === s.scanner ? 2 : 1, "Scanner", (TPM.scanner === "galvo" ? "Galvo-galvo" : "Resonant") + " now; " + (s.scanner === "galvo" ? "galvo-galvo: long dwell, more photons per pixel" : "resonant: fast frames") + " for this plan.");
+  if ((TPM.scanner === "res" && TPM.bidir) || mini) add(Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? 2 : 0, "Bidirectional phase", Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "Lines aligned." : "Off by " + Math.abs(TPM.bidi - TPM.bidiErr).toFixed(1) + " px: a comb on every edge.");
+  if (M.nph > 1) add(TPM.prechirp ? 2 : 0, "Pulse length (prechirp)", TPM.prechirp ? "Compensated: the shortest pulses at the focus." : "Uncompensated: pulses stretched, signal ×" + tpmPulseGain().toFixed(2) + ".");
+  if (M.nph > 1 && !mini){ const L = TPM.lam[TPM.mode], ok = M.nph === 2 ? Math.abs(L - 920) <= 30 : Math.abs(L - 1300) <= 40; add(ok ? 2 : 1, "Wavelength", L + " nm" + (ok ? ": right for GCaMP." : ": GCaMP is excited best at " + (M.nph === 2 ? "~920" : "~1300") + " nm.")); }
+  try { const n = tpmOpt().n.g.gcamp; add(n >= 0.8 ? 2 : n >= 0.5 ? 1 : 0, "Filters", n >= 0.8 ? "GCaMP's green reaches the green PMT." : "Only " + Math.round(n * 100) + " % of GCaMP's green reaches its PMT (Apply restores the standard set)."); } catch (e){}
+  TPM.pmt.forEach((pm, i) => { if (!pm.on) return; const st = tpmChanStat(pm), nm = i ? "Red PMT" : "Green PMT";
+    if (!st) { add(1, nm, "Press ▶ Live to judge its gain."); return; }
+    add(st.sat > 0.005 ? 0 : st.p99 < 0.2 ? 0 : st.p99 < 0.35 || st.p99 > 0.92 ? 1 : 2, nm, st.sat > 0.005 ? (st.sat * 100).toFixed(1) + " % saturated: lower the gain." : st.p99 < 0.35 ? "Dim: the brightest 1 % reach only " + Math.round(st.p99 * 100) + " % of the range -- raise the gain (or power)." : "Brightest 1 % at " + Math.round(st.p99 * 100) + " % of the range."); });
+  if (TPM.motion) add(TPM.reg ? 2 : 1, "Motion", TPM.reg ? "Registered frame to frame." : "The brain moves (breathing, heartbeat): register the frames.");
+  return out;
+}
+/* ── THE LIGHT SHEET ── */
+function toptLsPlan(goal){
+  const L = TPM.ls, n = lsMedium().n, lam = TPM.lam.ls / 1000, fov = lsFov();
+  const w0Fit = Math.sqrt((fov / 2) * 1.386 * lam / (Math.PI * n));        // the waist whose Rayleigh range covers half the field
+  const s = { aslm: goal === "fine", w0: goal === "fine" ? toptClamp(1.5, 0.5, 30) : toptClamp(w0Fit, 0.5, 30), exp: goal === "fast" ? 5 : goal === "bal" ? 20 : 50, avg: goal === "fine" ? 2 : 1, chans: goal === "fast" ? 1 : 2, dual: true, pivot: true };
+  const obj = TPM_OBJ_LS.filter(o => o.imm !== "air" && (o.nd === 0 || Math.abs(o.nd - n) < 0.03));
+  s.obj = goal === "fine" ? (obj.slice().sort((a, b) => b.na - a.na)[0] || TPM.obj) : (obj.slice().sort((a, b) => a.mag - b.mag)[0] || TPM.obj);
+  const lines = ["Sheet waist " + s.w0.toFixed(1) + " µm" + (s.aslm ? ", axially swept (thin everywhere, slower)" : ", Rayleigh range ≈ half the field") + ", both sides + pivot",
+    "Exposure " + s.exp + " ms × " + s.avg + ", " + s.chans + " channel" + (s.chans > 1 ? "s" : ""), "Objective " + s.obj.name.split(",")[0]];
+  const why = goal === "fast" ? "Short exposures, one channel, a sheet just thin enough across the field: volumes quickly." : goal === "fine" ? "A thin swept sheet and the highest-NA objective matched to the clearing: the finest axial detail." : "A sheet that stays within √2 of its waist across the field, two channels.";
+  return { s, lines, why };
+}
+function toptLsApply(goal){
+  const { s } = toptLsPlan(goal), L = TPM.ls;
+  L.w0 = s.w0; L.aslm = s.aslm; L.exp = s.exp; L.dual = s.dual; L.pivot = s.pivot; L.xw = 0; TPM.avg = s.avg;
+  if (s.obj && s.obj.name !== TPM.obj.name) TPM.obj = Object.assign({}, s.obj);          // in light-sheet mode TPM.obj is the detection objective
+  TPM.pmt.forEach((pm, i) => { if (i >= s.chans) pm.on = false; else pm.on = true; });
+  TPM.built = "";
+}
+function toptLsChecks(goal){
+  const { s } = toptLsPlan(goal), L = TPM.ls, n = lsMedium().n, out = [], add = (st, name, txt) => out.push({ st, name, txt });
+  const fov = lsFov(), xr = lsXR(), cover = L.aslm ? Infinity : 2 * xr;
+  add(cover >= fov * 0.9 ? 2 : cover >= fov * 0.5 ? 1 : 0, "Sheet across the field", L.aslm ? "Axially swept: thin across the whole field." : "Waist " + L.w0.toFixed(1) + " µm: stays thin over " + Math.round(cover) + " µm of a " + Math.round(fov) + " µm field" + (cover < fov * 0.9 ? " -- the edges are blurred in z (thicker sheet, or ASLM)." : "."));
+  add(Math.abs(L.w0 - s.w0) / s.w0 < 0.3 ? 2 : 1, "Sheet thickness", L.w0.toFixed(1) + " µm now, " + s.w0.toFixed(1) + " for this plan (axial resolution " + (L.aslm ? "the waist" : "≈ the sheet") + ").");
+  const nd = TPM.obj.nd != null ? TPM.obj.nd : 1.33; add(nd === 0 || Math.abs(nd - n) < 0.03 ? 2 : 0, "Refractive index", nd === 0 ? "Multi-immersion objective: adjusted to " + n + "." : "Objective for RI " + nd + " in a clearing of RI " + n + (Math.abs(nd - n) < 0.03 ? ": matched." : ": mismatched -- spherical aberration, blur in depth."));
+  add(L.exp === s.exp ? 2 : Math.abs(Math.log(L.exp / s.exp)) < 1 ? 1 : 0, "Exposure", L.exp + " ms now, " + s.exp + " for this plan.");
+  const nc = lsChans().length; add(nc === s.chans ? 2 : 1, "Channels", nc + " now; " + s.chans + (s.chans === 1 ? ": each extra channel adds an exposure and ~50 ms of filter wheel." : " for two labels."));
+  add(L.dual && L.pivot ? 2 : 1, "Shadows and stripes", L.dual && L.pivot ? "Both sides and pivoting: absorbers cast fewer stripes." : "Light from one side / no pivot: stripes behind absorbing structures.");
+  TPM.pmt.forEach((pm, i) => { if (!pm.on) return; const st = tpmChanStat(pm); if (!st) return; add(st.sat > 0.005 ? 0 : st.p99 < 0.2 ? 1 : 2, "Channel " + (i + 1) + " exposure", st.sat > 0.005 ? "Saturated: shorter exposure or less power." : st.p99 < 0.2 ? "Dim: longer exposure or more power." : "Fills the range."); });
+  return out;
+}
+/* ── LASER SPECKLE ── */
+function toptLspPlan(goal){
+  const s = { win: goal === "fast" ? 5 : 7, tk: goal === "fine", fps: goal === "fast" ? 250 : goal === "bal" ? 114 : 40, T: goal === "fast" ? 2 : goal === "bal" ? 5 : 10, mag: goal === "fine" ? 2 : 1, pol: true, laser: "vhg" };
+  s.T = Math.min(s.T, 1000 / s.fps); s.fn = toptClamp(2 * 4.4 / (2.44 * 0.785 * (1 + s.mag)), 0.7, 16);     // 2 pixels per speckle
+  const lines = [s.fps + " fps, exposure " + s.T + " ms", (s.tk ? "Temporal contrast over 25 frames" : "Spatial contrast " + s.win + " × " + s.win + " px") + ", zoom " + s.mag + "×", "Iris F/" + s.fn.toFixed(1) + " → 2 px per speckle; polariser in; VHG laser"];
+  const why = goal === "fast" ? "Every heartbeat sampled many times (pulsatility, delays); a small window keeps detail." : goal === "fine" ? "Contrast over time instead of space: single small vessels sharp, but each map takes 25 frames." : "Postnov et al. 2018's setting: 114 fps, 5 ms, 7 × 7 px.";
+  return { s, lines, why };
+}
+function toptLspApply(goal){
+  const { s } = toptLspPlan(goal); Object.assign(LSP, { win: s.win, tk: s.tk, fps: s.fps, T: s.T, mag: s.mag, fn: s.fn, pol: true, laser: "vhg" }); LSP.tbuf = null; LSP.trace = [];
+  const fr = LSP.fr; if (fr && fr.mean > 0){ LSP.power = toptClamp(LSP.power * 1600 / fr.mean * (LSP.T > 0 ? 1 : 1), 0.1, 4); if (fr.sat > 0.01) LSP.power *= 0.7; }
+  TPM.built = "";
+}
+function toptLspChecks(goal){
+  const { s } = toptLspPlan(goal), out = [], add = (st, name, txt) => out.push({ st, name, txt }), sp = lspSpeckle(), be = lspBeta();
+  add(sp >= 1.8 && sp <= 3.2 ? 2 : sp >= 1.2 ? 1 : 0, "Speckle size", sp.toFixed(1) + " px" + (sp < 1.8 ? ": smaller than 2 px -- the pixel averages speckles and K falls everywhere (open less: higher F#)." : sp > 3.2 ? ": large -- fewer speckles per window, noisier K (open the iris)." : ": ~2 px, as it should be."));
+  add(be >= 0.6 ? 2 : be >= 0.3 ? 1 : 0, "β (the still contrast)", be.toFixed(2) + (LSP.pol ? "" : " -- polariser out: the glass's reflection halves β") + (LSP.laser === "vhg" ? "" : " -- multimode laser: low coherence") + ".");
+  const T = Math.min(LSP.T, 1000 / LSP.fps); add(T >= 1 && T <= 10 ? 2 : T <= 20 ? 1 : 0, "Exposure", T.toFixed(1) + " ms" + (T < 1 ? ": too short -- little blurring even in fast vessels, K barely changes." : T > 10 ? ": long -- fast vessels saturate the blur, and the pulse is averaged away." : ": in the sensitive range (≈1–10 ms)."));
+  const hr = LSP.hr, need = goal === "fast" ? 2 * 4 * hr : goal === "bal" ? 2 * 3 * hr : 2 * hr;
+  add(LSP.fps >= need ? 2 : LSP.fps >= 2 * hr ? 1 : 0, "Frame rate vs the heartbeat", LSP.fps + " fps; " + (goal === "fine" ? "≥ " + Math.round(need) + " to avoid aliasing the " + hr + " Hz heartbeat." : "≥ " + Math.round(need) + " to sample its " + (goal === "fast" ? 4 : 3) + " first harmonics (" + hr + " Hz)."));
+  add(LSP.tk === s.tk ? 2 : 1, "Contrast", (LSP.tk ? "Temporal (25 frames)" : "Spatial") + " now; " + (s.tk ? "temporal: sharp small vessels, slow" : "spatial: one map per frame") + " for this plan.");
+  if (!LSP.tk) add(LSP.win === s.win ? 2 : 1, "Window", LSP.win + " × " + LSP.win + " px; " + s.win + " for this plan (smaller = sharper but noisier K).");
+  const fr = LSP.fr; if (fr) add(fr.sat > 0.01 ? 0 : fr.mean < 300 ? 0 : fr.mean < 800 || fr.mean > 3000 ? 1 : 2, "Light level", fr.sat > 0.01 ? (fr.sat * 100).toFixed(1) + " % saturated: K is wrong there." : "Mean " + Math.round(fr.mean) + " / 4095" + (fr.mean < 800 ? ": dim, shot noise inflates K." : fr.mean > 3000 ? ": near saturation." : ".")); else add(1, "Light level", "Press ▶ Live to judge it.");
+  return out;
+}
+/* ── INTRINSIC SIGNALS ── */
+function toptIosPlan(goal){
+  const s = { led: "both", fps: goal === "fast" ? 60 : goal === "bal" ? 30 : 10, bin: goal === "fine" ? 1 : 2, fov: goal === "fine" ? 1400 : 2200 };
+  if (goal === "fast") s.bin = 2;
+  s.T = Math.min(goal === "fine" ? 60 : 1000 / s.fps * 0.8, 1000 / s.fps);
+  s.power = toptClamp(0.6 * 0.02 / (s.T / 1000) * 10000 / 7000, 0.1, 1.6);            // the red (brighter) channel at ~60 % of the well
+  const lines = ["Green + red in turn, " + s.fps + " fps → " + s.fps / 2 + " per colour", "Exposure " + s.T.toFixed(0) + " ms, " + (s.bin > 1 ? "binning " + s.bin + "×" + s.bin : "no binning") + ", field " + (s.fov / 1000).toFixed(1) + " mm", "LED power ×" + s.power.toFixed(2) + " (brightest colour ~60 % full)"];
+  const why = goal === "fast" ? "Each colour faster than twice the heartbeat (10 Hz): the pulse is resolved, not aliased." : goal === "fine" ? "Long exposures, no binning, a smaller field: vessel-level detail, slow." : "15 per colour follows the haemodynamic response (seconds); binning halves the shot noise.";
+  return { s, lines, why };
+}
+function toptIosApply(goal){ const { s } = toptIosPlan(goal); Object.assign(IOS, { led: s.led, fps: s.fps, T: s.T, bin: s.bin, fov: s.fov, power: s.power }); IOS.geo = null; TPM.built = ""; }
+function toptIosChecks(goal){
+  const { s } = toptIosPlan(goal), out = [], add = (st, name, txt) => out.push({ st, name, txt }), fc = IOS.fps / iosLeds().length, hr = NV_PRESET.real.hr, Tm = Math.min(IOS.T, 1000 / IOS.fps);
+  add(IOS.led === "both" ? 2 : 0, "Two colours", IOS.led === "both" ? "Green and red: HbO and HbR can be separated." : "One colour: no HbO/HbR (and no oxygen use).");
+  add(goal === "fast" ? (fc >= 2 * hr ? 2 : 0) : goal === "bal" ? (fc >= 5 && fc <= 40 ? 2 : 1) : (fc >= 1 ? 2 : 0), "Rate per colour", fc.toFixed(1) + " Hz" + (fc < 2 * hr ? " (the " + hr + " Hz heartbeat aliases" + (goal === "fast" ? " -- too slow for this plan)" : "; averaged out over blocks)") : " (resolves the heartbeat)") + ".");
+  const e = 7000 * IOS.power * Tm / 20, full = e / 10000; add(full > 0.98 ? 0 : full < 0.2 ? 0 : full < 0.4 ? 1 : 2, "Light level", Math.round(Math.min(1, full) * 100) + " % of the well in red" + (full > 0.98 ? ": saturated." : full < 0.4 ? ": dim, more shot noise." : "."));
+  const sn = 100 / Math.sqrt(Math.max(1, Math.min(10000, 5000 * IOS.power * Tm / 20)) * IOS.bin * IOS.bin); add(goal === "fine" ? (IOS.bin === 1 ? 2 : 1) : (sn < 1 ? 2 : sn < 2 ? 1 : 0), "Noise per pixel and frame", "±" + sn.toFixed(2) + " % in green" + (goal === "fine" && IOS.bin > 1 ? "; binning costs detail here." : ""));
+  add(Math.abs(Math.log(IOS.fov / s.fov)) < 0.25 ? 2 : 1, "Field", (IOS.fov / 1000).toFixed(1) + " mm; " + (s.fov / 1000).toFixed(1) + " mm for this plan.");
+  add(Math.abs(IOS.X.g - 0.5) < 0.05 && Math.abs(IOS.X.r - 3) < 0.3 ? 2 : 1, "Assumed path lengths", IOS.X.g + " / " + IOS.X.r + " mm (the model's light: 0.5 / 3 mm).");
+  return out;
+}
+/* ── OCT ── */
+function toptOctPlan(goal){
+  const s = { obj: goal === "fast" ? "5x" : "10x", aRate: goal === "fast" ? 100000 : goal === "bal" ? 47000 : 30000, fluxDt: 4 };
+  s.fov = goal === "fine" ? 500 : OCT_OBJ[s.obj].fov;
+  /* the Doppler range must exceed the fastest axial speed in the plane */
+  let vz = 0; (OCT.flows || []).forEach(f => { const v = Math.abs(f.Qt) / (Math.PI * f.r * f.r) * 2 * Math.cos(f.ang * Math.PI / 180); if (v > vz) vz = v; });
+  const need = vz * 4 * OCT_N / OCT_LAM * 1.2; if (need > s.aRate) s.aRate = Math.min(200000, Math.ceil(need / 1000) * 1000);
+  const cp = OCT.caps && OCT.caps[OCT.cap]; if (cp){ const t1 = (6.5 + OCT_OBJ[s.obj].w0) / 1000 / Math.max(0.05, cp.v) / 2, t2 = 1 / Math.max(1, 2 * cp.flux); s.fluxDt = toptClamp(Math.floor(Math.min(t1, t2) * 1000), 1, 12); }
+  const tv = OCT.nL * OCT.nL * 2 / s.aRate;
+  const lines = ["Objective " + s.obj + " (" + OCT_OBJ[s.obj].w0 + " µm), field " + (s.fov / 1000).toFixed(1) + " mm", (s.aRate / 1000).toFixed(0) + "k A-scans/s → a volume in " + tv.toFixed(2) + " s, Doppler ±" + (s.aRate * OCT_LAM / (4 * OCT_N) / 1000).toFixed(1) + " mm/s", "Red-cell flux: B-scans every " + s.fluxDt + " ms"];
+  const why = goal === "fast" ? "A wide field, fast volumes and a large Doppler range: flow in the big vessels, over time." : goal === "fine" ? "The 3.5 µm spot over a small field, slower A-scans for more signal: capillaries sharp." : "The Boas lab's standard: 10×, 47k A-scans/s.";
+  return { s, lines, why };
+}
+function toptOctApply(goal){ const { s } = toptOctPlan(goal); OCT.obj = s.obj; OCT.fov = s.fov; OCT.aRate = s.aRate; OCT.fluxDt = s.fluxDt; OCT.geo = null; OCT.flux = null; TPM.built = ""; }
+function toptOctChecks(goal){
+  const { s } = toptOctPlan(goal), out = [], add = (st, name, txt) => out.push({ st, name, txt }), G = OCT.geo;
+  add(OCT.obj === s.obj ? 2 : 1, "Objective", OCT.obj + " now; " + s.obj + " for this plan (" + (s.obj === "10x" ? "3.5 µm: capillaries" : "7 µm, a wider field") + ").");
+  const vx = OCT.fov / OCT.nL; add(goal === "fine" ? (vx <= 5 ? 2 : vx <= 8 ? 1 : 0) : vx <= 16 ? 2 : 1, "Voxel across", vx.toFixed(1) + " µm" + (vx > 5 ? " (capillaries are ~5 µm wide: partial volume)" : "") + ".");
+  const vmax = OCT.aRate * OCT_LAM / (4 * OCT_N) / 1000, wr = (OCT.flows || []).filter(f => f.wrap).length;
+  add(wr ? 0 : 2, "Doppler range", "±" + vmax.toFixed(1) + " mm/s" + (wr ? ": " + wr + " vessel(s) in the plane are faster -- their phase wraps (raise the A-scan rate)." : ": no vessel in the plane wraps."));
+  const nf = (OCT.flows || []).length; add(nf ? 2 : 1, "Doppler plane", nf ? nf + " vessels wider than 6 µm cross " + OCT.zD + " µm." : "No large vessel crosses " + OCT.zD + " µm -- choose another depth for Doppler.");
+  const r = OCT.aRate / s.aRate; add(Math.abs(Math.log(r)) < 0.3 ? 2 : 1, "A-scan rate", (OCT.aRate / 1000).toFixed(0) + "k now; " + (s.aRate / 1000).toFixed(0) + "k for this plan (faster: quicker volumes and Doppler range; slower: more signal).");
+  const cp = OCT.caps && OCT.caps[OCT.cap]; if (cp) add(OCT.fluxDt <= s.fluxDt ? 2 : 0, "Flux sampling", OCT.fluxDt + " ms between B-scans; this capillary needs ≤ " + s.fluxDt + " ms (a cell passes in " + ((6.5 + OCT_OBJ[OCT.obj].w0) / 1000 / Math.max(0.05, cp.v) * 1000).toFixed(0) + " ms).");
+  return out;
+}
+/* ── DISPATCH AND THE PANEL ── */
+function toptFns(){ const t = toptTech();
+  return t === "lsci" ? [toptLspPlan, toptLspApply, toptLspChecks] : t === "ios" ? [toptIosPlan, toptIosApply, toptIosChecks] : t === "oct" ? [toptOctPlan, toptOctApply, toptOctChecks]
+       : t === "ls" ? [toptLsPlan, toptLsApply, toptLsChecks] : [toptBenchPlan, toptBenchApply, toptBenchChecks]; }
+function toptCtxLine(){
+  const t = toptTech();
+  if (t === "lsci") return "Laser speckle · field " + (lspFov() / 1000).toFixed(2) + " mm · heart rate " + LSP.hr + " Hz · target: flow in the pial vessels and parenchyma";
+  if (t === "ios") return "Intrinsic signals · field " + (IOS.fov / 1000).toFixed(1) + " mm · target: blood volume and oxygenation, responses over seconds";
+  if (t === "oct") return "OCT · en-face depth " + OCT.zD + " µm · " + (OCT.flows ? OCT.flows.length : 0) + " large vessels cross it" + (OCT.caps && OCT.caps[OCT.cap] ? " · capillary picked: " + OCT.caps[OCT.cap].v.toFixed(2) + " mm/s, " + Math.round(OCT.caps[OCT.cap].flux) + " cells/s" : "");
+  if (t === "ls") return "Light sheet · " + TPM_CLEAR[TPM.ls.clear].name + " (RI " + lsMedium().n + ") · field " + Math.round(lsFov()) + " µm";
+  const C = toptBenchCtx(); return tpmTechName() + " · focus " + Math.round(C.z) + " µm (" + tpmLayer(C.z) + ") · resolution " + C.psf.xy.toFixed(2) + " µm · target: " + C.tgt;
+}
+function toptDraw(P, g){
+  const W = P.W, [plan, apply, checks] = toptFns();
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🎯 Best settings", 40, 74);
+  tpmTechBtn(P, g, 450, 30, 548);
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => { TPM.optOpen = false; }, { key: "optclose" });
+  let y = tpmLines(g, toptCtxLine(), 40, 130, 1040, 23, "#d1fae5", 2) + 6;
+  const cw = 340;
+  TOPT_GOALS.forEach(([k, name, sub], i) => {
+    const x = 40 + i * (cw + 10), on = TOPT.goal === k, p = plan(k);
+    g.fillStyle = on ? "rgba(46,160,67,0.18)" : "rgba(255,255,255,0.04)"; g.fillRect(x, y, cw, 372);
+    g.strokeStyle = on ? "#3fb950" : "#30363d"; g.lineWidth = on ? 3 : 1; g.strokeRect(x, y, cw, 372);
+    vrpBtn(P, g, x + 8, y + 8, cw - 16, 54, name, () => { TOPT.goal = k; }, { on, key: "og" + k, size: 23 });
+    let yy = y + 92; for (const l of p.lines) yy = tpmLines(g, "• " + l, x + 12, yy, cw - 24, 19, "#e6edf3", 3) + 4;
+    tpmLines(g, p.why, x + 12, yy + 10, cw - 24, 17, "#8b949e", 3);
+    vrpBtn(P, g, x + 8, y + 310, cw - 16, 54, "Apply", () => { TOPT.goal = k; apply(k); TOPT.applied = k; }, { key: "oa" + k, size: 23 });
+  });
+  y += 388;
+  const ck = checks(TOPT.goal), good = ck.filter(c => c.st === 2).length, nm = TOPT_GOALS.find(q => q[0] === TOPT.goal)[1];
+  g.fillStyle = "#fff"; g.font = "700 25px system-ui, sans-serif";
+  g.fillText("Your settings for " + nm.replace(/^\S+ /, "").toLowerCase() + ": " + good + " of " + ck.length + " right", 40, y + 22);
+  y += 36;
+  for (const c of ck){
+    if (y > 1180) break;
+    const col = c.st === 2 ? "#3fb950" : c.st === 1 ? "#d29922" : "#f85149";
+    tpmTxt(g, c.st === 2 ? "✓" : c.st === 1 ? "~" : "✗", 44, y + 20, 24, col);
+    tpmTxt(g, c.name, 76, y + 20, 20, col, 250);
+    y = Math.max(y + 28, tpmLines(g, c.txt, 334, y + 20, 746, 19, "#e6edf3", 2) - 20 + 6);
+  }
+  tpmLines(g, "Press a plan to check your settings against it; Apply sets it. Rules: Nyquist sampling, GCaMP6s kinetics (Chen 2013), power ∝ e^(z/ℓs) under ~250 mW (Helmchen & Denk 2005; Podgorski & Ranganathan 2016), speckle ≥ 2 px (Kirkpatrick 2008), Doppler range ±λf/(4n).", 40, Math.max(y + 10, 1190), 1040, 17, "#8b949e", 2);
+  const mon = { lsci: typeof lspMonitor === "function" ? lspMonitor : null, ios: iosMonitor, oct: octMonitor }[toptTech()] || tpmMonitor;
+  mon(P, g, 1110, 112, 650);
 }
 function mpmOn(){ return TPM.inst === "mini"; }
 function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
@@ -15978,6 +16239,7 @@ function tpmTxt(g, s, x, y, size, col, maxW){ g.fillStyle = tpmC(col || "#f6ecff
 function tpmLines(g, s, x, y, w, size, col, max){ g.font = (size || 26) + "px system-ui, sans-serif"; const L = vrpWrap(g, s, w, max || 6); L.forEach((l, i) => { g.fillStyle = tpmC(col || "#e9d5ff"); g.fillText(l, x, y + i * (size || 26) * 1.3); }); return y + L.length * (size || 26) * 1.3; }
 function tpmDraw(P, g){
   TPM.sl = {};
+  if (TPM.optOpen && !TPM.chooser) return toptDraw(P, g);             // best settings and a check of yours (2026-12-12)
   if (TPM.chooser) return tpmChooserDraw(P, g);                       // the grouped technique chooser (2026-12-12)
   if (TPM.inst === "oct") return octDraw(P, g);
   if (TPM.inst === "lsci") return lspDraw(P, g);                       // the laser speckle imager has its own panel (2026-12-12)
