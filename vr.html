@@ -12862,10 +12862,8 @@ function lspRigAnim(dt, A){ /* the sensor texture is refreshed per frame in lspF
 /* ── THE PANEL ── */
 function lspDraw(P, g){
   const W = P.W;
-  g.fillStyle = tpmC("#f6ecff"); g.font = "700 36px system-ui, sans-serif"; g.fillText("🩸 Laser speckle imaging", 40, 74);
-  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 560 + i * 82, 30, 76, 64, TPM_MODES[k].label, () => { tpmSetInst("bench"); tpmSetMode(k); }, { key: "mode" + k, size: 28 }));
-  vrpBtn(P, g, 560 + 4 * 82, 30, 58, 64, "Speckle", () => {}, { on: true, key: "modelsp", size: 16 });
-  vrpBtn(P, g, 950, 30, 50, 64, "IOS", () => tpmSetInst("ios"), { key: "modeios", size: 19 });
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🩸 Laser speckle imaging", 40, 74);
+  tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
   if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
@@ -13076,7 +13074,7 @@ const IOS_PARTS = [
 ];
 function iosSig(){ return [IOS.fov, IOS.led, TPM.laserOn, TPM.live, IOS.u, IOS.stim].join("|"); }
 function iosFov(){ return IOS.fov; }
-function iosActive(){ return !!(TPM.on && TPM.inst === "ios" && IOS.dil); }
+function iosActive(){ return !!(TPM.on && (TPM.inst === "ios" || (TPM.inst === "oct" && OCT.stim)) && IOS.dil); }
 /* oxygen use above rest from a visual stimulus (IOS, and the scanners' stimulus of section 45): a factor on the blood's
    oxygen extraction and on the tissue's consumption (section 30) */
 function stimO2(){
@@ -13392,9 +13390,7 @@ function iosRigAnim(sdt, A){
 function iosDraw(P, g){
   const W = P.W;
   g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🟢 Intrinsic signals (IOS)", 40, 74);
-  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 470 + i * 76, 30, 70, 64, TPM_MODES[k].label, () => { tpmSetInst("bench"); tpmSetMode(k); }, { key: "mode" + k, size: 28 }));
-  vrpBtn(P, g, 776, 30, 108, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 22 });
-  vrpBtn(P, g, 890, 30, 108, 64, "IOS", () => {}, { on: true, key: "modeios", size: 24 });
+  tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "LEDs ON" : "LEDs off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
   if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
@@ -13543,6 +13539,578 @@ function iosTabO2(P, g, X, Y, W){
   y = tpmLines(g, "Hypoxic pockets (section 30, tissue below " + (STK.hypThr || 10) + " mmHg): " + (r0 && isFinite(r0.hyp) ? (r0.hyp * 100).toFixed(1) + " % at rest" : "–") + (isFinite(hOn) ? ", " + (hOn * 100).toFixed(1) + " % during the stimulus" : "") + ". More flow brings more oxygen, more use takes more: the pockets shrink where the flow wins and can deepen where it does not.", X, y + 10, W, 21, "#b9ffc8", 3) + 6;
   vrpBtn(P, g, X, y + 4, 380, 56, (STK.on && STK.hyp ? "☑" : "☐") + " Show the hypoxic pockets", () => stkFromPanel("hyp", !(STK.on && STK.hyp)), { on: STK.on && STK.hyp, key: "ihyp", size: 21 });
 }
+/* ── THE TECHNIQUE CHOOSER (2026-12-12, Søren: "We need to organize these techniques better") ─────────────────────────
+   One button in every microscope panel's header, "Technique: … ▾", opens a grouped grid: fluorescence (1P widefield,
+   2P, 3P, light sheet, MINI2P) and blood flow & vessels without dye (laser speckle, IOS, OCT). */
+const TPM_TECH = [
+  { grp: "Fluorescence: cells, Ca²⁺ and dyes", items: [
+    ["1p", "1P widefield", "One-photon: blue light, a camera, the whole field at once -- fast, but blurred by scattering."],
+    ["2p", "2P microscope", "Two-photon: a scanned infrared focus, light only from the focal plane -- the workhorse."],
+    ["3p", "3P microscope", "Three-photon: longer wavelength, deeper -- through the cortex to the white matter."],
+    ["ls", "Light sheet", "A sheet of light from the side, a camera from above -- cleared or small samples."],
+    ["mini", "MINI2P", "A two-photon miniscope on the head of a freely moving mouse."]] },
+  { grp: "Blood flow and vessels, no dye", items: [
+    ["lsci", "Laser speckle", "Flow from how fast a laser's speckle flickers: the whole window, every frame (Postnov)."],
+    ["ios", "Intrinsic signals", "Haemoglobin's own absorption of green and red light: blood volume and oxygenation."],
+    ["oct", "OCT", "Optical coherence tomography: 3D vessel maps, Doppler flow, velocimetry, red-cell flux (Boas)."]] }
+];
+function tpmTechKey(){ return TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "mini" ? TPM.inst : TPM.mode; }
+function tpmTechName(k){ for (const G of TPM_TECH) for (const it of G.items) if (it[0] === (k || tpmTechKey())) return it[1]; return "?"; }
+function tpmTech(k){
+  TPM.chooser = false;
+  if (k === "lsci" || k === "ios" || k === "oct" || k === "mini") tpmSetInst(k);
+  else { tpmSetInst("bench"); tpmSetMode(k); }
+  TPM.built = "";
+}
+function tpmTechBtn(P, g, x, y, w){
+  vrpBtn(P, g, x, y, w, 64, "Technique: " + tpmTechName() + " ▾", () => { TPM.chooser = !TPM.chooser; }, { on: !!TPM.chooser, key: "techsel", size: 24 });
+}
+function tpmChooserDraw(P, g){
+  const W = P.W;
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("Choose a technique", 40, 74);
+  tpmTechBtn(P, g, 450, 30, 548);
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => { TPM.chooser = false; }, { key: "chclose" });
+  let y = 130;
+  for (const G of TPM_TECH){
+    tpmTxt(g, G.grp, 40, y + 26, 28, "#ffd84a");
+    y += 44;
+    const n = G.items.length, bw = Math.min(330, Math.floor((W - 80 - (n - 1) * 14) / n));
+    G.items.forEach(([k, name, why], i) => {
+      const x = 40 + i * (bw + 14), on = tpmTechKey() === k;
+      vrpBtn(P, g, x, y, bw, 70, name, () => tpmTech(k), { on, key: "tech" + k, size: 28 });
+      tpmLines(g, why, x + 4, y + 100, bw - 8, 20, on ? "#b9ffc8" : "#c9d1d9", 4);
+    });
+    y += 210;
+  }
+  tpmLines(g, "Fluorescence needs a label (a dye or a protein such as GCaMP) and shows cells; the blood-flow techniques use the light the blood itself scatters or absorbs. All of them look through the same glass cranial window.", 40, y + 10, W - 80, 22, "#8b949e", 3);
+}
+
+/* ── OPTICAL COHERENCE TOMOGRAPHY (OCT) OF THE CORTICAL VESSELS (2026-12-12) ───────────────────────────────────────────
+   Søren: "I also want optical coherence tomography to image vessels, like I believe David Boas has done" -- and chose all
+   four of the Boas lab's methods: angiography, Doppler OCT flow, DLS-OCT velocimetry and capillary red-cell flux.
+
+   THE INSTRUMENT (Srinivasan et al. 2010 Opt Lett 35:43; Lee et al. 2012 Opt Express 20:22262; Lee et al. 2014 Biomed
+   Opt Express 5:1160): spectral-domain OCT at 1310 nm, 170 nm bandwidth, axial resolution ~3.5 µm in tissue, 47,000
+   A-scans/s, a 5× (7 µm transverse) or 10× (3.5 µm) objective, sensitivity ~105 dB at 4 mW, imaging to ~1 mm in cortex.
+   One A-scan is one line into depth (the interference spectrum, Fourier-transformed); a B-scan is a row of A-scans; a
+   volume is a stack of B-scans.
+   · ANGIOGRAPHY (Srinivasan et al. 2010 Opt Lett): each place is scanned twice, 11 ms apart; moving red cells change the
+     signal (decorrelate it), static tissue does not; a maximum projection over a depth range gives the vessel map.
+   · DOPPLER OCT (Srinivasan et al. 2010 Opt Express 18:2477): the phase shift between neighbouring A-scans,
+     Δφ = 4π·n·v_z·Δt / λ, gives the velocity along the beam; the flow through an en-face plane is the integral of v_z
+     over the vessel's cross-section there -- the angle cancels (the cut grows as 1/cos θ, v_z shrinks as cos θ). A phase
+     beyond ±π wraps.
+   · DLS-OCT (Lee et al. 2012): per voxel, the autocorrelation g1(τ) of the complex signal over 100 A-scans (lags to
+     25 Δt) is fitted with a static part M_S and a moving part M_F that turns with the axial velocity (a phase,
+     q·v_z·τ), decays with diffusion (q²·D·τ) and with motion through the beam (v_t²τ²/w0², v_z²τ²/wz²); q = 4πn/λ.
+     Here M_S and M_F are taken as known (Lee et al. fit them too, by simplex); v_z from the phase's slope, D and v_t
+     from a linear least-squares fit of the decay.
+   · RED-CELL FLUX (Lee et al. 2013 J Cereb Blood Flow Metab 33:1707): 1,024 B-scans 4 ms apart (~4 s); at a capillary's
+     centre each passing red cell is a peak of the OCT signal: count = flux, width ∝ (cell + beam) / speed. Their limits
+     at this sampling: ~1.8 mm/s and ~50 cells/s.
+   FROM THE FLOW MODEL (section 30), as IOS and the scanners: every vessel piece with its resting lumen, its flow Q and
+   discharge haematocrit; mean speed Q / (π r²), parabolic in vessels wider than ~2 voxels; red-cell flux
+   |Q| · Hct / 50 µm³ (the model's red-cell volume). Any stimulation that changes the flow changes OCT. The visual
+   stimulus here is IOS's (10 s on / 20 s off, section 22's dilations, oxygen use +9 %).
+   MODEL (not from those papers): tissue attenuation 2 /mm and blood 20 /mm at 1310 nm (both ways), blood scattering 3×
+   tissue; a flowing vessel decorrelates the light below it ("tails", 15 /mm of flowing blood above); diffusion
+   2 µm²/s in blood (up to 4× at the wall), 0.05 µm²/s in tissue; voxels coarser than the instrument's resolution
+   (computing): the whole field in 128 × 128 × 100 voxels to 1 mm depth. */
+const OCT = { obj: "10x", fov: 1000, nL: 128, nZ: 100, zMax: 1000, aRate: 47000, view: "angio", plane: "en", by: 0.5, zD: 150,
+  z0: 0, z1: 400, tab: "rig", t: 0, due: 0, vol: null, volFor: "", geo: null, prod: null, cv: null, bcv: null, stim: false,
+  pick: null, cap: 0, flux: null, fluxDt: 4, hist: [], msg: "", info: "", scanU: 0 };
+const OCT_OBJ = { "5x": { mag: 5, na: 0.14, w0: 7, wd: 37.5, fov: 2000 }, "10x": { mag: 10, na: 0.26, w0: 3.5, wd: 30.5, fov: 1000 } };
+const OCT_N = 1.35, OCT_LAM = 1.31, OCT_WZ = 3.5;          // refractive index, wavelength (µm), axial resolution (µm)
+const OCT_PARTS = [
+  ["sld", "1310 nm source", "Two superluminescent diodes, 170 nm wide together: broad light, short coherence. The shorter the coherence, the finer the depth resolution (~3.5 µm in tissue)."],
+  ["ifm", "Interferometer", "The light is split: one arm to a reference mirror, one into the brain. Light scattered back from depth z interferes with the reference only when the two paths match within the coherence length."],
+  ["spec", "Spectrometer", "A grating spreads the returning light over a line camera (1024 px). Each depth makes its own fringe frequency in the spectrum; a Fourier transform turns one spectrum into one A-scan, all depths at once."],
+  ["galvo", "Scanning mirrors", "Two galvanometer mirrors move the beam: along x for a B-scan, along y from B-scan to B-scan. 47,000 A-scans each second."],
+  ["obj", "Objective", "Long working distance, low NA: 5× (7 µm spot) or 10× (3.5 µm). Unlike two-photon, the depth comes from the coherence gate, not the focus."],
+  ["win", "Cranial window", "The same glass window. 1310 nm light reaches ~1 mm into cortex."],
+  ["pc", "PC: FFT, phase, correlation", "Fourier transform of each spectrum; then decorrelation (angiography), phase differences (Doppler), autocorrelation fits (DLS-OCT), peak counting (red-cell flux)."]
+];
+function octSig(){ return [OCT.obj, OCT.fov, TPM.laserOn, TPM.live].join("|"); }
+function octFov(){ return OCT.fov; }
+function octSetObj(k){ OCT.obj = k; OCT.fov = OCT_OBJ[k].fov; OCT.geo = null; TPM.built = ""; }
+/* ── THE VOXELS: which vessel piece fills each, and how much ── */
+function octGeo(){
+  const N = STK.net; if (!N) return null;
+  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, nL = OCT.nL, nZ = OCT.nZ, dz = OCT.zMax / nZ, px = F / nL;
+  const key = [N.nc, F, nL, nZ, c0.x.toFixed(0), c0.y.toFixed(0), c0.z.toFixed(0)].join("|");
+  if (OCT.geo && OCT.geo.key === key) return OCT.geo;
+  const NV = nL * nL * nZ, bf = new Float32Array(NV), pid = new Int32Array(NV).fill(-1), prof = new Float32Array(NV), best = new Float32Array(NV), bestR = new Float32Array(NV);
+  const pc = [], pr = [], pdz = [], pdt = [], pk = [], plen = [];
+  const vox = px * px * dz, q = new THREE.Vector3(), a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), d3 = new THREE.Vector3();
+  const loc = (P, o) => { q.copy(P).sub(c0); o[0] = q.dot(B.e1) + F / 2; o[1] = q.dot(B.e2) + F / 2; o[2] = q.dot(B.n); return o; };
+  const A = [0, 0, 0], Bb = [0, 0, 0]; let np = 0;
+  for (let c = 0; c < N.nc; c++){
+    if (N.ghost && N.ghost[c]) continue;
+    for (let k = N.off[c]; k < N.off[c+1] - 1; k++){
+      const ia = N.cp[k], ib = N.cp[k+1];
+      a3.set(N.pos[ia*3], N.pos[ia*3+1], N.pos[ia*3+2]); b3.set(N.pos[ib*3], N.pos[ib*3+1], N.pos[ib*3+2]);
+      loc(a3, A); loc(b3, Bb);
+      const r = 0.5 * (N.rad[ia] + N.rad[ib]);
+      if (Math.max(A[0], Bb[0]) < -r || Math.min(A[0], Bb[0]) > F + r || Math.max(A[1], Bb[1]) < -r || Math.min(A[1], Bb[1]) > F + r || Math.min(A[2], Bb[2]) > OCT.zMax + r || Math.max(A[2], Bb[2]) < -r) continue;
+      const L = Math.hypot(Bb[0] - A[0], Bb[1] - A[1], Bb[2] - A[2]); if (L < 1e-6) continue;
+      const ux = (Bb[0] - A[0]) / L, uy = (Bb[1] - A[1]) / L, uz = (Bb[2] - A[2]) / L;
+      const id = np++; pc.push(c); pr.push(r); pdz.push(uz); pdt.push(Math.sqrt(Math.max(0, 1 - uz * uz))); pk.push(N.kind[c]); plen.push(L);
+      /* walk along the piece; at each step, the voxels within the lumen (or the one it is in) */
+      const st = Math.max(1, Math.ceil(L / (Math.min(px, dz) * 0.5))), ds = L / st, rr = Math.max(r, 0.5);
+      for (let s = 0; s <= st; s++){
+        const x = A[0] + ux * ds * s, y = A[1] + uy * ds * s, z = A[2] + uz * ds * s;
+        const ix0 = Math.floor((x - rr) / px), ix1 = Math.floor((x + rr) / px), iy0 = Math.floor((y - rr) / px), iy1 = Math.floor((y + rr) / px), iz0 = Math.floor((z - rr) / dz), iz1 = Math.floor((z + rr) / dz);
+        for (let iz = Math.max(0, iz0); iz <= Math.min(nZ - 1, iz1); iz++) for (let iy = Math.max(0, iy0); iy <= Math.min(nL - 1, iy1); iy++) for (let ix = Math.max(0, ix0); ix <= Math.min(nL - 1, ix1); ix++){
+          const vx = (ix + 0.5) * px - x, vy = (iy + 0.5) * px - y, vz = (iz + 0.5) * dz - z, al = vx * ux + vy * uy + vz * uz;
+          const dd = Math.sqrt(Math.max(0, vx * vx + vy * vy + vz * vz - al * al)), small = r < 0.6 * Math.min(px, dz);
+          if (!small && dd > r) continue;
+          const v = (iz * nL + iy) * nL + ix, w = small ? 1 : 1 - (dd / r) ** 2;
+          bf[v] = Math.min(1, bf[v] + Math.PI * r * r * ds / vox);
+          /* a voxel belongs to the widest vessel in it (a capillary joining a venule must not take the venule's lumen), then the nearest axis */
+          if (pid[v] < 0 || r > bestR[v] + 1e-6 || (Math.abs(r - bestR[v]) <= 1e-6 && w > best[v])){ best[v] = w; bestR[v] = r; pid[v] = id; prof[v] = small ? 0.5 : w; }
+        }
+      }
+    }
+  }
+  /* each vessel's speeds are scaled so that its voxels carry exactly its flow (the voxels only approximate the lumen):
+     per chain, Σ over its voxels of speed × voxel volume = Q × its length */
+  const nc = N.nc, wsum = new Float64Array(nc), Lc = new Float64Array(nc);
+  for (let id = 0; id < np; id++) Lc[pc[id]] += plen[id];
+  for (let v = 0; v < NV; v++){ const id = pid[v]; if (id < 0) continue; wsum[pc[id]] += pr[id] > Math.min(px, dz) ? 2 * prof[v] : 1; }
+  const norm = new Float32Array(np); for (let id = 0; id < np; id++){ const c = pc[id]; norm[id] = wsum[c] > 0 ? Math.PI * pr[id] * pr[id] * Lc[c] / (vox * wsum[c]) : 0; }
+  OCT.geo = { key, nL, nZ, dz, px, F, bf, pid, prof, norm, pc: Int32Array.from(pc), pr: Float32Array.from(pr), pdz: Float32Array.from(pdz), pdt: Float32Array.from(pdt), pk: Uint8Array.from(pk), np };
+  OCT.prod = null; OCT.flux = null; OCT.hist = [];
+  return OCT.geo;
+}
+/* the velocity in a voxel (µm/s, along the piece; vz along the beam, into the brain positive) from the flow now */
+function octVel(G, v, out){
+  const id = G.pid[v]; if (id < 0){ out[0] = out[1] = out[2] = 0; return out; }
+  const c = G.pc[id], r = G.pr[id], Q = STK.Q ? STK.Q[c] : 0, vm = Q / (Math.PI * r * r);
+  const wide = r > 1.0 * Math.min(G.px, G.dz), sp = vm * G.norm[id] * (wide ? 2 * G.prof[v] : 1);
+  out[0] = sp * G.pdz[id]; out[1] = Math.abs(sp) * G.pdt[id]; out[2] = r; return out;
+}
+function octSpk(){ let a = 0; for (let k = 0; k < 4; k++) a -= Math.log(Math.max(1e-9, Math.random())); return a / 4; }
+function octGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+/* ── ONE ACQUISITION: the products the panel shows, from the voxels and the flow now ── */
+function octAcquire(){
+  const G = octGeo(); if (!G || !STK.Q) return null;
+  const { nL, nZ, dz, px, bf } = G, tau = 1 / OCT.aRate, dtB = 0.011, w0 = OCT_OBJ[OCT.obj].w0, qq = 4 * Math.PI * OCT_N / OCT_LAM;
+  const kzD = Math.max(0, Math.min(nZ - 1, Math.floor(OCT.zD / dz))), by = Math.max(0, Math.min(nL - 1, Math.floor(OCT.by * nL)));
+  const k0 = Math.max(0, Math.floor(OCT.z0 / dz)), k1 = Math.min(nZ - 1, Math.ceil(OCT.z1 / dz));
+  const P = { struct: new Float32Array(nL * nL), angio: new Float32Array(nL * nL), adep: new Float32Array(nL * nL), dop: new Float32Array(nL * nL), spd: new Float32Array(nL * nL), dif: new Float32Array(nL * nL),
+              bS: new Float32Array(nL * nZ), bA: new Float32Array(nL * nZ), bD: new Float32Array(nL * nZ), bV: new Float32Array(nL * nZ), kzD, by, nL, nZ };
+  const vv = [0, 0, 0], floor = 1e-4;
+  for (let iy = 0; iy < nL; iy++) for (let ix = 0; ix < nL; ix++){
+    let blood = 0, flowB = 0, mx = 0, mk = 0;
+    const col = iy * nL + ix, isB = iy === by;
+    for (let iz = 0; iz < nZ; iz++){
+      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = (iz + 0.5) * dz;
+      octVel(G, v, vv); const vz = vv[0], vt = vv[1], sp = Math.hypot(vz, vt), mov = b * Math.min(1, sp / 20);
+      /* the light: down and back through tissue and the blood above */
+      const att = Math.exp(-2 * (0.002 * z + 0.02 * blood)), sc = att * (1 + 2 * b), I = sc * octSpk() + floor * octSpk();       // speckle: the mean of 4 B-scans
+      const snr = sc / floor;
+      /* angiography: decorrelation over 11 ms by moving cells, the tail under flowing blood, and noise */
+      const dec = mov * (1 - Math.exp(-((vt * dtB / w0) ** 2) - ((vz * dtB / OCT_WZ) ** 2))) + (1 - Math.exp(-0.015 * flowB)) * 0.6, nse = 1 / (1 + snr);
+      const D = Math.min(1, dec + nse * (0.5 + 0.5 * Math.random()));
+      /* Doppler: the phase between neighbouring A-scans in a voxel of blood and tissue, averaged over 4 pairs, wrapped */
+      const wB = 2 * b / (2 * b + (1 - b) + 1e-9), ph = qq * vz * tau, sN = 1 / Math.sqrt(4 * snr + 1e-9);
+      const re = (1 - wB) + wB * Math.cos(ph) + sN * octGauss(), im = wB * Math.sin(ph) + sN * octGauss(), dph = Math.atan2(im, re);
+      if (iz >= k0 && iz <= k1 && D > mx){ mx = D; mk = z; }
+      if (iz === kzD){ P.struct[col] = I; P.snr = P.snr || new Float32Array(nL * nL); P.snr[col] = snr;
+        const f = octDls(b, vz, vt, G.prof[v], snr, w0, tau, qq); P.spd[col] = f.v; P.dif[col] = f.D; }
+      if (isB){ const j = iz * nL + ix; P.bS[j] = I; P.bA[j] = D; P.bD[j] = dph; P.bV[j] = sp; }
+      blood += b * dz; flowB += mov * dz;
+    }
+    P.angio[col] = mx; P.adep[col] = mk;
+  }
+  /* the en-face Doppler, from the exact cut: the phase of blood (share f, scattering 3×) mixed with static tissue, averaged
+     over 4 pairs of A-scans, wrapped beyond ±π */
+  const C = octCut((kzD + 0.5) * dz); P.cut = C; P.dv = new Float32Array(nL * nL);
+  if (C) for (let i = 0; i < nL * nL; i++){
+    const f = C.fr[i], wB = 3 * f / (3 * f + (1 - f) + 1e-9), ph = qq * C.vz[i] * tau, sN = 1 / Math.sqrt(4 * (P.snr ? P.snr[i] : 1e3) + 1e-9);
+    const re = (1 - wB) + wB * Math.cos(ph) + sN * octGauss(), im = wB * Math.sin(ph) + sN * octGauss(), d = Math.atan2(im, re);
+    P.dop[i] = d; P.dv[i] = d / (qq * tau);
+  }
+  P.t = OCT.t;
+  OCT.prod = P;
+  return P;
+}
+/* DLS-OCT in one voxel: the field correlation over 25 lags (100 A-scans), noisy; fitted with M_S, M_F taken as known */
+function octDls(b, vz, vt, prof, snr, w0, tau, qq, keep){
+  const wB = 2 * b / (2 * b + (1 - b) + 1e-9), MF = wB, MS = 1 - wB;
+  const Db = b > 0 ? 2 * (1 + 3 * (1 - prof)) : 0, D = MF > 0.02 ? Db : 0.05;
+  const L = 25, sN = (1 + 1 / Math.max(1e-6, snr)) / Math.sqrt(100), re = new Float32Array(L + 1), im = new Float32Array(L + 1);
+  for (let l = 1; l <= L; l++){ const t = l * tau, m = Math.exp(-qq * qq * D * t - (vt * t / w0) ** 2 - (vz * t / OCT_WZ) ** 2);
+    re[l] = MS + MF * m * Math.cos(qq * vz * t) + sN * octGauss(); im[l] = MF * m * Math.sin(qq * vz * t) + sN * octGauss(); }
+  if (MF < 0.05){ const r = { v: 0, D: 0.05, vz: 0, vt: 0, MF, re, im }; return keep ? Object.assign(r, { tru: { vz, vt, D } }) : r; }
+  /* the moving part: g1 − M_S, divided by M_F */
+  let sxy = 0, sxx = 0, prev = 0, ph = 0; const lm = new Float32Array(L + 1);
+  for (let l = 1; l <= L; l++){ const x = (re[l] - MS) / MF, y = im[l] / MF; let a = Math.atan2(y, x); while (a - prev > Math.PI) a -= 2 * Math.PI; while (a - prev < -Math.PI) a += 2 * Math.PI; prev = a; ph = a;
+    sxy += l * tau * a; sxx += (l * tau) ** 2; lm[l] = Math.log(Math.max(1e-3, Math.hypot(x, y))); }
+  const vzF = sxy / sxx / qq;
+  /* ln|g| = −a·τ − b·τ² (after the known axial term): least squares for a, b */
+  let s11 = 0, s12 = 0, s22 = 0, r1 = 0, r2 = 0;
+  for (let l = 1; l <= L; l++){ const t = l * tau, y = -lm[l] - (vzF * t / OCT_WZ) ** 2; s11 += t * t; s12 += t * t * t; s22 += t ** 4; r1 += t * y; r2 += t * t * y; }
+  const det = s11 * s22 - s12 * s12, aF = Math.max(0, (r1 * s22 - r2 * s12) / det), bF = Math.max(0, (s11 * r2 - s12 * r1) / det);
+  const DF = aF / (qq * qq), vtF = w0 * Math.sqrt(bF);
+  const r = { v: Math.hypot(vzF, vtF), D: DF, vz: vzF, vt: vtF, MF, re, im, a: aF, b: bF };
+  return keep ? Object.assign(r, { tru: { vz, vt, D } }) : r;
+}
+/* ── THE EN-FACE CUT at depth zP, straight from the vessel pieces (exact in the plane, unlike the coarse voxels): in each
+   pixel the share filled by each vessel's cut (an ellipse, r by r / cos θ) and its axial speed (parabolic in a vessel
+   wider than a pixel, plug otherwise); Σ speed × area over a cut = the vessel's flow ── */
+function octCut(zP){
+  const N = STK.net, G = OCT.geo; if (!N || !G || !STK.Q) return null;
+  const nL = G.nL, px = G.px, F = G.F, B = tpmBasis(), c0 = tpmFocus(0), q = new THREE.Vector3();
+  const fr = new Float32Array(nL * nL), vz = new Float32Array(nL * nL), ch = new Int32Array(nL * nL).fill(-1), X = [];
+  for (let c = 0; c < N.nc; c++){
+    if (N.ghost && N.ghost[c]) continue;
+    for (let k = N.off[c]; k < N.off[c+1] - 1; k++){
+      const ia = N.cp[k], ib = N.cp[k+1];
+      q.set(N.pos[ia*3], N.pos[ia*3+1], N.pos[ia*3+2]).sub(c0); const za = q.dot(B.n), xa = q.dot(B.e1) + F / 2, ya = q.dot(B.e2) + F / 2;
+      q.set(N.pos[ib*3], N.pos[ib*3+1], N.pos[ib*3+2]).sub(c0); const zb = q.dot(B.n), xb = q.dot(B.e1) + F / 2, yb = q.dot(B.e2) + F / 2;
+      if ((za - zP) * (zb - zP) > 0 || za === zb) continue;
+      const f = (zP - za) / (zb - za), x = xa + f * (xb - xa), y = ya + f * (yb - ya), r = 0.5 * (N.rad[ia] + N.rad[ib]);
+      if (x < -3 * r || y < -3 * r || x > F + 3 * r || y > F + 3 * r) continue;
+      const L = Math.hypot(xb - xa, yb - ya, zb - za), ux = (xb - xa) / L, uy = (yb - ya) / L, uz = (zb - za) / L, cz = Math.max(0.15, Math.abs(uz));
+      const Q = STK.Q[c], vm = Q / (Math.PI * r * r), wide = r > px;
+      X.push({ c, x, y, r, cz, sz: Math.sign(uz) || 1, Q });
+      const ext = r / cz + px, i0 = Math.max(0, Math.floor((x - ext) / px)), i1 = Math.min(nL - 1, Math.floor((x + ext) / px)), j0 = Math.max(0, Math.floor((y - ext) / px)), j1 = Math.min(nL - 1, Math.floor((y + ext) / px));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++){
+        let n = 0, sv = 0;
+        for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++){
+          const dx = (i + (a + 0.5) / 3) * px - x, dy = (j + (b + 0.5) / 3) * px - y, al = dx * ux + dy * uy, d2 = dx * dx + dy * dy - al * al;
+          if (d2 > r * r) continue; n++; sv += vm * uz * (wide ? 2 * (1 - d2 / (r * r)) : 1); }
+        if (!n) continue;
+        const pi = j * nL + i, ff = n / 9;
+        /* a cut smaller than the pixel: its flow is spread over the pixel (the pixel's share) */
+        if (ff > fr[pi]){ ch[pi] = c; } fr[pi] = Math.min(1, fr[pi] + ff); vz[pi] += sv / n * ff;
+      }
+      break;
+    }
+  }
+  for (let i = 0; i < nL * nL; i++) if (fr[i] > 0) vz[i] /= fr[i];
+  return { fr, vz, ch, X };
+}
+/* ── DOPPLER FLOW: the vessels that cross the en-face plane, true flow against the integral of v_z ── */
+function octFlows(){
+  const G = OCT.geo, P = OCT.prod, N = STK.net; if (!G || !P || !N || !P.cut) return [];
+  const { nL, px } = G, C = P.cut, seen = new Map(), vmax = OCT.aRate * OCT_LAM / (4 * OCT_N);
+  for (const e of C.X) if (!seen.has(e.c) || seen.get(e.c).r < e.r) seen.set(e.c, e);
+  const out = [];
+  for (const e of seen.values()){
+    if (e.r < 3 || e.x < 0 || e.y < 0 || e.x >= G.F || e.y >= G.F) continue;     // capillaries: partial volume and phase noise
+    /* the analyst's ROI: a disc somewhat larger than the cut, other vessels left out */
+    const Rp = Math.max(2 * px, 1.4 * e.r / e.cz + px), ix0 = Math.floor((e.x - Rp) / px), ix1 = Math.floor((e.x + Rp) / px), iy0 = Math.floor((e.y - Rp) / px), iy1 = Math.floor((e.y + Rp) / px);
+    let s = 0;
+    for (let iy = Math.max(0, iy0); iy <= Math.min(nL - 1, iy1); iy++) for (let ix = Math.max(0, ix0); ix <= Math.min(nL - 1, ix1); ix++){
+      if (Math.hypot((ix + 0.5) * px - e.x, (iy + 0.5) * px - e.y) > Rp) continue;
+      const i = iy * nL + ix; if (C.ch[i] >= 0 && C.ch[i] !== e.c) continue;
+      s += P.dv[i] * px * px; }
+    const vm = Math.abs(e.Q) / (Math.PI * e.r * e.r);
+    out.push({ c: e.c, cls: N.CL[N.ccls[e.c]], r: e.r, ang: Math.acos(Math.min(1, e.cz)) * 180 / Math.PI, Qt: e.Q * e.sz, Qm: s, wrap: 2 * vm * e.cz > vmax, x: e.x / G.F, y: e.y / G.F });
+  }
+  out.sort((a, b) => Math.abs(b.Qt) - Math.abs(a.Qt));
+  return out.slice(0, 8);
+}
+/* ── RED-CELL FLUX: the capillaries crossing the B-scan, 1,024 B-scans ── */
+function octCaps(){
+  const G = OCT.geo, N = STK.net; if (!G || !N || !STK.Q) return [];
+  const B = tpmBasis(), c0 = tpmFocus(0), F = G.F, yP = (Math.floor(OCT.by * G.nL) + 0.5) * G.px, q = new THREE.Vector3(), out = [], got = new Set();
+  for (let c = 0; c < N.nc && out.length < 400; c++){
+    if (N.kind[c] !== 0 || got.has(c) || (N.ghost && N.ghost[c])) continue;
+    for (let k = N.off[c]; k < N.off[c+1] - 1; k++){
+      const ia = N.cp[k], ib = N.cp[k+1];
+      q.set(N.pos[ia*3], N.pos[ia*3+1], N.pos[ia*3+2]).sub(c0); const ya = q.dot(B.e2) + F / 2, xa = q.dot(B.e1) + F / 2, za = q.dot(B.n);
+      q.set(N.pos[ib*3], N.pos[ib*3+1], N.pos[ib*3+2]).sub(c0); const yb = q.dot(B.e2) + F / 2, xb = q.dot(B.e1) + F / 2, zb = q.dot(B.n);
+      if ((ya - yP) * (yb - yP) > 0 || ya === yb) continue;
+      const f = (yP - ya) / (yb - ya), x = xa + f * (xb - xa), z = za + f * (zb - za);
+      if (x < 0 || x >= F || z < 20 || z > 420) continue;
+      const r = 0.5 * (N.rad[ia] + N.rad[ib]), Q = Math.abs(STK.Q[c]), H = STK.H ? STK.H[c] : 0.3;
+      out.push({ c, x: x / F, z, r, v: Q / (Math.PI * r * r) / 1000, flux: Q * H / 50 }); got.add(c); break;
+    }
+  }
+  out.sort((a, b) => a.x - b.x);
+  return out;
+}
+function octFluxRun(cp){
+  /* 1,024 samples every OCT.fluxDt ms at the capillary's centre: a peak per red cell, (cell 6.5 µm + beam) / speed wide */
+  const n = 1024, dt = OCT.fluxDt / 1000, T = n * dt, w = OCT_OBJ[OCT.obj].w0, v = Math.max(0.02, cp.v);       // mm/s
+  const fw = (6.5 + w) / 1000 / v, sg = fw / 2.355, s = new Float32Array(n), ev = [];
+  /* red cells queue in single file and cannot overlap: each gap is at least one cell length (6.5 µm) at the speed, plus a random
+     (exponential) part that keeps the mean rate at the model's flux */
+  const tMin = 0.0065 / v, rest = Math.max(1e-4, 1 / Math.max(0.1, cp.flux) - tMin);
+  for (let t = Math.random() / Math.max(0.1, cp.flux); t < T; t += tMin - Math.log(Math.max(1e-9, Math.random())) * rest) ev.push(t);
+  for (let i = 0; i < n; i++){ const t = i * dt; let a = 0; for (const e of ev) if (Math.abs(t - e) < 4 * sg + dt) a += Math.exp(-0.5 * ((t - e) / sg) ** 2);
+    s[i] = 1 + 1.5 * Math.min(1.6, a) + 0.25 * octGauss(); }
+  /* detection: smoothed over 3 samples; the baseline is the signal between cells (its 10th percentile); a peak counts when
+     it rises 0.9 above the baseline and 0.6 above the lowest point since the last peak; its width at half height */
+  const sm = new Float32Array(n); for (let i = 0; i < n; i++) sm[i] = (s[Math.max(0, i - 1)] + s[i] + s[Math.min(n - 1, i + 1)]) / 3;
+  const srt = Float32Array.from(sm).sort(), base = srt[Math.floor(n * 0.1)] + 1.28 * 0.25 / Math.sqrt(3), th = base + 0.75; let cnt = 0, wsum = 0, lo = Infinity;   // p10 + the smoothed noise's 1.28 σ ≈ the baseline
+  for (let i = 1; i < n - 1; i++){ lo = Math.min(lo, sm[i]);
+    if (sm[i] > th && sm[i] >= sm[i - 1] && sm[i] > sm[i + 1] && sm[i] - lo > 0.6){
+      cnt++; lo = sm[i]; const h = base + (sm[i] - base) / 2; let a = i, b = i; while (a > 0 && sm[a] > h && sm[a - 1] <= sm[a] + 0.1) a--; while (b < n - 1 && sm[b] > h && sm[b + 1] <= sm[b] + 0.1) b++;
+      /* half height crossed between samples: interpolate (and stop at a neighbouring cell's rise) */
+      const fa = sm[a] <= h && sm[a + 1] > sm[a] ? (h - sm[a]) / (sm[a + 1] - sm[a]) : 0, fb = sm[b] <= h && sm[b - 1] > sm[b] ? (sm[b - 1] - h) / (sm[b - 1] - sm[b]) : 0;
+      wsum += Math.max(0.5, (b - a) - fa - (1 - fb) - (1 - 0)) * dt + dt; } }
+  /* the width, less the 3-sample smoothing (variance 2/3 dt²), gives the speed */
+  const fwm = cnt ? wsum / cnt : NaN, fwT = Math.sqrt(Math.max(dt * dt, fwm * fwm - 2.355 * 2.355 * 0.667 * dt * dt)), vE = cnt ? (6.5 + w) / 1000 / fwT : NaN;
+  return { s, dt, n, ev: ev.length, flux: cnt / T, fluxT: cp.flux, v: vE, vT: cp.v, dens: cnt ? cnt / T / vE : NaN };
+}
+/* ── THE FRAME LOOP ── */
+function octFrame(dt, k){
+  if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.visible = false;
+  const on = TPM.laserOn && TPM.live;
+  if (!on || !k){ octBeam(false); return; }
+  if (!STK.on || !STK.net){ OCT.msg = "Starting the blood-flow model…"; if (!OCT.starting){ OCT.starting = true; (async () => { try { if (DSX.flowNet) await setStroke(true, { quiet: true, rbc: false }); else OCT.msg = "OCT needs the blood-flow network (MICrONS only)."; } finally { OCT.starting = false; } })(); } return; }
+  if (!STK.Q){ OCT.msg = "Solving the blood flow…"; return; }
+  const sdt = dt * k;
+  if (OCT.stim){ if (!IOS.dil) iosStart(); else { IOS.t += sdt; iosStim(sdt); } }
+  OCT.t += sdt; OCT.scanU = (OCT.scanU + dt * 3) % 1; octBeam(true);
+  /* one volume: 128 A-scans × 128 B-scans × 2 repeats at the A-scan rate */
+  const tv = OCT.nL * OCT.nL * 2 / OCT.aRate;
+  OCT.due = (OCT.due || 0) + sdt / tv;
+  if (OCT.due >= 1 || !OCT.prod){ OCT.due = 0; if (!octGeo()) return; octAcquire(); OCT.msg = ""; octPaint(); octPlane3d();
+    const fl = octFlows(); let a = 0, v = 0, at = 0, vt = 0; for (const f of fl){ const art = /^(pa|part|act|a)/.test(f.cls); if (art){ a += Math.abs(f.Qm); at += Math.abs(f.Qt); } else { v += Math.abs(f.Qm); vt += Math.abs(f.Qt); } }
+    OCT.hist.push({ t: OCT.t, u: OCT.stim ? IOS.u : 0, a, v, at, vt }); if (OCT.hist.length > 600) OCT.hist.shift(); OCT.flows = fl;
+    TPM.dirty = true; TPM.newFrame = true; }
+}
+/* the scanning beam in 3D: from the objective to the point being scanned on the B-scan line */
+function octBeam(on){
+  if (!TPM.grp) return;
+  if (!OCT.beam){ OCT.beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0xb07cff, transparent: true, opacity: 0.9 })); OCT.beam.renderOrder = 8; }
+  if (OCT.beam.parent !== TPM.grp) TPM.grp.add(OCT.beam);
+  OCT.beam.visible = !!on && TPM.inst === "oct" && TPM.showRig; if (!OCT.beam.visible) return;
+  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, p = c0.clone().addScaledVector(B.e1, (OCT.scanU - 0.5) * F).addScaledVector(B.e2, (OCT.by - 0.5) * F);
+  const o = TPM.objMesh ? TPM.objMesh.position.clone() : c0.clone().addScaledVector(B.n, -30000);
+  const a = OCT.beam.geometry.attributes.position; a.setXYZ(0, o.x, o.y, o.z); a.setXYZ(1, p.x + B.n.x * 600, p.y + B.n.y * 600, p.z + B.n.z * 600); a.needsUpdate = true;
+}
+/* the volume's outline and the B-scan as a picture standing in the tissue */
+function octPlane3d(){
+  if (!TPM.grp || !OCT.prod) return;
+  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, Z = OCT.zMax, key = [F, OCT.by, c0.x.toFixed(0), c0.z.toFixed(0)].join("|");
+  const P = (u, v, z) => c0.clone().addScaledVector(B.e1, (u - 0.5) * F).addScaledVector(B.e2, (v - 0.5) * F).addScaledVector(B.n, z);
+  if (!OCT.g3 || OCT.g3.key !== key){
+    if (OCT.g3) { TPM.grp.remove(OCT.g3.grp); OCT.g3.grp.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+    const grp = new THREE.Group(), pts = [];
+    const C = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (let i = 0; i < 4; i++){ const [a, b] = C[i], [c, d] = C[(i + 1) % 4]; pts.push(P(a, b, 0), P(c, d, 0), P(a, b, Z), P(c, d, Z), P(a, b, 0), P(a, b, Z)); }
+    grp.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xb07cff, transparent: true, opacity: 0.6 })));
+    const cv = OCT.bcv || (OCT.bcv = document.createElement("canvas")), tex = new THREE.CanvasTexture(cv);
+    const g = new THREE.BufferGeometry(), q = [P(0, OCT.by, 0), P(1, OCT.by, 0), P(1, OCT.by, Z), P(0, OCT.by, Z)];
+    g.setAttribute("position", new THREE.Float32BufferAttribute(q.flatMap(v => [v.x, v.y, v.z]), 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
+    const pl = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, opacity: 0.92, depthWrite: false })); pl.renderOrder = 9; grp.add(pl);
+    TPM.grp.add(grp); OCT.g3 = { key, grp, tex };
+  }
+  OCT.g3.grp.visible = TPM.inst === "oct";
+  OCT.g3.tex.needsUpdate = true;
+}
+function octClear3d(){ if (OCT.g3 && OCT.g3.grp.parent) OCT.g3.grp.parent.remove(OCT.g3.grp); OCT.g3 = null; if (OCT.beam) OCT.beam.visible = false; }
+/* ── PAINT: the en-face picture and the B-scan ── */
+const octHot = t => { t = Math.max(0, Math.min(1, t)); return [255 * Math.min(1, 1.6 * t), 255 * Math.max(0, Math.min(1, 1.8 * t - 0.5)), 255 * Math.max(0, 2.2 * t - 1.2)]; };
+const octDepthCol = (t, b) => { const h = (1 - t) * 0.75; const f = k => { const x = (k + h * 6) % 6; return Math.max(0, Math.min(1, Math.abs(x - 3) - 1)); }; return [255 * b * f(5), 255 * b * f(3), 255 * b * f(1)]; };
+function octMap(kind, a, nX, nY, extra){
+  const cv = document.createElement("canvas"); cv.width = nX; cv.height = nY; const g = cv.getContext("2d"), im = g.createImageData(nX, nY), D = im.data;
+  let lo = 0, hi = 1;
+  if (kind === "struct"){ const L = Float32Array.from(a, x => Math.log10(x + 1e-6)); lo = lspPct(L, 0.02); hi = lspPct(L, 0.995); a = L; }
+  if (kind === "angio"){ lo = lspPct(a, 0.3); hi = Math.max(lo + 1e-3, lspPct(a, 0.995)); }
+  if (kind === "spd"){ lo = 0; hi = Math.max(100, lspPct(a, 0.99)); }
+  if (kind === "adep" && extra){ lo = lspPct(extra, 0.3); hi = Math.max(lo + 1e-3, lspPct(extra, 0.995)); }
+  if (kind === "dif"){ lo = 0; hi = Math.max(0.5, lspPct(a, 0.99)); }
+  for (let i = 0; i < nX * nY; i++){
+    let c;
+    if (kind === "dop"){ const t = a[i] / Math.PI, m = extra ? Math.min(1, extra[i] * 1.5) : 1; c = t >= 0 ? [255 * m * Math.min(1, 2 * t), 30, 30] : [30, 60 * m, 255 * m * Math.min(1, -2 * t)]; if (Math.abs(t) < 0.03) c = [20, 20, 20]; }
+    else if (kind === "adep"){ const t = (a[i] - OCT.z0) / Math.max(1, OCT.z1 - OCT.z0), b = extra ? Math.max(0, Math.min(1, (extra[i] - lo) / Math.max(1e-3, hi - lo))) : 1; c = octDepthCol(t, b); }
+    else { const t = (a[i] - lo) / Math.max(1e-9, hi - lo); c = kind === "struct" || kind === "angio" ? [255 * t, 255 * t, 255 * t].map(x => Math.max(0, Math.min(255, x))) : octHot(t); }
+    D[i * 4] = c[0]; D[i * 4 + 1] = c[1]; D[i * 4 + 2] = c[2]; D[i * 4 + 3] = 255;
+  }
+  g.putImageData(im, 0, 0); return cv;
+}
+function octPaint(){
+  const P = OCT.prod; if (!P) return;
+  const v = OCT.view, nL = P.nL, nZ = P.nZ;
+  const en = { struct: ["struct", P.struct], angio: ["angio", P.angio], adep: ["adep", P.adep, P.angio], dop: ["dop", P.dop, P.struct ? Float32Array.from(P.struct, x => Math.min(1, x * 3)) : null], spd: ["spd", P.spd], dif: ["dif", P.dif] }[v];
+  const bs = { struct: ["struct", P.bS], angio: ["angio", P.bA], adep: ["angio", P.bA], dop: ["dop", P.bD, Float32Array.from(P.bS, x => Math.min(1, x * 3))], spd: ["spd", P.bV], dif: ["struct", P.bS] }[v];
+  OCT.cv = octMap(en[0], en[1], nL, nL, en[2]);
+  OCT.bimg = octMap(bs[0], bs[1], nL, nZ, bs[2]);
+  const b = OCT.bcv || (OCT.bcv = document.createElement("canvas")); b.width = nL; b.height = nZ; b.getContext("2d").drawImage(OCT.bimg, 0, 0);
+}
+/* ── THE 3D RIG: the OCT engine (source, interferometer, spectrometer), fibre, scan head with galvos, objective ── */
+function octRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { oct: true }, O = OCT_OBJ[OCT.obj];
+  const mat = (c, op, e) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: 0.25, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
+  /* objective, then the scan lens and two galvo mirrors in a block, a collimator and the fibre */
+  add(new THREE.Mesh(new THREE.CylinderGeometry(13 * mm, 10 * mm, 40 * mm, 40), mat(0x2b2f36, 1)), 0, 20, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(8 * mm, 8 * mm, 1.2 * mm, 32), mat(0xbfe3ff, 0.5, 0x0b1a24)), 0, 0.6, 0);
+  tag("Objective " + OCT.obj + " NA " + O.na + " · " + O.w0 + " µm spot", [-13, 20], -1);
+  add(new THREE.Mesh(new THREE.BoxGeometry(50 * mm, 40 * mm, 40 * mm), mat(0x3b4252, 1)), 0, 62, 0);
+  for (let i = 0; i < 2; i++){ const m = new THREE.Mesh(new THREE.BoxGeometry(12 * mm, 1.2 * mm, 12 * mm), mat(0xdde6f0, 1, 0x101820)); m.rotation.z = Math.PI / 4; m.rotation.y = i ? Math.PI / 2 : 0; add(m, i ? -10 : 10, 62, 21); }
+  tag("Two galvo mirrors: x (B-scan) and y", [25, 62], 1);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(4 * mm, 4 * mm, 30 * mm, 20), mat(0x6e7681, 1)), 0, 97, 0);
+  tag("Collimator", [4, 97], 1);
+  const fib = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 112 * mm, 0), new THREE.Vector3(0, 160 * mm, 0), new THREE.Vector3(90 * mm, 180 * mm, 0), new THREE.Vector3(170 * mm, 110 * mm, 0)], false, "centripetal");
+  grp.add(new THREE.Mesh(new THREE.TubeGeometry(fib, 48, 1.6 * mm, 8), mat(0xffb000, 1)));
+  /* the OCT engine: source, fibre coupler, reference arm, spectrometer with line camera */
+  add(new THREE.Mesh(new THREE.BoxGeometry(150 * mm, 60 * mm, 90 * mm), mat(0x1f2937, 1)), 230, 85, 0);
+  add(new THREE.Mesh(new THREE.BoxGeometry(30 * mm, 14 * mm, 20 * mm), mat(0x9a6b2f, 1)), 190, 122, -25); tag("1310 nm source (SLDs, 170 nm)", [175, 122, -25], -1, 4500);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(5 * mm, 5 * mm, 22 * mm, 16), mat(0x58a6ff, 1)), 230, 122, 0); tag("Interferometer + reference mirror", [235, 134, 0], 1, 4500);
+  add(new THREE.Mesh(new THREE.BoxGeometry(40 * mm, 14 * mm, 26 * mm), mat(0x0f766e, 1)), 275, 122, 25); tag("Spectrometer: grating + 1024-px line camera", [295, 118, 25], 1, 4500);
+  add(new THREE.Mesh(new THREE.BoxGeometry(60 * mm, 60 * mm, 60 * mm), mat(0x111827, 1)), 360, 85, 0); tag("PC: FFT → A-scans; decorrelation, phase, g1 fits", [390, 100], 1, 5500);
+  /* the window under it */
+  const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert(), wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi);
+  tag("Cranial window (glass + dental cement)", [wc.x / mm - 6, -O.wd + 2.2, wc.z / mm], -1);
+  tag("1310 nm beam: near-infrared, invisible (drawn violet)", [6, -O.wd / 2], 1);
+  TPM.rigAnim = A; return grp;
+}
+/* ── THE PANEL ── */
+function octDraw(P, g){
+  const W = P.W;
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🟣 OCT of the vessels", 40, 74);
+  tpmTechBtn(P, g, 450, 30, 548);
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Light ON" : "Light off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
+  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
+  const tabs = [["rig", "Rig"], ["scan", "Scans"], ["angio", "Angiography"], ["dop", "Doppler"], ["dls", "DLS-OCT"], ["flux", "RBC flux"]];
+  const tw = Math.floor(1040 / tabs.length);
+  tabs.forEach(([k, l], i) => vrpBtn(P, g, 40 + i * tw, 112, tw - 6, 62, l, () => { TPM.tab = k; if (k === "angio" && !["angio", "adep"].includes(OCT.view)) OCT.view = "angio"; if (k === "dop") OCT.view = "dop"; if (k === "dls" && !["spd", "dif"].includes(OCT.view)) OCT.view = "spd"; if (k === "flux"){ OCT.plane = "b"; OCT.view = "struct"; } octPaint(); }, { on: TPM.tab === k, key: "tab" + k, size: 21 }));
+  if (!tabs.some(t => t[0] === TPM.tab)) TPM.tab = "rig";
+  ({ rig: octTabRig, scan: octTabScan, angio: octTabAngio, dop: octTabDop, dls: octTabDls, flux: octTabFlux })[TPM.tab](P, g, 40, 200, 1040);
+  octMonitor(P, g, 1110, 112, 650);
+}
+function octMonitor(P, g, x, y, s){
+  g.fillStyle = "#000"; g.fillRect(x, y, s, s);
+  const Pr = OCT.prod, en = OCT.plane !== "b";
+  if (Pr && OCT.cv){
+    g.imageSmoothingEnabled = false;
+    if (en) g.drawImage(OCT.cv, x, y, s, s);
+    else { const h = s * OCT.zMax / OCT.fov; g.drawImage(OCT.bimg, x, y, s, Math.min(s, h)); }
+    g.imageSmoothingEnabled = true;
+    if (en){ g.strokeStyle = "rgba(255,216,74,0.8)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, y + OCT.by * s); g.lineTo(x + s, y + OCT.by * s); g.stroke(); g.setLineDash([]); }
+    else { const h = s * OCT.zMax / OCT.fov, zy = y + OCT.zD / OCT.zMax * Math.min(s, h); g.strokeStyle = "rgba(255,216,74,0.7)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, zy); g.lineTo(x + s, zy); g.stroke(); g.setLineDash([]); }
+    if (TPM.tab === "dop" && en && OCT.flows) OCT.flows.forEach((f, i) => { g.strokeStyle = /^(pa|part|act)/.test(f.cls) ? "#ff7070" : "#70a0ff"; g.lineWidth = 2; g.beginPath(); g.arc(x + f.x * s, y + f.y * s, 14, 0, 7); g.stroke(); tpmTxt(g, String(i + 1), x + f.x * s + 15, y + f.y * s - 8, 20, "#fff"); });
+    if (TPM.tab === "flux" && !en && OCT.caps){ const h = Math.min(s, s * OCT.zMax / OCT.fov); OCT.caps.forEach((c, i) => { g.strokeStyle = i === OCT.cap ? "#ffd84a" : "rgba(127,255,170,0.8)"; g.lineWidth = i === OCT.cap ? 3 : 1.5; g.beginPath(); g.arc(x + c.x * s, y + c.z / OCT.zMax * h, i === OCT.cap ? 9 : 5, 0, 7); g.stroke(); }); }
+    if (TPM.tab === "dls" && OCT.pick){ const h = Math.min(s, s * OCT.zMax / OCT.fov); g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(x + OCT.pick.u * s, en ? y + OCT.by * s : y + OCT.pick.z / OCT.zMax * h, 8, 0, 7); g.stroke(); }
+  } else tpmLines(g, OCT.msg || (TPM.laserOn ? "Press ▶ Live: the OCT scans a volume of the cortex under the window." : "The light is off."), x + 30, y + s / 2 - 20, s - 60, 26, "#aaa", 4);
+  const vn = { struct: "Structure (OCT signal, log)", angio: "Angiogram: decorrelation, max over " + OCT.z0 + "–" + OCT.z1 + " µm", adep: "Angiogram, colour = depth " + OCT.z0 + "–" + OCT.z1 + " µm", dop: "Doppler phase: red into the brain, blue out", spd: "DLS-OCT: speed", dif: "DLS-OCT: diffusion" }[OCT.view];
+  tpmTxt(g, (en ? "En face at " + OCT.zD + " µm · " : "B-scan (x, depth) · ") + vn, x + 14, y + 34, 22, "#fff", s - 150);
+  vrpBtn(P, g, x + s - 132, y + 12, 56, 52, "−", () => { OCT.fov = Math.min(2500, OCT.fov + 250); OCT.geo = null; TPM.built = ""; }, { key: "ozo", size: 32 });
+  vrpBtn(P, g, x + s - 68, y + 12, 56, 52, "+", () => { OCT.fov = Math.max(500, OCT.fov - 250); OCT.geo = null; TPM.built = ""; }, { key: "ozi", size: 32 });
+  const V = [["struct", "Struct"], ["angio", "Angio"], ["adep", "Depth"], ["dop", "Doppler"], ["spd", "Speed"], ["dif", "Diffus."]];
+  V.forEach(([k, l], i) => vrpBtn(P, g, x + i * 92, y + s + 14, 88, 52, l, () => { OCT.view = k; octPaint(); }, { on: OCT.view === k, key: "ov" + k, size: 20 }));
+  vrpBtn(P, g, x + 6 * 92, y + s + 14, 96, 52, en ? "B-scan" : "En face", () => { OCT.plane = en ? "b" : "en"; }, { key: "oplane", size: 20 });
+  const yy = y + s + 98, G = OCT.geo;
+  tpmTxt(g, "Field " + (OCT.fov / 1000).toFixed(2) + " mm · " + (G ? G.px.toFixed(1) : "–") + " µm voxels across, " + (OCT.zMax / OCT.nZ).toFixed(0) + " µm deep (the instrument resolves 3.5 µm; coarser here to compute)", x, yy, 20, "#e9d5ff", s + 40);
+  tpmTxt(g, (OCT.aRate / 1000).toFixed(0) + "k A-scans/s · one volume " + (OCT.nL * OCT.nL * 2 / OCT.aRate).toFixed(2) + " s · " + OCT.obj + (OCT.stim ? " · stimulus " + (IOS.u ? "ON" : "off") : ""), x, yy + 30, 20, "#e9d5ff", s + 40);
+  tpmTxt(g, en ? "Press the picture: move the B-scan line (yellow)" + (TPM.tab === "dls" ? " / pick a voxel" : "") : "Press the B-scan: " + (TPM.tab === "flux" ? "pick a capillary" : TPM.tab === "dls" ? "pick a voxel" : "set the en-face depth"), x, yy + 60, 19, "#8b949e", s + 40);
+  P.btns.push({ x, y, w: s, h: s, key: P.id + ":octmon", hold: null, act: () => {
+    const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    if (en){ if (TPM.tab === "dls") OCT.pick = { u, z: OCT.zD, yv: v }; OCT.by = Math.max(0.005, Math.min(0.995, v)); octAcquire(); octPaint(); octPlane3d(); return; }
+    const h = Math.min(s, s * OCT.zMax / OCT.fov), z = v * s / h * OCT.zMax; if (z > OCT.zMax) return;
+    if (TPM.tab === "flux" && OCT.caps && OCT.caps.length){ let bi = 0, bd = 1e9; OCT.caps.forEach((c, i) => { const d = Math.hypot((c.x - u) * OCT.fov, c.z - z); if (d < bd){ bd = d; bi = i; } }); OCT.cap = bi; OCT.flux = null; return; }
+    if (TPM.tab === "dls"){ OCT.pick = { u, z }; return; }
+    OCT.zD = Math.round(z / 10) * 10; octAcquire(); octPaint(); } });
+}
+function octTabRig(P, g, X, Y, W){
+  let y = tpmLines(g, "Optical coherence tomography: like ultrasound, but with light. Broad-band near-infrared light is split between the brain and a reference mirror; only light scattered back from the depth whose path matches the reference interferes. A spectrometer records all depths at once (one A-scan); mirrors sweep the beam into B-scans and volumes. No dye: the contrast is the tissue's own scattering -- and moving red blood cells change it.", X, Y + 10, W, 22, "#f6ecff", 5) + 8;
+  OCT_PARTS.forEach(([id, name], i) => vrpBtn(P, g, X + (i % 4) * 260, y + Math.floor(i / 4) * 62, 252, 54, name, () => { OCT.info = OCT.info === id ? "" : id; }, { on: OCT.info === id, key: "oct" + id, size: 20 }));
+  y += 2 * 62 + 10;
+  const part = OCT_PARTS.find(q => q[0] === OCT.info);
+  y = tpmLines(g, part ? part[1] + ": " + part[2] : "Press a part to see what it does.", X, y + 20, W, 22, part ? "#ffe9a0" : "#8b949e", 5) + 10;
+  [["5x", "Objective 5× · 7 µm · 2 mm field"], ["10x", "Objective 10× · 3.5 µm · 1 mm field"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 520, y, 510, 56, l, () => octSetObj(k), { on: OCT.obj === k, key: "oobj" + k, size: 21 }));
+  y += 70;
+  vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, MOUSE.on ? "Mouse on" : "Show mouse", () => mouseShow(!MOUSE.on), { on: MOUSE.on, key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the OCT in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+  tpmLines(g, "In 3D: the violet box is the scanned volume; the B-scan stands in the tissue at the yellow line. Every signal comes from the blood-flow model (vessel lumens, flow, haematocrit). Sources: Srinivasan et al. 2010 Opt Lett 35:43 and Opt Express 18:2477; Lee et al. 2012 Opt Express 20:22262; Lee et al. 2013 JCBFM 33:1707. Attenuation, tails and diffusion are a MODEL.", X, y + 84, W, 20, "#8b949e", 4);
+}
+function octTabScan(P, g, X, Y, W){
+  let y = tpmLines(g, "A-scan: one line into the depth, from one spectrum. B-scan: A-scans side by side (x and depth). Volume: B-scans stacked along y. Depth comes from the light's coherence (~3.5 µm), not from the focus -- so one A-scan holds the whole millimetre.", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  tpmSlider(P, g, X, y + 10, 500, "A-scan rate " + (OCT.aRate / 1000).toFixed(0) + " kHz", OCT.aRate, 10000, 200000, v => { OCT.aRate = Math.round(v / 1000) * 1000; }, { log: true, key: "oar", mark: 47000 });
+  tpmSlider(P, g, X + 540, y + 10, 500, "En-face depth " + OCT.zD + " µm", OCT.zD, 0, 990, v => { OCT.zD = Math.round(v / 10) * 10; }, { step: 10, key: "ozd" });
+  y += 90;
+  const tv = OCT.nL * OCT.nL * 2 / OCT.aRate, vmax = OCT.aRate * OCT_LAM / (4 * OCT_N) / 1000;
+  y = tpmLines(g, "A volume of " + OCT.nL + " × " + OCT.nL + " A-scans, each B-scan twice: " + tv.toFixed(2) + " s. Faster A-scans: quicker volumes and a larger Doppler range (±" + vmax.toFixed(1) + " mm/s before the phase wraps) -- but less light per A-scan, more noise.", X, y + 14, W, 21, "#e9d5ff", 3) + 8;
+  vrpBtn(P, g, X, y, 360, 56, (OCT.stim ? "☑" : "☐") + " Visual stimulus (IOS's blocks)", () => { OCT.stim = !OCT.stim; if (!OCT.stim) iosStop(); }, { on: OCT.stim, key: "ostim", size: 21 });
+  y += 74;
+  tpmLines(g, "Any stimulation in the scene changes the flow model, and so the Doppler flows and red-cell fluxes here. With the visual stimulus: 10 s on, 20 s off (as in IOS), arterioles and capillaries dilate.", X, y, W, 21, "#b9ffc8", 3);
+}
+function octTabAngio(P, g, X, Y, W){
+  let y = tpmLines(g, "Angiography: every place is scanned twice, 11 ms apart. Static tissue gives the same signal twice; where red cells move, the speckle has changed (decorrelated). The maximum decorrelation over a depth range is the vessel map -- capillaries included, no dye (Srinivasan et al. 2010).", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  tpmSlider(P, g, X, y + 10, 500, "From " + OCT.z0 + " µm", OCT.z0, 0, 900, v => { OCT.z0 = Math.min(OCT.z1 - 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz0" });
+  tpmSlider(P, g, X + 540, y + 10, 500, "to " + OCT.z1 + " µm", OCT.z1, 50, 1000, v => { OCT.z1 = Math.max(OCT.z0 + 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz1" });
+  y += 90;
+  [["angio", "Grey"], ["adep", "Colour = depth"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 260, y, 250, 54, l, () => { OCT.view = k; octPaint(); }, { on: OCT.view === k, key: "oa" + k, size: 21 }));
+  y += 70;
+  tpmLines(g, "Look for the TAILS: a large vessel near the surface decorrelates the light that passes through it, so the tissue under it looks like flow too (the \"projection artefact\"). Choose a deep range (e.g. 300–600 µm) and the pial vessels' shadows are still there. Deeper, the signal weakens and noise decorrelates too.", X, y, W, 21, "#ffb070", 5);
+}
+function octTabDop(P, g, X, Y, W){
+  let y = tpmLines(g, "Doppler OCT: a scatterer moving along the beam shifts the phase between two A-scans: Δφ = 4π·n·v_z·Δt/λ. Flow through the en-face plane = the integral of v_z over the vessel's cut: the angle cancels, so penetrating vessels can be measured as they cross the plane (Srinivasan et al. 2010). Choose the depth in the Scans tab.", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  const F = OCT.flows || [];
+  g.font = "18px system-ui, sans-serif"; g.fillStyle = "#8b949e"; g.fillText("#   vessel                    radius  angle   model flow   Doppler   ", X, y + 20);
+  F.forEach((f, i) => { const nm = (STK_CLS_NAME[f.cls] || f.cls).replace("penetrating", "penetr.").slice(0, 24), err = f.Qt ? (100 * (f.Qm / f.Qt - 1)) : 0;
+    tpmTxt(g, (i + 1) + "  " + nm, X, y + 48 + i * 28, 19, /^(pa|part|act)/.test(f.cls) ? "#ff9a9a" : "#9ab8ff");
+    tpmTxt(g, f.r.toFixed(1) + " µm   " + f.ang.toFixed(0) + "°   " + (f.Qt / 1e6).toFixed(2) + " nL/s   " + (f.Qm / 1e6).toFixed(2) + " nL/s" + (f.wrap ? "  ⚠ wraps" : "  (" + (err >= 0 ? "+" : "") + err.toFixed(0) + " %)"), X + 330, y + 48 + i * 28, 19, f.wrap ? "#ffb070" : "#e6edf3"); });
+  if (!F.length) tpmTxt(g, "No vessel wider than 6 µm crosses this plane in the field -- try another depth.", X, y + 50, 19, "#8b949e");
+  y += 48 + 8 * 28 + 10;
+  /* flow over time: arterioles and venules crossing the plane */
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, 190);
+  const h = OCT.hist, win = 90, tE = OCT.t, L = X + 60, R = X + W - 10, T = y + 26, Bt = y + 170;
+  let mx = 1; for (const e of h) mx = Math.max(mx, e.a, e.v, e.at, e.vt);
+  const yy = v => Bt - (Bt - T) * v / mx;
+  if (OCT.stim) for (const u of IOS.uHist){ const a = L + (R - L) * (1 - (IOS.t - u.t0) / win), b = L + (R - L) * (1 - (IOS.t - u.t1) / win); if (b < L) continue; g.fillStyle = "rgba(94,240,138,0.12)"; g.fillRect(Math.max(L, a), T, Math.min(R, b) - Math.max(L, a), Bt - T); }
+  [["a", "#ff7070"], ["at", "#ff7070", 1], ["v", "#70a0ff"], ["vt", "#70a0ff", 1]].forEach(([k, c, d]) => { g.strokeStyle = c; g.lineWidth = d ? 1.5 : 2.5; if (d) g.setLineDash([5, 4]); g.beginPath(); let f = true;
+    for (const e of h){ const xx = L + (R - L) * (1 - (tE - e.t) / win); if (xx < L) continue; f ? g.moveTo(xx, yy(e[k])) : g.lineTo(xx, yy(e[k])); f = false; } g.stroke(); g.setLineDash([]); });
+  tpmTxt(g, "Flow through the plane, last 90 s: arterioles (red), venules (blue); solid Doppler, dashed model. Top " + (mx / 1e6).toFixed(1) + " nL/s", X + 10, y + 18, 18, "#8b949e", W - 20);
+}
+function octTabDls(P, g, X, Y, W){
+  let y = tpmLines(g, "DLS-OCT: in every voxel, how the signal over 100 A-scans (2 ms) correlates with itself, g1(τ), up to 25 lags. Moving cells turn its phase (axial speed), motion through the beam and diffusion make it decay (Lee et al. 2012) -- speed in vessels of any direction, capillaries included. Press a voxel (B-scan or en face) to see its fit.", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  [["spd", "Speed map"], ["dif", "Diffusion map"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 260, y, 250, 54, l, () => { OCT.view = k; octPaint(); }, { on: OCT.view === k, key: "od" + k, size: 21 }));
+  y += 70;
+  const G = OCT.geo, pk = OCT.pick;
+  if (!G || !pk || !STK.Q){ tpmLines(g, "No voxel picked yet.", X, y + 20, W, 21, "#8b949e", 1); return; }
+  const ix = Math.max(0, Math.min(G.nL - 1, Math.floor(pk.u * G.nL))), iy = Math.max(0, Math.min(G.nL - 1, Math.floor((pk.yv != null ? pk.yv : OCT.by) * G.nL))), iz = Math.max(0, Math.min(G.nZ - 1, Math.floor(pk.z / G.dz)));
+  const v = (iz * G.nL + iy) * G.nL + ix, vv = octVel(G, v, [0, 0, 0]), att = Math.exp(-2 * 0.002 * pk.z), snr = att * (1 + 2 * G.bf[v]) / 1e-4;
+  const f = octDls(G.bf[v], vv[0], vv[1], G.prof[v], snr, OCT_OBJ[OCT.obj].w0, 1 / OCT.aRate, 4 * Math.PI * OCT_N / OCT_LAM, true);
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, 230);
+  const L = X + 60, R = X + W / 2 - 20, T = y + 30, Bt = y + 200, n = f.re.length - 1;
+  const xp = l => L + (R - L) * l / n, yA = a => Bt - (Bt - T) * Math.max(0, Math.min(1, a));
+  g.strokeStyle = "#30363d"; g.strokeRect(L, T, R - L, Bt - T);
+  g.fillStyle = "#e6edf3"; for (let l = 1; l <= n; l++){ g.beginPath(); g.arc(xp(l), yA(Math.hypot(f.re[l], f.im[l])), 3, 0, 7); g.fill(); }
+  g.fillStyle = "#ffd84a"; for (let l = 1; l <= n; l++){ g.beginPath(); g.arc(xp(l), yA(0.5 + Math.atan2(f.im[l], f.re[l]) / (2 * Math.PI)), 3, 0, 7); g.fill(); }
+  tpmTxt(g, "|g1| (white) and phase (yellow) over 25 lags of " + (1e6 / OCT.aRate).toFixed(0) + " µs", X + 10, y + 20, 18, "#8b949e");
+  const t = f.tru, q = (a, b, u) => a.toFixed(u) + " (model " + b.toFixed(u) + ")";
+  tpmLines(g, "Voxel at " + Math.round(pk.z) + " µm, blood fraction " + (G.bf[v] * 100).toFixed(0) + " %. Moving part M_F " + f.MF.toFixed(2) + ". Fit: axial speed " + q(f.vz / 1000, t.vz / 1000, 2) + " mm/s; across the beam " + q(f.vt / 1000, t.vt / 1000, 2) + " mm/s; diffusion " + q(f.D, t.D, 2) + " µm²/s. Speed along the beam is measured well (a phase); across it, only from a small decay over 0.5 ms -- noisy at capillary speeds.", X + W / 2, y + 40, W / 2 - 10, 20, "#e9d5ff", 9);
+}
+function octTabFlux(P, g, X, Y, W){
+  let y = tpmLines(g, "Red-cell flux (Lee et al. 2013): 1,024 B-scans, " + OCT.fluxDt + " ms apart. In a capillary each red cell passing the beam is a peak in the signal: count the peaks for the flux, their width ∝ (cell + beam) / speed for the speed. Capillaries crossing this B-scan are circled; press one. The model's flux: |Q| × haematocrit / 50 µm³.", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
+  tpmSlider(P, g, X, y + 10, 500, "B-scan interval " + OCT.fluxDt + " ms", OCT.fluxDt, 1, 12, v => { OCT.fluxDt = Math.round(v); OCT.flux = null; }, { step: 1, key: "ofdt", mark: 4 });
+  vrpBtn(P, g, X + 540, y, 260, 56, "▶ Record 1,024", () => { OCT.flux = null; OCT.fluxGo = true; }, { key: "ofgo", size: 21 });
+  y += 86;
+  if (!OCT.caps || OCT.capsFor !== OCT.prod){ const keep = OCT.caps && OCT.caps[OCT.cap] ? OCT.caps[OCT.cap].c : -1; OCT.caps = octCaps(); OCT.capsFor = OCT.prod;
+    const k = OCT.caps.findIndex(c => c.c === keep);
+    /* first time: a capillary whose cells are far enough apart to be seen one by one */
+    OCT.cap = k >= 0 ? k : Math.max(0, OCT.caps.findIndex(c => c.flux > 3 && c.v * 1000 / c.flux > 25 && c.v < 1.5)); }
+  const C = OCT.caps, c = C[OCT.cap];
+  if (!c){ tpmLines(g, "No capillary crosses this B-scan within 20–420 µm. Move the B-scan (press the en-face picture).", X, y, W, 21, "#8b949e", 2); return; }
+  if (!OCT.flux || OCT.fluxGo || OCT.flux.c !== c.c){ OCT.flux = Object.assign(octFluxRun(c), { c: c.c }); OCT.fluxGo = false; }
+  const F = OCT.flux;
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, 220);
+  const L = X + 50, R = X + W - 10, T = y + 30, Bt = y + 200, nShow = Math.min(F.n, 250);
+  let mx = 0; for (let i = 0; i < nShow; i++) mx = Math.max(mx, F.s[i]);
+  g.strokeStyle = "#7dffa0"; g.lineWidth = 1.5; g.beginPath();
+  for (let i = 0; i < nShow; i++){ const xx = L + (R - L) * i / (nShow - 1), yy = Bt - (Bt - T) * F.s[i] / mx; i ? g.lineTo(xx, yy) : g.moveTo(xx, yy); } g.stroke();
+  tpmTxt(g, "Capillary " + (OCT.cap + 1) + " of " + C.length + " (" + Math.round(c.z) + " µm deep): the signal at its centre, first " + (nShow * F.dt).toFixed(2) + " s of " + (F.n * F.dt).toFixed(1) + " s", X + 10, y + 20, 18, "#8b949e", W - 20);
+  y += 232;
+  tpmLines(g, "Counted " + (F.flux).toFixed(0) + " cells/s (model " + F.fluxT.toFixed(0) + "); speed " + (isFinite(F.v) ? F.v.toFixed(2) : "–") + " mm/s (model " + F.vT.toFixed(2) + "); line density " + (isFinite(F.dens) ? (F.dens / 1000).toFixed(2) : "–") + " cells/µm. In the model the cells here are " + (F.fluxT > 0 ? (F.vT * 1000 / F.fluxT).toFixed(0) : "–") + " µm apart; closer than ~" + (6.5 + OCT_OBJ[OCT.obj].w0).toFixed(0) + " µm (cell + beam) their peaks merge into one. Peaks closer than a sample merge and narrow peaks fall between samples: at " + OCT.fluxDt + " ms, flux above ~" + Math.round(200 / OCT.fluxDt) + "/s and speeds above ~" + ((6.5 + OCT_OBJ[OCT.obj].w0) / 1000 / (2 * OCT.fluxDt / 1000)).toFixed(1) + " mm/s are missed (Lee et al.: ~50/s and ~1.8 mm/s at 4 ms).", X, y + 10, W, 21, "#e9d5ff", 5);
+}
 function mpmOn(){ return TPM.inst === "mini"; }
 function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
 /* the mouse runs in bouts (5 s of every 12): the brain moves more then */
@@ -13551,7 +14119,8 @@ function tpmSetInst(k){
   /* three instruments (2026-12-12): the bench 2P, the MINI2P miniscope, the laser speckle imager. Leaving the bench saves
      its settings; coming back restores them. */
   const cur = TPM.inst || "bench"; if (cur === k) return;
-  if (cur === "ios") iosStop();                                       // the IOS stimulus ends with it (2026-12-12)
+  if (cur === "ios" || cur === "oct") iosStop();                     // the visual stimulus ends with it (2026-12-12)
+  if (cur === "oct") octClear3d();
   if (cur !== "bench"){
     const b = MPM.bench || {};
     TPM.obj = b.obj || Object.assign({}, TPM_OBJ[0]); TPM.lam["2p"] = b.lam || 920; TPM.flt["2p"] = b.flt || Object.assign({}, TPM_FLT0["2p"]);
@@ -13570,6 +14139,7 @@ function tpmSetInst(k){
       TPM.depth = MPM.base; TPM.tab = "rig";
     } else if (k === "lsci"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; LSP.fr = null; LSP.trace = []; }
     else if (k === "ios"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; IOS.cur = { g: null, r: null }; IOS.geo = null; IOS.map = null; }
+    else if (k === "oct"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; OCT.prod = null; OCT.cv = null; }
   }
   TPM.inst = k; TPM.built = ""; TPM.cur = TPM.prev = null; TPM._opt = null; TPM.park = null; TPM.job = null;
   TPM.stack.planes = []; TPM.stack.run = null; try { tpmStack3d(); } catch (e){}
@@ -13894,7 +14464,7 @@ function tpmOpt(){
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
 function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
-function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
+function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "oct") return octFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
@@ -14824,6 +15394,7 @@ function tpmRigBuild(){
   if (TPM.inst === "mini") return mpmRigBuild();
   if (TPM.inst === "lsci") return lspRigBuild();
   if (TPM.inst === "ios") return iosRigBuild();
+  if (TPM.inst === "oct") return octRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
   const mat = (c, o) => new THREE.MeshStandardMaterial(Object.assign({ color: c, metalness: 0.4, roughness: 0.45 }, o || {}));
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c, o)); m.position.set(x, y, z); grp.add(m); return m; };
@@ -15012,7 +15583,7 @@ function tpmRigBuild(){
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
   if (A.mini) return mpmRigAnim(dt, A);
-  if (A.lsp || A.ios) return;
+  if (A.lsp || A.ios || A.oct) return;
   const now = performance.now() / 1000, run = !!(TPM.rig && TPM.laserOn && (TPM.live || TPM.stack.run) && !TPM.park), p = run ? (TPM.prog || 0) : 0;
   let a1 = 0, a2 = 0;
   if (run){
@@ -15130,18 +15701,18 @@ function tpm3dBuild(){
   if (!TPM.grp){ TPM.grp = new THREE.Group(); TPM.grp.name = "two-photon microscope"; }
   if (!TPM.grp.parent) content.add(TPM.grp);
   const B = tpmBasis(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate());
-  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : TPM.inst === "ios" ? iosSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
+  const sig = [TPM.tab === "obj", TPM.obj.name, TPM.obj.na, TPM.obj.mag, TPM.obj.wd, TPM.mode, Math.round(TPM.depth), TPM.light, TPM.laserOn, tpmShutter(), TPM.psfMag, TPM.fill, TPM.zoom, TPM.rigLabels, TPM.scanner, TPM.misalign, TPM.prechirp, TPM.scatter, TPM.px, TPM.inst, MPM.solid, MPM.bundleOn, TPM.inst === "lsci" ? lspSig() : TPM.inst === "ios" ? iosSig() : TPM.inst === "oct" ? octSig() : "", TPM.mode === "ls" ? JSON.stringify([TPM.ls.w0, TPM.ls.xw, TPM.ls.dual, TPM.ls.aslm, TPM.ls.clear, TPM.ls.E, TPM.laserOn, TPM.sample]) + TPM.lam.ls : ""].join("|");
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
-    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" || TPM.inst === "ios" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
+    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
     if (cutActive()) tpmClipObj();
     if (TPM.lsMesh){ TPM.grp.remove(TPM.lsMesh); TPM.lsMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM.lsMesh = null; }
     if (TPM.mode === "ls"){ TPM.lsMesh = lsBuild(); TPM.grp.add(TPM.lsMesh); lsPial(); }
     else if (TPM.lsPial && TPM.lsPial.parent) TPM.lsPial.parent.remove(TPM.lsPial);
-    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci" && TPM.inst !== "ios"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
+    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci" && TPM.inst !== "ios" && TPM.inst !== "oct"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
     if (!TPM.fovLine){
       TPM.fovLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: "#5ff2ff", transparent: true, opacity: 0.85 }));
       TPM.scanLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8 }));
@@ -15149,7 +15720,7 @@ function tpm3dBuild(){
     }
   }
   const f = tpmFocus(TPM.depth), F = tpmFov(), e1 = B.e1, e2 = B.e2.clone().negate();
-  if (TPM.inst === "lsci" || TPM.inst === "ios") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -(TPM.inst === "ios" ? 34 : LSP.wd) * 1000);      // the speckle imager's objective, 34 mm over the window
+  if (TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -(TPM.inst === "oct" ? OCT_OBJ[OCT.obj].wd : TPM.inst === "ios" ? 34 : LSP.wd) * 1000);      // the speckle imager's objective, 34 mm over the window
   else TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
   if (TPM.rigMesh){ TPM.rigMesh.position.copy(TPM.objMesh.position); TPM.rigMesh.visible = TPM.showRig && TPM.mode !== "ls"; }
   if (TPM.mode === "ls") lsFrame3d();
@@ -15281,6 +15852,7 @@ function tpmFrame(dt){
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
+  else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
   else {
   const running = TPM.rig && (TPM.live || TPM.stack.run) && !TPM.park;
   if (running){
@@ -15325,7 +15897,7 @@ function tpmFrame(dt){
     if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
     if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
-    { const t = ov.querySelector("span"), want = TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
+    { const t = ov.querySelector("span"), want = TPM.inst === "oct" ? "🟣 Optical coherence tomography" : TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope"; if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
@@ -15406,18 +15978,16 @@ function tpmTxt(g, s, x, y, size, col, maxW){ g.fillStyle = tpmC(col || "#f6ecff
 function tpmLines(g, s, x, y, w, size, col, max){ g.font = (size || 26) + "px system-ui, sans-serif"; const L = vrpWrap(g, s, w, max || 6); L.forEach((l, i) => { g.fillStyle = tpmC(col || "#e9d5ff"); g.fillText(l, x, y + i * (size || 26) * 1.3); }); return y + L.length * (size || 26) * 1.3; }
 function tpmDraw(P, g){
   TPM.sl = {};
+  if (TPM.chooser) return tpmChooserDraw(P, g);                       // the grouped technique chooser (2026-12-12)
+  if (TPM.inst === "oct") return octDraw(P, g);
   if (TPM.inst === "lsci") return lspDraw(P, g);                       // the laser speckle imager has its own panel (2026-12-12)
   if (TPM.inst === "ios") return iosDraw(P, g);                         // and the intrinsic-signal imager (2026-12-12)
   const W = P.W, M = tpmM();
   const LSm = TPM.mode === "ls";
   const MINI = TPM.inst === "mini";
-  g.fillStyle = tpmC("#f6ecff"); g.font = "700 " + (LSm ? 40 : 30) + "px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : "🔬 Two-photon microscope", 40, 74);
-  /* the instrument: the bench 2P or the miniscope (2026-12-11) */
-  if (!LSm) vrpBtn(P, g, 450, 30, 120, 64, MINI ? "⇄ Bench" : "⇄ MINI2P", () => tpmSetInst(MINI ? "bench" : "mini"), { key: "inst", size: 22 });
-  /* the modes: 1P · 2P · 3P · light sheet (the miniscope is 2P only) · laser speckle (2026-12-12) */
-  ["1p", "2p", "3p", "ls"].forEach((k, i) => vrpBtn(P, g, 576 + i * 76, 30, 70, 64, TPM_MODES[k].label, () => { if (MINI && k !== "2p") tpmSetInst("bench"); tpmSetMode(k); }, { on: TPM.mode === k, key: "mode" + k, size: 28, off: MINI && k !== "2p" }));
-  vrpBtn(P, g, 880, 30, 66, 64, "Speckle", () => tpmSetInst("lsci"), { key: "modelsp", size: 17 });
-  vrpBtn(P, g, 950, 30, 50, 64, "IOS", () => tpmSetInst("ios"), { key: "modeios", size: 19 });
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText(LSm ? "🔬 Light-sheet microscope" : MINI ? "🐭 MINI2P miniscope" : TPM.mode === "1p" ? "🔬 One-photon widefield" : TPM.mode === "3p" ? "🔬 Three-photon microscope" : "🔬 Two-photon microscope", 40, 74);
+  /* the technique: one grouped chooser (2026-12-12, Søren: "We need to organize these techniques better") */
+  tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, warn: TPM.laserOn && tpmFocal(TPM.depth) > M.pth * 0.75, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live && !TPM.snap ? "■ Stop" : "▶ Live", () => { TPM.live = TPM.snap ? true : !TPM.live; TPM.snap = 0; }, { on: TPM.live && !TPM.snap, key: "live" });
   /* ONE IMAGE (2026-12-04, Søren: "I feel I am missing an aquire button where I can just make 1 image in the plane I am in") */
