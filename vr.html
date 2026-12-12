@@ -14091,13 +14091,31 @@ function dyebArrival(){
       if (nd < dist[dn]){ dist[dn] = nd; push(nd, dn); }
     }
   }
-  DYEB.arr = { dist, tau }; DYEB.arrQ = Q; return DYEB.arr;
+  /* IN VESSEL ORDER (2026-12-12, Søren: "It looks like the blood is entering from both the arterioles and the venules at
+     the same time ... Use the information you have on what is an arteriole and what is a venule and what are the
+     different orders of capillaries"): the network's fastest path alone made every vessel light within ~0.3 s (a few
+     shunts carry the front straight into the venules). The front is now timed by each vessel's class -- pial and
+     penetrating arterioles, the arteriole–capillary transition, 1st→3rd-order arterial capillaries, the mid-bed,
+     3rd→1st-order venous capillaries, the capillary–venule transition, ascending and pial venules -- spreading
+     arteriole-to-venule over ~2 s (a schematic estimate of the order of mouse cortical transit times), and the network
+     only shifts vessels within their class (±0.5 s: a capillary on a fast path fills a little sooner). */
+  const OFF = DYEB_OFF, by = {}, mid = new Float64Array(N.nc).fill(Infinity);
+  for (let c = 0; c < N.nc; c++){ if (!isFinite(tau[c])) continue; const up = Q[c] > 0 ? N.ja[c] : N.jb[c]; if (!isFinite(dist[up])) continue;
+    mid[c] = dist[up] + tau[c] / 2; const k = N.CL[N.ccls[c]]; (by[k] = by[k] || []).push(mid[c]); }
+  const med = {}; for (const k in by){ const a = by[k].sort((x, y) => x - y); med[k] = a[a.length >> 1]; }
+  const ta = new Float64Array(N.nc).fill(Infinity);
+  for (let c = 0; c < N.nc; c++){ if (!isFinite(mid[c])) continue; const k = N.CL[N.ccls[c]], o = OFF[k] != null ? OFF[k] : OFF.unk;
+    ta[c] = DYEB_DELAY + o + Math.max(-0.5, Math.min(0.5, 0.5 * (mid[c] - med[k]))); }
+  DYEB.arr = { dist, tau, ta }; DYEB.arrQ = Q; return DYEB.arr;
 }
 /* the arrival time at fraction fr (0 at ja, 1 at jb) of chain c */
 function dyebTa(A, c, fr){
-  const N = STK.net, t = A.tau[c]; if (!isFinite(t)) return Infinity;
-  return STK.Q[c] > 0 ? A.dist[N.ja[c]] + fr * t : A.dist[N.jb[c]] + (1 - fr) * t;
+  const t = A.tau[c], m = A.ta[c]; if (!isFinite(t) || !isFinite(m)) return Infinity;
+  const f = STK.Q[c] > 0 ? fr : 1 - fr;                                   // along the flow
+  return Math.max(DYEB_DELAY, m + (f - 0.5) * Math.min(0.25, t));
 }
+/* seconds after the front reaches the pial arterioles, by vessel class (schematic) */
+const DYEB_OFF = { part: 0, pa: 0.15, act: 0.3, a1: 0.4, a2: 0.5, a3: 0.6, mid: 0.8, unk: 0.85, v3: 1.0, v2: 1.15, v1: 1.3, cvt: 1.45, av: 1.6, pcv: 1.75, pven: 1.95, pial: 1.95 };
 /* relative plasma dye, 0..~1, at a point the front reaches at ta, t s after the injection began */
 function dyebConc(ta, t){
   if (!isFinite(ta)) return t > 25 ? 0.3 * (1 - Math.exp(-(t - 25) / 20)) : 0;       // no flow: only slowly, by mixing
@@ -15433,7 +15451,7 @@ function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci
    (with the Pockels cell / AOTF) lets light onto the tissue only while something is being acquired. So the light
    reaches the brain or the block only during ▶ Live, a z-stack or a parked beam; otherwise the shutter is closed and
    the beam ends in the dump. "Laser ON/off" is the laser itself (and its key, which stays on all session). */
-function tpmShutter(){ return !!(TPM.laserOn && TPM.rig && (TPM.live || TPM.stack.run || TPM.park)); }
+function tpmShutter(){ return !!(TPM.laserOn && (TPM.rig || TPM.epi) && (TPM.live || TPM.stack.run || TPM.park)); }
 function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(-55, MPM.base - MPM.etl); return TPM.mode === "ls" ? 0 : -55; }
 function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); if (TPM.inst === "mini") return MPM.base + MPM.etl; return Math.max(0, TPM.obj.wd * 1000 - 260); }              // the objective's tip must stay over the glass (150 µm + 60 µm + water)
 function tpmPsf(z){
@@ -16639,6 +16657,20 @@ function tpmBeam(){
   const add = (r0, r1, h, y, col, op) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, h, 64, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     m.position.y = y; grp.add(m); return m; };
   const t = Math.tan(th), below = 260, w0 = 0.4;
+  /* EPIFLUORESCENCE (2026-12-12, Søren: "There is still a scanning cone for the epifluorescence... that does not make
+     sense"): Köhler illumination lights the whole field at once -- a column as wide as the field, from the front lens
+     into the tissue -- and everything in it fluoresces, above and below the focus (hence the haze); a disc marks the
+     plane in focus. It stands still over the field's centre. */
+  if (TPM.epi){
+    const r = tpmFov() / 2, C = EPI_CUBES[EPI.cube === "both" ? "gfp" : EPI.cube], up = Math.max(0, z), deep = 400;
+    add(r, r, WDu, WDu / 2, C.exCol, 0.07);
+    add(r, r, deep, -deep / 2, C.exCol, 0.05);
+    if (up > 1) add(r, r, up, up / 2, C.emCol, 0.12);
+    add(r, r * 1.05, deep, -deep / 2, C.emCol, 0.1);
+    const d = new THREE.Mesh(new THREE.CircleGeometry(r, 64), new THREE.MeshBasicMaterial({ color: C.emCol, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    d.rotation.x = -Math.PI / 2; grp.add(d);
+    return grp;
+  }
   /* the excitation: blue and seen for 1P; infrared for 2P/3P -- drawn faintly, you would not see it */
   add(WDu * t, w0, WDu, WDu / 2, M.col, M.nph === 1 ? 0.12 : 0.05);
   add(w0, below * t, below, -below / 2, M.col, M.nph === 1 ? 0.10 : 0.035);
@@ -16854,7 +16886,7 @@ function tpmFrame(dt){
       if (r.done){ const T0 = TPM.job.T; TPM.job = null; TPM.cur = r.value; TPM.cur.cv = tpmPaint(TPM.cur); TPM.scanP = 0; TPM.scanT = T0; TPM.newFrame = true; }
     }
     const p = Math.min(0.999, TPM.scanP), s = tpmScanPos(p);
-    if (TPM.beamMesh) TPM.beamMesh.position.copy(s.spot);
+    if (TPM.beamMesh) TPM.beamMesh.position.copy(TPM.epi ? tpmFocus(TPM.depth) : s.spot);
     { const pa = TPM.scanLine.geometry.getAttribute("position");
       if (pa && pa.count === 2){ pa.setXYZ(0, s.a.x, s.a.y, s.a.z); pa.setXYZ(1, s.b.x, s.b.y, s.b.z); pa.needsUpdate = true; TPM.scanLine.geometry.computeBoundingSphere(); }
       else TPM.scanLine.geometry.setFromPoints([s.a, s.b]); }
