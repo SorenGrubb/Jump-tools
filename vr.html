@@ -14052,6 +14052,134 @@ function rigScreenTick(A, dt){
    picture is not over-saturated"): for the next few new frames, the PMT gains (or the speckle laser's power) are
    stepped until nothing saturates and the brightest 1 % sit at ~65 % of the 12-bit range; then each channel's display
    window is set as its Auto button does. */
+/* ── A DYE BOLUS IN THE BLOOD (2026-12-12, Søren: "an option to inject a bolus of fluorescent dye in the bloodstream,
+   which should then spread from the arterioles via the capillaries to the venules and out, like an angiogram") ──
+   The dye front follows the flow model (STK): it enters at the network's arterial inflows DYEB_DELAY s after the tail-
+   vein injection, and reaches every point first along the fastest path, each vessel piece taking its volume / flow.
+   Each point then sees a first pass (a gamma-variate, wider and lower the later it arrives: dispersion), followed by a
+   plateau as the dye mixes through the whole blood volume and comes round again. A vessel with (almost) no flow is
+   reached late or not at all and stays dark in the first pass. Times are model seconds, so slow motion slows it too.
+   For the two-photon (bench and MINI2P) and the one-photon widefield: the red channel is the plasma. */
+const DYEB = { t: 0, inj: null, arr: null, arrQ: null, colT: 0, prev: null, vm: null, vmFor: "", building: false };
+const DYEB_DELAY = 2.0;            // s, tail vein → heart → lungs → heart → the cortical arteries in a mouse (schematic)
+function dyebMode(){                // is the red channel showing a bolus?
+  if (!TPM.on || TPM.mode === "ls" || ["lsci", "ios", "oct"].includes(TPM.inst)) return false;
+  return TPM.inst === "mini" ? TPM.miniRed === "bolus" : TPM.plasma === "bolus";
+}
+function dyebInject(){ DYEB.inj = DYEB.t; DYEB.arr = null; TPM.built = ""; TPM.cur = TPM.prev = null; }
+function dyebReset(){ DYEB.inj = null; DYEB.arr = null; dyebSceneOff(); TPM.built = ""; }
+/* first arrival at every junction (Dijkstra over the flow directions), and each chain's transit time */
+function dyebArrival(){
+  const N = STK.net, Q = STK.Q; if (!N || !Q) return null;
+  if (DYEB.arr && DYEB.arrQ === Q) return DYEB.arr;
+  const nJ = N.nJ, dist = new Float64Array(nJ).fill(Infinity), tau = new Float64Array(N.nc).fill(Infinity), H = [];
+  const push = (d, j) => { H.push([d, j]); let i = H.length - 1; while (i > 0){ const p = (i - 1) >> 1; if (H[p][0] <= H[i][0]) break; [H[p], H[i]] = [H[i], H[p]]; i = p; } };
+  const pop = () => { const top = H[0], last = H.pop(); if (H.length){ H[0] = last; let i = 0; for (;;){ const l = 2 * i + 1, r = l + 1; let m = i; if (l < H.length && H[l][0] < H[m][0]) m = l; if (r < H.length && H[r][0] < H[m][0]) m = r; if (m === i) break; [H[m], H[i]] = [H[i], H[m]]; i = m; } } return top; };
+  for (let c = 0; c < N.nc; c++){ const q = Math.abs(Q[c]); if (q > 0.5 && !(N.ghost && N.ghost[c])) tau[c] = N.vol[c] / q; }
+  for (let j = 0; j < nJ; j++) if (!isNaN(N.bcP[j]) && !N.bcVen[j]){ dist[j] = DYEB_DELAY; push(DYEB_DELAY, j); }
+  while (H.length){
+    const [d, u] = pop(); if (d > dist[u]) continue;
+    for (let t = N.jdeg[u]; t < N.jdeg[u + 1]; t++){
+      const c = N.jc[t]; if (!isFinite(tau[c])) continue;
+      const up = Q[c] > 0 ? N.ja[c] : N.jb[c]; if (up !== u) continue;
+      const dn = Q[c] > 0 ? N.jb[c] : N.ja[c], nd = d + tau[c];
+      if (nd < dist[dn]){ dist[dn] = nd; push(nd, dn); }
+    }
+  }
+  DYEB.arr = { dist, tau }; DYEB.arrQ = Q; return DYEB.arr;
+}
+/* the arrival time at fraction fr (0 at ja, 1 at jb) of chain c */
+function dyebTa(A, c, fr){
+  const N = STK.net, t = A.tau[c]; if (!isFinite(t)) return Infinity;
+  return STK.Q[c] > 0 ? A.dist[N.ja[c]] + fr * t : A.dist[N.jb[c]] + (1 - fr) * t;
+}
+/* relative plasma dye, 0..~1, at a point the front reaches at ta, t s after the injection began */
+function dyebConc(ta, t){
+  if (!isFinite(ta)) return t > 25 ? 0.3 * (1 - Math.exp(-(t - 25) / 20)) : 0;       // no flow: only slowly, by mixing
+  const x = t - ta; if (x <= 0) return 0;
+  const late = Math.max(0, ta - DYEB_DELAY), s = 0.25 + 0.12 * late, A = 1 / (1 + 0.35 * late);
+  const fp = A * (x / s) * (x / s) * Math.exp(-x / s) / 0.5413;
+  const pl = 0.3 * (1 - Math.exp(-Math.max(0, x - 1.5) / 6));
+  return Math.min(1.3, fp + pl);
+}
+/* in the picture: every red (plasma) pixel times the dye where the network says it is */
+function dyebApply(Rd, B, f, F, R, psf){
+  const N = STK.net;
+  if (DYEB.inj == null || !N || !STK.Q){ Rd.fill(0); return; }
+  const A = dyebArrival(); if (!A) return;
+  const t = DYEB.t - DYEB.inj, px = F / R, zr = Math.max(1, (psf && psf.z) ? psf.z * 0.5 : 2);
+  const D = new Float32Array(R * R).fill(-1), q = new THREE.Vector3();
+  const cache = new Float32Array(N.nc).fill(NaN);
+  for (let c = 0; c < N.nc; c++){
+    if (N.ghost && N.ghost[c]) continue;
+    const L = Math.max(1e-6, N.len[c]);
+    for (let k = N.off[c]; k < N.off[c + 1] - 1; k++){
+      const ia = N.cp[k], ib = N.cp[k + 1], r = 0.5 * (N.rad[ia] + N.rad[ib]);
+      q.set(N.pos[ia * 3], N.pos[ia * 3 + 1], N.pos[ia * 3 + 2]).sub(f); const za = q.dot(B.n), xa = q.dot(B.e1), ya = q.dot(B.e2);
+      q.set(N.pos[ib * 3], N.pos[ib * 3 + 1], N.pos[ib * 3 + 2]).sub(f); const zb = q.dot(B.n), xb = q.dot(B.e1), yb = q.dot(B.e2);
+      const lim = r + zr; if ((za > lim && zb > lim) || (za < -lim && zb < -lim)) continue;
+      const h = F / 2 + r + px; if ((xa > h && xb > h) || (xa < -h && xb < -h) || (ya > h && yb > h) || (ya < -h && yb < -h)) continue;
+      const fa = N.arc[k] / L, fb = N.arc[k + 1] / L, n = Math.max(1, Math.ceil(Math.hypot(xb - xa, yb - ya) / (px * 0.7)));
+      for (let s = 0; s <= n; s++){
+        const u = s / n, z = za + u * (zb - za); if (Math.abs(z) > lim) continue;
+        const x = xa + u * (xb - xa), y = ya + u * (yb - ya), fr = fa + u * (fb - fa);
+        const conc = dyebConc(dyebTa(A, c, fr), t);
+        const rr = Math.max(px, Math.sqrt(Math.max(0, r * r - Math.max(0, Math.abs(z) - zr) ** 2))) + px;
+        const cx = (x / F + 0.5) * R, cy = (-y / F + 0.5) * R, rp = rr / px;
+        const i0 = Math.max(0, Math.floor(cx - rp)), i1 = Math.min(R - 1, Math.ceil(cx + rp)), j0 = Math.max(0, Math.floor(cy - rp)), j1 = Math.min(R - 1, Math.ceil(cy + rp));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++){ const dx = i + 0.5 - cx, dy = j + 0.5 - cy; if (dx * dx + dy * dy <= rp * rp){ const o = j * R + i; if (conc > D[o]) D[o] = conc; } }
+      }
+    }
+  }
+  /* the meshes and the network do not line up to the pixel: a red pixel the network missed takes its neighbours' dye */
+  for (let pass = 0; pass < 6; pass++){ let ch = 0;
+    for (let j = 0; j < R; j++) for (let i = 0; i < R; i++){ const o = j * R + i; if (D[o] >= 0 || Rd[o] <= 0) continue;
+      let m = -1; if (i > 0) m = Math.max(m, D[o - 1]); if (i < R - 1) m = Math.max(m, D[o + 1]); if (j > 0) m = Math.max(m, D[o - R]); if (j < R - 1) m = Math.max(m, D[o + R]);
+      if (m >= 0){ D[o] = m; ch++; } }
+    if (!ch) break; }
+  for (let o = 0; o < R * R; o++) Rd[o] *= D[o] > 0 ? D[o] : 0;
+}
+/* in the scene: the vessel mesh coloured by the dye, chain by chain (dark before the front, bright red in it) */
+async function dyebSceneTick(dt){
+  if (!dyebMode() || DYEB.inj == null){ if (DYEB.prev) dyebSceneOff(); return; }
+  const mesh = typeof VASC !== "undefined" ? VASC.mesh : null; if (!mesh || !STK.net || !STK.Q) return;
+  DYEB.colT += dt; if (DYEB.colT < 0.15) return; DYEB.colT = 0;
+  if (!DYEB.prev) DYEB.prev = { col: NV.colour ? (NV.colourSrc || "order") : "one" };
+  const g = mesh.geometry;
+  if (!g.attributes.vnCol){ if (!DYEB.building){ DYEB.building = true; try { await nvAttach(); } catch (e){} DYEB.building = false; } return; }
+  if (DYEB.vmFor !== g.uuid){
+    if (STK.vmapFor === g.uuid && STK.vmap){ DYEB.vm = STK.vmap; DYEB.vmFor = g.uuid; }
+    else { if (DYEB.building) return; DYEB.building = true;
+      try { const P = g.attributes.position.array, nv = P.length / 3, vm = new Int32Array(nv).fill(-1);
+        for (let v = 0; v < nv; v++){ const h = stkNearest(P[v * 3], P[v * 3 + 1], P[v * 3 + 2], 12); if (h) vm[v] = h.c; if ((v & 65535) === 0) await new Promise(r => setTimeout(r, 0)); }
+        DYEB.vm = vm; DYEB.vmFor = g.uuid; } finally { DYEB.building = false; } return; }
+  }
+  const A = dyebArrival(); if (!A) return;
+  const N = STK.net, t = DYEB.t - DYEB.inj, per = new Float32Array(N.nc);
+  for (let c = 0; c < N.nc; c++) per[c] = dyebConc(dyebTa(A, c, 0.5), t);
+  const col = g.attributes.vnCol.array, vm = DYEB.vm, n = Math.min(vm.length, col.length / 3);
+  for (let v = 0; v < n; v++){ const c = vm[v], d = c < 0 ? 0 : Math.min(1, per[c]);
+    col[v * 3] = 0.16 + 0.84 * d; col[v * 3 + 1] = 0.08 + 0.16 * d; col[v * 3 + 2] = 0.12 + 0.2 * d; }
+  g.attributes.vnCol.needsUpdate = true;
+  if (mesh.material.userData.nv) mesh.material.userData.nv.col.value = 1;
+}
+function dyebSceneOff(){
+  const P = DYEB.prev; DYEB.prev = null;
+  if (P) try { setVesselColour(P.col); } catch (e){}
+}
+/* the clock, every frame the microscope runs */
+function dyebTick(dt, k){ DYEB.t += dt * (k || 0); if (DYEB.inj != null && dyebMode()) TPM.dirty = true; try { dyebSceneTick(dt); } catch (e){} }
+/* the controls: one row at the bottom of the Scan tab */
+function dyebRow(P, g, X, Y, W){
+  if (TPM.inst !== "mini") vrpBtn(P, g, X, Y, 300, 54, TPM.plasma === "bolus" ? "Plasma: dye bolus 💉" : "Plasma: steady dye", () => { TPM.plasma = TPM.plasma === "bolus" ? "steady" : "bolus"; dyebReset(); }, { on: TPM.plasma === "bolus", key: "plasma", size: 22 });
+  if (!dyebMode()) return;
+  const x0 = TPM.inst === "mini" ? X : X + 310;
+  vrpBtn(P, g, x0, Y, 250, 54, DYEB.inj == null ? "💉 Inject the bolus" : "💉 Inject again", () => dyebInject(), { key: "dyinj", size: 22 });
+  vrpBtn(P, g, x0 + 260, Y, 120, 54, "Reset", () => dyebReset(), { key: "dyrst", size: 22 });
+  const t = DYEB.inj == null ? null : DYEB.t - DYEB.inj;
+  tpmLines(g, t == null ? (STK.Q ? "Red (plasma) is dark until you inject. Use few averaged frames or a small field: the first pass takes seconds." : "The bolus needs the blood-flow model (MICrONS vessels).")
+    : "t = " + t.toFixed(1) + " s · " + (t < DYEB_DELAY ? "on its way from the tail vein" : t < DYEB_DELAY + 4 ? "first pass: arterioles → capillaries → venules" : "mixed in the blood: a steady plateau"), x0 + 395, Y + 20, W - (x0 - X) - 400, 20, "#ffd27a", 2);
+}
 function toptArTick(){
   const R = TOPT.ar; if (!R) return;
   if (R.t === "lsci"){
@@ -14710,7 +14838,15 @@ function toptDraw(P, g){
   mon(P, g, 1110, 112, 650);
 }
 function mpmOn(){ return TPM.inst === "mini"; }
-function mpmCfos(c){ if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }    // sparse cFos-mCherry cells
+function mpmCfos(c){ if (TPM.miniRed && TPM.miniRed !== "cfos") return false; if (c._cfos == null) c._cfos = Math.random() < 0.15; return c._cfos; }
+/* THE RED PLASMA FOR THE MINISCOPE (2026-12-12, Søren: "the red albumin mouse by Hajime Hirase lab"): Wang et al. 2022
+   (Cell Rep Methods, doi 10.1016/j.crmeth.2022.100302): one AAV8 injection with the liver promoter P3 makes the
+   hepatocytes secrete albumin fused to mScarlet into the blood -- the plasma glows from ~day 2, peaks at 3-4 weeks and
+   stays for months, red cells dark in it. Not a cross: a virus, so it goes on top of any GCaMP line. mScarlet's
+   two-photon peak is near 1000-1100 nm (the paper used 1000 nm); at the MINI2P's fixed 920 nm it is taken here as about
+   half as bright as at the bench's dye (an estimate, not a measured number). */
+const MPM_ALB_W = 0.5;
+function mpmRedSet(k){ TPM.miniRed = k; if (k !== "bolus") try { dyebReset(); } catch (e){} TPM.pmt[1].name = k === "alb" ? "Red SiPM · Alb-mScarlet (plasma)" : k === "bolus" ? "Red SiPM · Texas Red dextran (bolus)" : "Red SiPM · cFos-mCherry"; TPM.built = ""; TPM.cur = TPM.prev = null; }    // sparse cFos-mCherry cells
 /* the mouse runs in bouts (5 s of every 12): the brain moves more then */
 function mpmRunning(t){ return (t % 12) < 5; }
 function tpmSetInst(k){
@@ -14733,7 +14869,7 @@ function tpmSetInst(k){
     if (k === "mini"){
       TPM.obj = Object.assign({}, MPM_OBJ); TPM.lam["2p"] = 920; TPM.flt["2p"] = Object.assign({}, MPM_FLT);
       TPM.scanner = "mems"; TPM.bidir = true; TPM.motion = true; TPM.zoom = 1; TPM.px = 400;
-      TPM.pmt[0].name = "Green SiPM · GCaMP6f"; TPM.pmt[1].name = "Red SiPM · cFos-mCherry";
+      TPM.pmt[0].name = "Green SiPM · GCaMP6f"; mpmRedSet(TPM.miniRed || "cfos");
       TPM.depth = MPM.base; TPM.tab = "rig";
     } else if (k === "lsci"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; LSP.fr = null; LSP.trace = []; }
     else if (k === "ios"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; IOS.cur = { g: null, r: null }; IOS.geo = null; IOS.map = null; }
@@ -15507,7 +15643,7 @@ function* tpmComputeGen(z){
     ? [[0, 1], [-8, 0.7], [8, 0.7], [-20, 0.5], [20, 0.5], [-45, 0.4], [45, 0.4], [-90, 0.3], [90, 0.3]].map(([o, w]) => ({ o, w: w / 1.6, s: Math.abs(o) * Math.tan(tpmTheta()) * 0.5 }))
     : [{ o: -0.45 * psf.z, w: 0.25, s: 0 }, { o: 0, w: 0.5, s: 0 }, { o: 0.45 * psf.z, w: 0.25, s: 0 }];
   const G = new Float32Array(R * R), Rd = new Float32Array(R * R), Sw = new Float32Array(R * R);
-  const vess = TPM.pmt[1].on && TPM.inst !== "mini" ? tpmVesselMeshes() : [];
+  const vess = TPM.pmt[1].on && (TPM.inst !== "mini" || TPM.miniRed === "alb" || TPM.miniRed === "bolus") ? tpmVesselMeshes() : [], vW = TPM.inst === "mini" && TPM.miniRed === "alb" ? MPM_ALB_W : 1;
  if (ok && beads) tpmBeads(G, R, F, zz, psf, { x: TPM.cx, y: -TPM.cy });
   if (ok && !beads) for (const sp of subs){
     if (z + sp.o < tpmMinDepth() - 5) continue;                   // in the glass or the water over it: nothing fluoresces
@@ -15518,7 +15654,7 @@ function* tpmComputeGen(z){
       const b = dmg > 0 ? 0 : 0.22 + 0.8 * tpmActivity(c);
       items.push({ mesh: c.mesh, nuc: dmg > 0 ? null : c.nucMesh || null, fillNuc: dmg > 0, c: [b * sp.w, TPM.inst === "mini" && dmg <= 0 && mpmCfos(c) ? 0.8 * sp.w : 0, dmg > 0 ? sp.w : 0] });
     }
-    for (const v of vess) items.push({ mesh: v, nuc: null, fillNuc: true, c: [0, sp.w, 0] });
+    for (const v of vess) items.push({ mesh: v, nuc: null, fillNuc: true, c: [0, sp.w * vW, 0] });
     const buf = yield* tpmPassGen(B, f.clone().addScaledVector(B.n, sp.o), F, R, items);
     const g = new Float32Array(R * R), r = new Float32Array(R * R), w = new Float32Array(R * R);
     for (let i = 0; i < R * R; i++){ g[i] = buf[i * 4] / 255; r[i] = buf[i * 4 + 1] / 255; w[i] = buf[i * 4 + 2] / 255; }
@@ -15535,6 +15671,7 @@ function* tpmComputeGen(z){
   /* THE CSF TRACER (2026-11-19, Søren: "the CSF tracer is not visible in the z-stack. It should be"): the same
      particles the scene shows -- in the perivascular spaces along the arteries, and spread into the tissue -- each a
      small fluorescent cloud, imaged through the PSF like everything else, in the green channel as drawn in the scene */
+  if (ok && !beads && dyebMode()) try { dyebApply(Rd, B, f, F, R, psf); } catch (e){ console.warn("[vr] dye bolus:", e); }   // the red plasma, bolus by bolus (2026-12-12)
   if (ok && !beads && typeof CSFT !== "undefined" && CSFT.on) tpmCsfSplat(G, B, f, F, R, psf);
   TPM.dyeNote = ""; if (ok && !beads) try { tpmDyeAdd(G, Rd, B, f, F, R, psf, cells); } catch (e){ console.warn("[vr] dye in the scan:", e); }
   if (ok && !beads){ const W = tpmCaMap(cells.filter(tpmExpressing), B, f, F, R, psf);
@@ -15938,6 +16075,7 @@ function beamEnvelope(path, lenses, h0, u0, col, opt){
     const mit = [];
     if (opt.miter !== false){
       if (i > 0){ const dp = P[i].clone().sub(P[i - 1]).normalize(), n = d.clone().sub(dp); if (n.lengthSq() > 1e-8) mit.push({ n: n.normalize(), c: P[i], end: false }); }
+      else if (opt.startN) mit.push({ n: opt.startN.clone().normalize(), c: P[0], end: false });     // a beam that starts on a mirror is cut along it
       if (i < segL.length - 1 && S[i + 1] < total){ const dn = P[i + 2].clone().sub(P[i + 1]).normalize(), n = dn.sub(d); if (n.lengthSq() > 1e-8) mit.push({ n: n.normalize(), c: P[i + 1], end: true }); }
     }
     const v = new THREE.Vector3(), w = new THREE.Vector3();
@@ -16136,7 +16274,7 @@ function tpmRigBuild(){
     { const F = tpmFlt(), one = M.nph === 1, lam = TPM.lam[TPM.mode], pre = tpmToDet(lam, F, one), post = pre * tpmBlock(lam, F, one);
       const opOf = t => Math.max(0, Math.min(0.5, 0.12 * (Math.log10(t) + 6)));
       const lk = [{ s: xC, f: 118000 }];
-      if (opOf(pre) > 0.01) grp.add(beamEnvelope([[0, yD, 0], [xI, yD, 0]], lk, [hB * 1.15, hB * 1.15], null, ex, { op: opOf(pre) }).mesh);
+      if (opOf(pre) > 0.01) grp.add(beamEnvelope([[0, yD, 0], [xI, yD, 0]], lk, [hB * 1.15, hB * 1.15], null, ex, { op: opOf(pre), startN: new THREE.Vector3(1, -1, 0) }).mesh);
       if (opOf(post) > 0.01) for (const end of [[xS + 35000, yD, 0], [xS, yD + 35000, 0]]) grp.add(beamEnvelope([[xI, yD, 0], [xS, yD, 0], end], [{ s: xC - xI, f: 118000 - (xI - xC) }], [hB * 1.15 * (1 - (xI - xC) / 118000), hB * 1.15 * (1 - (xI - xC) / 118000)], [-hB * 1.15 / 118000, -hB * 1.15 / 118000], ex, { op: opOf(post) }).mesh); } }
   /* TEACHING THE LIGHT (2026-12-03, Søren: "Are there more features we could show for teaching how they affect the
      light?" -> "do all of those"): the chief ray and the beam's footprint on the back aperture, the polarisation, the
@@ -16451,6 +16589,7 @@ function tpmFrame(dt){
   /* the light sheet is a bench instrument: the mouse (and its window) step aside while it is used */
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
   try { toptArTick(); } catch (e){}                                    // auto range after "Best" (2026-12-12)
+  try { dyebTick(dt, k); } catch (e){}                                 // the dye bolus's clock (2026-12-12)
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
@@ -17019,6 +17158,7 @@ function tpmTabScan(P, g, X, Y, W){
   tpmTxt(g, "Sample", X, Y + 565, 28);
   vrpBtn(P, g, X + 120, Y + 535, 300, 54, "🐭 Brain (the loaded cells)", () => { TPM.sample = "brain"; TPM.built = ""; }, { on: TPM.sample === "brain", key: "smb", size: 22 });
   vrpBtn(P, g, X + 430, Y + 535, 300, 54, "● 0.2 µm beads in agarose", () => { TPM.sample = "beads"; TPM.built = ""; }, { on: TPM.sample === "beads", key: "smd", size: 22 });
+  if (TPM.inst === "mini") vrpBtn(P, g, X + 740, Y + 535, 290, 54, TPM.miniRed === "alb" ? "Red: Alb-mScarlet (blood)" : TPM.miniRed === "bolus" ? "Red: dextran bolus 💉" : "Red: cFos-mCherry (cells)", () => mpmRedSet(TPM.miniRed === "alb" ? "bolus" : TPM.miniRed === "bolus" ? "cfos" : "alb"), { on: TPM.miniRed === "alb" || TPM.miniRed === "bolus", key: "mred", size: 21 });
   vrpBtn(P, g, X, Y + 610, 330, 54, (TPM.motion ? "☑" : "☐") + (TPM.inst === "mini" ? " Mouse moves freely" : " Breathing & heartbeat"), () => { TPM.motion = !TPM.motion; }, { on: TPM.motion, key: "mot", size: 23 });
   vrpBtn(P, g, X + 345, Y + 610, 330, 54, (TPM.reg ? "☑" : "☐") + " Register (rigid)", () => { TPM.reg = !TPM.reg; }, { on: TPM.reg, key: "reg", size: 23 });
   vrpBtn(P, g, X + 690, Y + 610, 340, 54, (TPM.blank ? "☑" : "☐") + " Pockels blanks the edges", () => { TPM.blank = !TPM.blank; }, { on: TPM.blank, key: "blank", size: 23 });
@@ -17033,9 +17173,10 @@ function tpmTabScan(P, g, X, Y, W){
   if (TPM.bidir && TPM.scanner === "res") tpmSlider(P, g, X, Y + 690, 600, "Bidirectional phase correction " + TPM.bidi.toFixed(1) + " px" + (Math.abs(TPM.bidi - TPM.bidiErr) < 0.3 ? "  ✓" : "  (the comb: line it up)"), TPM.bidi, -6, 6, v => { TPM.bidi = v; }, { step: 0.1, key: "bidi" });
   }
   const nC = CELLS.filter(c => c.mesh).length, nV = tpmVesselMeshes().length;
-  if (TPM.inst === "mini") tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each spot is the miniscope's PSF, 0.98 × 10.2 µm." : nC ? nC + " cells loaded. Green: GCaMP; red: the ~15 % of labelled cells with cFos-mCherry." : "No cells loaded: only noise. Load some cells first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
+  if (TPM.inst === "mini") tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each spot is the miniscope's PSF, 0.98 × 10.2 µm." : nC ? nC + " cells loaded. Green: GCaMP; red: " + (TPM.miniRed === "bolus" ? "Texas Red dextran injected into the tail vein: press 💉 below." : TPM.miniRed === "alb" ? (nV ? "the blood plasma, Alb-mScarlet from one AAV injection (Hirase lab, Wang et al. 2022); red cells dark; at 920 nm it is dimmer than at its ~1000 nm best." : "Alb-mScarlet in the plasma -- load vessels (Map → Vessels) to see them.") : "the ~15 % of labelled cells with cFos-mCherry.") : "No cells loaded: only noise. Load some cells first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
   else tpmLines(g, TPM.sample === "beads" ? "Sub-resolution beads: each bright spot is the PSF itself. Take a fine z-stack and measure it (Analysis)." : nC ? nC + " cells loaded, imaged where the focal plane cuts them. " + (nV ? "The red PMT sees the vessels' plasma dye." : "Load vessels (Map → Vessels) for the red PMT and their shadows.") : "No cells loaded: only noise. Load some cells (and vessels) first.", X, Y + 860, W - 10, 23, "#e9d5ff", 2);
   tpmLines(g, "More pixels = fewer photons per pixel or a slower frame; averaging n frames lowers the noise √n.", X, Y + 925, W - 10, 23, "#e9d5ff", 1);
+  if (TPM.sample !== "beads") dyebRow(P, g, X, Y + 960, W);
 }
 function tpmTabStack(P, g, X, Y, W){
   const S = TPM.stack, p = tpmPsf(TPM.depth);
