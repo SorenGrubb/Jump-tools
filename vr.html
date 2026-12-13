@@ -16895,7 +16895,8 @@ function tpmFrame(dt){
   try { if (MOUSE.group) MOUSE.group.visible = TPM.mode !== "ls"; } catch (e){}
   try { toptArTick(); } catch (e){}                                    // auto range after "Best" (2026-12-12)
   try { dyebTick(dt, k); } catch (e){}
-  try { epiTick(); } catch (e){}                                 // the dye bolus's clock (2026-12-12)
+  try { epiTick(); } catch (e){}
+  try { lsStageTick(); } catch (e){}                                   // the light sheet's stage carries the sample (2026-12-13)                                 // the dye bolus's clock (2026-12-12)
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
@@ -17898,6 +17899,7 @@ function tpmTabAna(P, g, X, Y, W){
 /* ── on and off; the PC's copy of the panel ── */
 function setTpm(on){
   TPM.on = !!on;
+  if (!TPM.on) try { lsStageTick(true); } catch (e){}
   if (!TPM.on) try { iosStop(); } catch (e){}
   if (!TPM.on) try { if (PHYS.dT){ TPM.temp = 0; PHYS.dT = 0; physApply(true); } } catch (e){}      // (PHYS is declared further down)      // no laser, no warming
   /* opening it with cells loaded: the focus starts in the middle of the nearest labelled one, not at a fixed 150 µm */
@@ -18391,7 +18393,10 @@ function lsRigParts(grp, Bk, By, Bz, BX){
     lensX(11000, xT, 0, 0); lab("Tube lens", xT, 0, -16000);
     lensX(9000, xS, 0, 0); lab("Scan lens", xS, 0, -14000);
     /* the galvo: the mirror at 45° in the x-y plane, on an upright shaft; the motor above; a see-through housing */
-    { const n = new THREE.Vector3(sgn, 1, 0).normalize(), h = new THREE.Vector3(1, -sgn, 0).normalize(), Z = new THREE.Vector3(0, 0, 1);
+    /* (2026-12-13, Søren: "in the light sheet, the light somehow passes through the mirror"): it did -- the light leaves
+       the galvo towards the sample, along −sgn·x, so the mirror must face (out − in) = (−sgn, 1, 0); it faced (sgn, 1, 0),
+       its back to the outgoing beam */
+    { const n = new THREE.Vector3(-sgn, 1, 0).normalize(), h = new THREE.Vector3(1, sgn, 0).normalize(), Z = new THREE.Vector3(0, 0, 1);
       const hs = new THREE.Mesh(new THREE.BoxGeometry(18000, 18000, 18000), mat("#2d333b", { transparent: true, opacity: 0.15, depthWrite: false })); hs.position.set(xG, 0, -2000); grp.add(hs);
       const mg = new THREE.Group(); mg.position.set(xG, 0, 0); grp.add(mg); (grp.userData.galvos = grp.userData.galvos || []).push({ g: mg, t: Z });
       const mir = new THREE.Mesh(new THREE.BoxGeometry(9000, 600, 6000), mat("#e8eef7", { metalness: 0.9, roughness: 0.08, emissive: "#3a4250" }));
@@ -18484,12 +18489,10 @@ function lsRigParts(grp, Bk, By, Bz, BX){
        combiner (lines, powers, AOTF, shutter), the filter wheel and the stage's controller take commands over USB */
     { const V = (x, y, z) => new THREE.Vector3(x, y, z), aZ = TPM.depth - BX.sz / 2, b = PC.back, bi = PC.backIn;
       const run = (p0, k, c) => rigCable(grp, [p0, V(p0.x, p0.y, p0.z - 40000), V((p0.x + bi.x) / 2, bi.y + 30000 + k * 6000, Math.min(p0.z, bi.z) - 60000), V(bi.x, bi.y + k * 3000, bi.z), V(b.x, b.y + k * 3000, b.z)], 1300, c || 0x2b2b2b);
-      for (const sgn of L.dual ? [-1, 1] : [-1]) run(V(sgn * (back + 102000), 0, aZ - 23500), sgn, 0x2b2b2b);   // into the upright motor's top connector
       run(V(-(back + 230000) - 60000, 0, aZ + 60000 - 25000), -2, 0x2b2b2b);
-      run(V(28000, 43000, zF), 2, 0x2b2b2b);
-      const sz = (BX.sz / 2 + 2000) + 12000; box(16000, 10000, 12000, "#30363d", 40000, 30000, sz); lab("Stage controller", 40000, 30000, sz + 12000);
-      rigCable(grp, [V(11000, 0, sz), V(32000, 30000, sz)], 900, 0x2b2b2b); run(V(40000, 30000, sz - 6000), 3, 0x2b2b2b);
-      lab("To the PC: galvo waveforms (DAQ) · lasers + AOTF + shutter · filter wheel · stage (USB)", (bi.x + 40000) / 2, bi.y + 40000, bi.z - 70000); }
+      const sz = (BX.sz / 2 + 2000) + 12000; box(16000, 10000, 12000, "#30363d", 40000, 30000, sz); lab("Stage controller · z " + Math.round(TPM.depth) + " µm", 40000, 30000, sz + 12000);
+      rigCable(grp, [V(11000, 0, sz), V(32000, 30000, sz)], 900, 0x2b2b2b);
+      lab("To the PC: lasers + AOTF + shutter (USB)", (bi.x + 40000) / 2, bi.y + 40000, bi.z - 70000); }
     lab("PC: the camera's frames (CoaXPress) → the volume", PC.top.x, PC.top.y, PC.top.z - 20000); }
   const emB = [], camB = [];
   /* THE FLUORESCENCE AS A BUNDLE, NOT A RAY (2026-11-19, Søren: "If it can acquire light from the whole sample at once,
@@ -18522,7 +18525,22 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   }
   grp.userData.parts = { wheel, lasB, lasV, emB, camB };
   /* the stage under the chamber */
-  box(30000, 30000, 6000, "#3a3f47", 0, 0, (BX.sz / 2 + 2000) + 4000); box(22000, 22000, 10000, "#2d333b", 0, 0, (BX.sz / 2 + 2000) + 12000); lab("XYZ stage", 26000, 0, (BX.sz / 2 + 2000) + 12000);
+  box(30000, 30000, 6000, "#3a3f47", 0, 0, (BX.sz / 2 + 2000) + 4000); box(22000, 22000, 10000, "#2d333b", 0, 0, (BX.sz / 2 + 2000) + 12000); lab("XYZ stage: carries the chamber through the fixed sheet", 26000, 0, (BX.sz / 2 + 2000) + 12000);
+}
+/* THE STAGE MOVES, NOT THE MICROSCOPE (2026-12-13, Søren: "Why is it the whole microscope and not the stage moving, if
+   there is a stage controller?"): in a cleared-tissue light sheet (mesoSPIM, UltraMicroscope) the sheet and the
+   detection objective's focal plane stay put, aligned once, and the stage carries the chamber with the block through
+   them -- one plane per step of a z-stack. Inside the microscope's own frame the optics follow the chosen depth (as
+   they always did); here the whole dataset -- block, cells, chamber, stage -- is moved the opposite way, so in the room
+   the optics stand still and the sample is what moves. Undone the moment the light sheet is left. */
+const LSZ = { on: false, d0: 0, base: null, off: null };
+function lsStageTick(force){
+  const want = !force && TPM.on && TPM.mode === "ls";
+  if (!want){ if (LSZ.on){ const exp = LSZ.base.clone().add(LSZ.off); if (content.position.distanceToSquared(exp) < 1e-6) content.position.copy(LSZ.base); LSZ.on = false; } return; }
+  if (!LSZ.on){ LSZ.on = true; LSZ.d0 = TPM.depth; LSZ.base = content.position.clone(); LSZ.off = new THREE.Vector3(); }
+  const exp = LSZ.base.clone().add(LSZ.off); if (content.position.distanceToSquared(exp) > 1e-6) LSZ.base = content.position.clone().sub(LSZ.off);   // a scene moved it: that is the new rest position
+  LSZ.off = tpmBasis().n.clone().applyQuaternion(content.quaternion).multiplyScalar(-(TPM.depth - LSZ.d0));
+  content.position.copy(LSZ.base).add(LSZ.off);
 }
 function lsFrame3d(){
   if (!TPM.lsMesh) return;
