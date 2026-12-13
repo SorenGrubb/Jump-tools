@@ -14044,8 +14044,17 @@ function rigScreenDraw(S){
   g.fillStyle = "#161b22"; g.fillRect(0, 0, W, 22); g.fillStyle = "#c9d1d9"; g.font = "bold 13px system-ui, sans-serif"; g.fillText(S.title || "Acquisition", 8, 16);
   ["#ff5f56", "#ffbd2e", "#27c93f"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(W - 14 - i * 14, 11, 4, 0, 7); g.fill(); });
   let src = null; try { src = S.src && S.src(); } catch (e){}
-  if (src && src.width){ const s = Math.min((W - 120) / src.width, (H - 32) / src.height), w = src.width * s, h = src.height * s; g.imageSmoothingEnabled = false; g.drawImage(src, 6, 27, w, h); g.imageSmoothingEnabled = true;
-    let f = null; try { f = S.line && S.line(); } catch (e){} if (f != null && f > 0 && f < 1){ g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(6, 27 + f * h - 1, w, 2); }
+  if (src && src.width){ const s = Math.min((W - 120) / src.width, (H - 32) / src.height), w = src.width * s, h = src.height * s; g.imageSmoothingEnabled = false;
+    /* a scanning microscope (2026-12-13, Søren: "the scanline on the computer goes from down to up, and the other way in
+       the microscope panel"): as the panel shows it -- the rows written so far of the new frame from the top, the last
+       frame below them, the white line where the beam is now (TPM.prog, the same number the panel uses) */
+    let f = null; try { f = S.line && S.line(); } catch (e){}
+    if (f != null && f > 0 && f < 1){ const R = src.height, rows = Math.max(0, Math.min(R, Math.floor(f * R))); let pv = null; try { pv = S.prev && S.prev(); } catch (e){}
+      if (pv && pv.width === src.width && rows < R) g.drawImage(pv, 0, rows, src.width, R - rows, 6, 27 + rows * h / R, w, (R - rows) * h / R);
+      if (rows > 0) g.drawImage(src, 0, 0, src.width, rows, 6, 27, w, rows * h / R);
+      g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(6, 27 + rows * h / R - 1, w, 2); }
+    else g.drawImage(src, 6, 27, w, h);
+    g.imageSmoothingEnabled = true;
     g.fillStyle = "#8b949e"; g.font = "11px system-ui, sans-serif"; ["Live", "Exposure", "Gain", "ROI", "Save"].forEach((t, i) => { g.fillStyle = "#21262d"; g.fillRect(W - 106, 30 + i * 30, 100, 24); g.fillStyle = "#c9d1d9"; g.fillText(t, W - 98, 46 + i * 30); }); }
   else { g.fillStyle = "#484f58"; g.font = "14px system-ui, sans-serif"; g.fillText("No picture yet", W / 2 - 50, H / 2); }
   S.tex.needsUpdate = true;
@@ -14057,7 +14066,7 @@ function rigScreenDraw(S){
 function rigPCAt(parent, pos, S, up, src, title, A, line){
   const sub = new THREE.Group(); sub.position.copy(pos); sub.scale.setScalar(S); if (up === "-z") sub.rotation.x = -Math.PI / 2; parent.add(sub);
   const P = rigKit(sub, 1000).pc(0, 0, 0, src, title, A);
-  if (A && A.pcScr) A.pcScr.line = line || null;
+  if (A && A.pcScr){ A.pcScr.line = line || null; A.pcScr.prev = line ? () => TPM.prev && TPM.prev.cv : null; }
   sub.updateMatrix();
   const map = p => new THREE.Vector3(p[0] * 1000, p[1] * 1000, p[2] * 1000).applyMatrix4(sub.matrix);
   return { sub, back: map(P.back), backIn: map(P.backIn), top: map(P.top), at: (x, y, z) => map([x, y, z]) };
@@ -14070,7 +14079,7 @@ function rigCable(parent, pts, r, c){
 function rigScreenTick(A, dt){
   const S = A && A.pcScr; if (!S) return;
   if (dt == null){ const n = performance.now(); dt = S.last ? (n - S.last) / 1000 : 0; S.last = n; }
-  S.t += dt; if (S.t < 0.25) return; S.t = 0; rigScreenDraw(S);
+  S.t += dt; if (S.t < (S.line ? 0.06 : 0.25)) return; S.t = 0; rigScreenDraw(S);
 }
 /* AUTO RANGE AFTER "BEST" (2026-12-12, Søren: "When pressing Best … the detectors also had the auto range, so that the
    picture is not over-saturated"): for the next few new frames, the PMT gains (or the speckle laser's power) are
@@ -15271,7 +15280,7 @@ function mpmRigBuild(){
   box(200, 90, 150, 0xdfe5ec, -50, 45, 0, "Fibre laser 920 nm (Coherent Axon)");
   box(60, 40, 50, 0x4a5568, 110, 20, 0, "Launch: 3-axis stage + lens");
   box(130, 120, 140, 0x1f2937, -60, -100, 0); lab("DAQ: digitises the SiPMs, drives MEMS + ETL", R0.x / mm - 60, R0.y / mm - 175, R0.z / mm + 120, 18000);
-  { const PC = rigPCAt(grp, at(300, -168, 40), 2, "y", () => TPM.cur && TPM.cur.cv, "MINI2P · ScanImage", A, () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.scanP : null);
+  { const PC = rigPCAt(grp, at(300, -168, 40), 2, "y", () => TPM.cur && TPM.cur.cv, "MINI2P · ScanImage", A, () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.prog : null);
     rigCable(grp, [at(-60, -100, -72), at(-60, -150, -100), at(150, -175, -60), PC.backIn, PC.back], 0.9 * mm, 0x161b22);
     lab("PC · ScanImage (MBF Bioscience)", PC.top.x / mm, PC.top.y / mm + 40, PC.top.z / mm, 18000); }
   box(60, 25, 50, 0x8b5cf6, 70, -147, 40, "MEMS amp (PicoAmp)");
@@ -16503,7 +16512,7 @@ function tpmRigBuild(){
   /* THE PC (2026-12-13): each PMT's anode current → a current preamplifier on its socket → the digitizer in the PC
      (ScanImage + vDAQ), which also sends the scanners their waveforms; its monitor shows the picture as it is written */
   { const PC = rigPCAt(grp, new THREE.Vector3(260000, -70000, -380000), 2, "y", () => TPM.cur && TPM.cur.cv, (M.nph === 3 ? "3P" : M.nph === 2 ? "2P" : "1P") + " · ScanImage", TPM.rigAnim,
-      () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.scanP : null);
+      () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.prog : null);
     const pre = (x, y, z, w, h, d) => { box(w, h, d, "#30363d", x, y, z); box(3000, 3000, 1500, "#3fb950", x, y + h / 2 - 3000, z + d / 2 + 600, { emissive: "#3fb950", emissiveIntensity: 0.8 }); };
     const gE = [xS, yD + 34000 + 89000 + 9000, 0], rE = [xS + 34000 + 89000 + 9000, yD, 0];
     pre(gE[0], gE[1], 0, 20000, 18000, 24000); pre(rE[0], rE[1], 0, 18000, 20000, 24000);
@@ -18316,7 +18325,7 @@ function lsBuild(){
      their narrow tips facing the block (they were drawn the wrong way round), with the light fanning out of each into
      the sheet; the detection objective above collects the fluorescence for the camera */
   grp.userData.n0 = grp.children.length;
-  const prof = [[1, 0], [1100, 0], [1300, 250], [3200, 5000], [3200, 22000], [2500, 22000], [2500, 26000], [1, 26000]].map(([r, y]) => new THREE.Vector2(r, y));
+  const prof = [[1, 0], [1100, 0], [1300, 250], [3200, 5000], [3200, 22000], [2500, 22000], [2500, 26000], [2100, 26000], [2100, 23000]].map(([r, y]) => new THREE.Vector2(r, y));   // open at the back (2026-12-13, Søren: "The one end of the objective does not look like light could penetrate")
   for (const sgn of L.dual ? [-1, 1] : [-1]){
     const ob = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshStandardMaterial({ color: "#c9ccd3", metalness: 0.6, roughness: 0.35 }));
     ob.rotation.z = sgn < 0 ? Math.PI / 2 : -Math.PI / 2;           // its y axis (tip → back) points away from the block
@@ -18324,7 +18333,9 @@ function lsBuild(){
     /* its front lens (2026-11-19, Søren: "Would be cool if the objectives had a lens"): a glass dome in the tip */
     { const gl = new THREE.MeshStandardMaterial({ color: "#8fc8ff", metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.75, emissive: "#1d4a7a", emissiveIntensity: 0.35, side: THREE.DoubleSide });
       const dome = new THREE.Mesh(new THREE.SphereGeometry(1050, 32, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), gl); dome.scale.y = 0.35; dome.position.y = 40; ob.add(dome);
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(1080, 70, 8, 40), new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.6, roughness: 0.4 })); rim.rotation.x = Math.PI / 2; rim.position.y = 30; ob.add(rim); }
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(1080, 70, 8, 40), new THREE.MeshStandardMaterial({ color: "#2a2f37", metalness: 0.6, roughness: 0.4 })); rim.rotation.x = Math.PI / 2; rim.position.y = 30; ob.add(rim);
+      const bk = new THREE.Mesh(new THREE.CylinderGeometry(2100, 2100, 400, 40), gl); bk.position.y = 23200; ob.add(bk);          // the back lens, where the beam goes in
+      const thr = new THREE.Mesh(new THREE.TorusGeometry(2300, 120, 6, 40), new THREE.MeshStandardMaterial({ color: "#9aa3ad", metalness: 0.8, roughness: 0.3 })); thr.rotation.x = Math.PI / 2; thr.position.y = 25600; ob.add(thr); }
     const band = new THREE.Mesh(new THREE.CylinderGeometry(3260, 3260, 900, 48, 1, true), new THREE.MeshStandardMaterial({ color: "#e8d020" }));
     band.rotation.z = Math.PI / 2; band.position.set(sgn * (Bk / 2 + 3000 + 7000), 0, 0); grp.add(band);
     /* the light leaving its tip: a fan as tall as the sheet, as thin as the sheet's edge */
@@ -18367,41 +18378,80 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   const lab = (t, x, y, z) => { if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const h = 5000; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(x, y, z); grp.add(sp); } catch (e){} };
   const col = TPM_MODES.ls.col, tip = Bk / 2 + 3000, back = tip + 26000;
   /* the illumination arms */
+  const fibEnds = [];
   for (const sgn of L.dual ? [-1, 1] : [-1]){
-    const xT = sgn * (back + 30000), xS = sgn * (back + 80000), xC = sgn * (back + 125000), xF = sgn * (back + 165000);
+    /* THE ARM, FOLDED AT THE GALVO (2026-12-13, Søren: "What is inside the Galvo pivot?", "What does a fibre collimator
+       look like? does it have anything to do with optic fibres?"): a galvo is a small mirror on a motor shaft, so the
+       beam must reflect off it -- the fibre and its collimator now sit ABOVE the galvo, the light comes down through
+       the cylindrical lens onto the mirror (45°) and leaves along the arm. Turning the mirror tilts the beam in the
+       sheet's height (y): its axis lies in the mirror, across the beam. The fibre collimator is what the fibre ends in:
+       an FC/APC connector screwed onto a short barrel; the light spreads from the fibre's 4 µm core and a lens 11 mm
+       on makes it a parallel 1-2 mm beam. */
+    const xT = sgn * (back + 30000), xS = sgn * (back + 80000), xG = sgn * (back + 102000), zCy = -23000, zCo = -64000;
     lensX(11000, xT, 0, 0); lab("Tube lens", xT, 0, -16000);
     lensX(9000, xS, 0, 0); lab("Scan lens", xS, 0, -14000);
-    box(16000, 16000, 16000, "#2d333b", sgn * (back + 102000), 0, 0); lab(L.aslm ? "Galvo + remote focus (ASLM)" : "Galvo (pivot / sheet height)", sgn * (back + 102000), 0, -14000);
-    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(7000, 7000, 14000, 32, 1, false, 0, Math.PI), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }));
-    cyl.position.set(xC, 0, 0); cyl.rotation.x = Math.PI / 2; grp.add(cyl); lab("Cylindrical lens", xC, 0, -14000);
-    box(12000, 12000, 20000, "#59606b", xF, 0, 0); lab("Fibre collimator", xF, 0, -16000);
-    /* the beam's shape along the arm: 1 mm from the fibre's collimator; the cylindrical lens (f 23 mm) focuses it in
-       the sheet's height only, to a line on the galvo; the scan lens (f 22 mm) makes that direction parallel and
-       focuses the other; the tube lens (f 28 mm) makes both parallel and wider; the illumination objective focuses
-       the thickness direction into the sheet's waist at the block's middle while the height stays wide (the fan) */
-    if (tpmShutter()){ const s0 = Math.abs(xF), sAt = x => s0 - Math.abs(x), sO = sAt(sgn * (tip + 19000)), sC = s0;
-      const env = beamEnvelope([[xF, 0, 0], [sgn * tip, 0, 0]], [{ s: sAt(xC), f: 23000, ax: "a" }, { s: sAt(xS), f: 22000 }, { s: sAt(xT), f: 28000 }, { s: sO, f: sC - sO }], [1000, 1000], null, col, { ref: [0, 0, 1], op: 0.4 });
+    /* the galvo: a see-through housing, the mirror at 45° on its motor's shaft, the motor behind it */
+    { const n = new THREE.Vector3(sgn, 0, -1).normalize(), t = new THREE.Vector3(-sgn, 0, -1).normalize();   // the shaft: in the mirror, across the beam; the motor away from both beams
+      const hs = new THREE.Mesh(new THREE.BoxGeometry(18000, 18000, 18000), mat("#2d333b", { transparent: true, opacity: 0.18, depthWrite: false })); hs.position.set(xG, 0, 0); grp.add(hs);
+      const mg = new THREE.Group(); mg.position.set(xG, 0, 0); grp.add(mg); (grp.userData.galvos = grp.userData.galvos || []).push({ g: mg, t });
+      const mir = new THREE.Mesh(new THREE.BoxGeometry(9000, 600, 6000), mat("#e8eef7", { metalness: 0.9, roughness: 0.08, emissive: "#3a4250" }));
+      mir.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); mg.add(mir);
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(600, 600, 7000, 12), mat("#8b949e")); sh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), t); sh.position.copy(t).multiplyScalar(5500); mg.add(sh);
+      const mo = new THREE.Mesh(new THREE.CylinderGeometry(3200, 3200, 11000, 24), mat("#3b4a63")); mo.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), t); mo.position.set(xG + t.x * 13000, 0, t.z * 13000); grp.add(mo);
+      lab(L.aslm ? "Galvo: mirror on a motor (sheet height) + remote focus (ASLM)" : "Galvo: a mirror on a motor shaft (sheet height / pivot)", xG, 0, 16000); }
+    /* the cylindrical lens: curved in y only, so it focuses the beam to a line on the galvo mirror */
+    { const cyl = new THREE.Mesh(new THREE.CylinderGeometry(7000, 7000, 14000, 32, 1, false, 0, Math.PI), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }));
+      cyl.rotation.z = Math.PI / 2; cyl.scale.set(1, 1, 0.35); cyl.position.set(xG, 0, zCy); grp.add(cyl); lab("Cylindrical lens", xG + sgn * 16000, 0, zCy); }
+    /* the fibre collimator: barrel, lens, FC/APC connector, the fibre's boot */
+    { const cz = zCo, bl = 24000;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(6000, 6000, bl, 32), mat("#22272e", { metalness: 0.5, roughness: 0.4 })); bar.rotation.x = Math.PI / 2; bar.position.set(xG, 0, cz); grp.add(bar);
+      const gl = new THREE.Mesh(new THREE.CylinderGeometry(4500, 4500, 600, 32), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 })); gl.rotation.x = Math.PI / 2; gl.position.set(xG, 0, cz + bl / 2 - 600); grp.add(gl);
+      const nut = new THREE.Mesh(new THREE.CylinderGeometry(4200, 4200, 5000, 6), mat("#b8bec7", { metalness: 0.8, roughness: 0.25 })); nut.rotation.x = Math.PI / 2; nut.position.set(xG, 0, cz - bl / 2 - 2500); grp.add(nut);
+      const key = new THREE.Mesh(new THREE.BoxGeometry(1200, 1200, 3000), mat("#5a6270")); key.position.set(xG + 4400, 0, cz - bl / 2 - 2500); grp.add(key);
+      const boot = new THREE.Mesh(new THREE.CylinderGeometry(1600, 3000, 12000, 20), mat("#1f2937")); boot.rotation.x = -Math.PI / 2; boot.position.set(xG, 0, cz - bl / 2 - 11000); grp.add(boot);
+      lab("Fibre collimator: FC/APC connector + lens (f 11 mm)", xG + sgn * 20000, 0, cz);
+      if (tpmShutter()){ const cone = new THREE.Mesh(new THREE.CylinderGeometry(60, 1000, 11000, 24, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+        cone.rotation.x = -Math.PI / 2; cone.position.set(xG, 0, cz + bl / 2 - 600 - 5500); grp.add(cone); lasV.push(cone.material); }
+      fibEnds.push([xG, 0, cz - bl / 2 - 17000, sgn]); }
+    /* the beam's shape along the arm: 1 mm from the collimator; the cylindrical lens (f 23 mm) focuses it in the
+       sheet's height only, to a line on the galvo; the scan lens (f 22 mm) makes that direction parallel and focuses the
+       other; the tube lens (f 28 mm) makes both parallel and wider; the illumination objective focuses the thickness
+       direction into the sheet's waist at the block's middle while the height stays wide (the fan). The path bends at
+       the galvo mirror (mitred there, so no tube end shows) */
+    if (tpmShutter()){ const z0 = zCo + 12000, dG = -z0, along = x => dG + Math.abs(xG) - Math.abs(x), sO = along(sgn * (tip + 19000)), sC = dG + Math.abs(xG);
+      const env = beamEnvelope([[xG, 0, z0], [xG, 0, 0], [sgn * tip, 0, 0]], [{ s: zCy - z0, f: 23000, ax: "a" }, { s: along(xS), f: 22000 }, { s: along(xT), f: 28000 }, { s: sO, f: sC - sO }], [1000, 1000], null, col, { ref: [0, 0, 1], op: 0.4 });
       grp.add(env.mesh); lasV.push(env.mesh.material);
-      /* the 90° turn is real (2026-11-19, Søren: "Does the objective turn the laser sheet 90 degrees? or is this a
-         mistake?"): an objective swaps position and angle -- what is a narrow LINE in its back focal plane (focused by
-         the cylindrical lens in the sheet's height) leaves as a WIDE sheet in that direction, and the direction that
-         fills the aperture is focused thin; so behind the objective the light is a line standing across the sheet */
       lab("Back focal plane: a line at 90° to the sheet (the objective swaps them)", sgn * (back + 4000), 0, -9000); }
-    if (TPM.laserOn){
-      beam([[xF, 0, 0], [xF, 0, 60000], [sgn * (back + 230000), 0, 60000]], col, 500, lasB); }   // the fibre, down and out to the lasers
   }
   /* the laser combiner: lines 405, 488, 561, 640 into fibres */
   const xL = -(back + 230000) - 60000;
   box(120000, 60000, 50000, "#2b3a55", xL, 0, 60000); lab("Laser combiner 405 · 488 · 561 · 640 nm", xL, 0, 20000);
   [["#8a5cff", -36000], ["#38c8ff", -12000], ["#c8ff38", 12000], ["#ff4040", 36000]].forEach(([c, dx]) => { const d = new THREE.Mesh(new THREE.CylinderGeometry(2500, 2500, 1500, 16), new THREE.MeshBasicMaterial({ color: c })); d.position.set(xL + dx, 0, 34000); d.rotation.x = Math.PI / 2; grp.add(d); });
-  if (L.dual && tpmShutter()) beam([[xL + 60000, 0, 60000], [back + 230000, 0, 60000], [back + 165000, 0, 60000]], col, 500, lasB);
-  /* the lasers stay on; an AOTF picks the line (its unused light goes to a dump inside) and a shutter at the fibre's
-     entrance closes the path, sending the beam into a beam dump (2026-11-19, Søren: "where is it dumped?") */
-  { const xSh = xL + 60000 + 5000;
-    box(4000, 24000, 24000, "#c9a227", xSh, tpmShutter() ? 20000 : 0, 60000);
-    box(18000, 18000, 18000, "#0d0d0d", xSh - 4000, 0, 100000);
-    lab(tpmShutter() ? "AOTF + shutter (open)" : "AOTF + shutter (closed)", xSh, 0, 30000 - 12000); lab("Beam dump", xSh - 4000, 0, 120000);
-    if (!tpmShutter() && TPM.laserOn) beam([[xL + 50000, 0, 60000], [xSh - 3000, 0, 60000], [xSh - 3000, 0, 92000]], col, 500); }
+  /* THE LINE, THE SHUTTER AND THE FIBRES (2026-12-13, Søren: "Looks like the shutter reflects to the beam dump... that is
+     not how it works, right? What happens to the light sheet laser out there, and where are the mirrors?"): the lasers
+     stay on; their beams leave the combiner into an AOTF, whose sound wave diffracts the chosen line a few degrees
+     aside (the first order) while the rest goes straight on (the zeroth order) into the beam dump. The first order
+     passes the shutter -- closed, its blade simply blocks it -- and a coupler focuses it into a single-mode fibre
+     (a 1×2 fibre switch picks the arm when there are two). From there the light runs INSIDE the fibres to each
+     arm's collimator: no free beam across the room, so no mirrors are needed. */
+  const zB = 60000, xA = xL + 72000, yS = -12000, xSh = xA + 20000, xCp = xA + 34000, yCp = yS * 1.7, open = tpmShutter();
+  box(14000, 12000, 12000, "#4a5568", xA, 0, zB); lab("AOTF: picks the line", xA, 0, zB - 16000);
+  box(14000, 14000, 14000, "#0d0d0d", xA + 34000, 0, zB); lab("Beam dump (zeroth order)", xA + 34000, 0, zB + 16000);
+  box(3000, 16000, 16000, "#c9a227", xSh, yS + (open ? 15000 : 0), zB); lab(open ? "Shutter (open)" : "Shutter (closed: its blade blocks the beam)", xSh, yS - 16000, zB - 8000);
+  box(10000, 8000, 8000, "#8b949e", xCp, yCp, zB); lab("Fibre coupler" + (L.dual ? " + 1×2 fibre switch" : ""), xCp, yCp - 12000, zB + 8000);
+  if (TPM.laserOn){
+    const x0 = xA + 7000, at = x => [x, yCp * (x - x0) / (xCp - 5000 - x0), zB];          // the first order's line, AOTF → coupler (through the shutter)
+    beam([[xL + 60000, 0, zB], [xA - 7000, 0, zB]], col, 500, lasB);
+    beam([[x0, 0, zB], [xA + 27000, 0, zB]], col, 350, lasB);
+    beam([[x0, 0, zB], at(open ? xCp - 5000 : xSh - 1600)], col, 450, lasB);
+  }
+  { const V = (x, y, z) => new THREE.Vector3(x, y, z), st = V(xCp + 5000, yCp, zB);
+    fibEnds.forEach(([fx, fy, fz, sgn]) => {             // into the collimator's boot, from above
+      const pts = sgn < 0 ? [st, V(xCp + 14000, yCp, zB - 12000), V(fx - 30000, -20000, fz - 30000), V(fx, 0, fz - 22000), V(fx, 0, fz)]
+                          : [st, V(xCp + 18000, yCp - 20000, zB + 14000), V(0, -70000, zB + 26000), V(fx + 30000, -30000, fz - 30000), V(fx, 0, fz - 22000), V(fx, 0, fz)];
+      const m = rigCable(grp, pts, 1400, 0xf2c14e);
+      if (TPM.laserOn && open){ m.material.emissive = new THREE.Color(col); m.material.emissiveIntensity = 0.35; } });
+    lab("Single-mode fibre" + (L.dual ? "s" : "") + ": the light travels inside", xCp + 30000, yCp - 30000, zB - 10000); }
   /* everything that makes the sheet -- the illumination objectives, their fans, the arms and the lasers -- rides at the
      sheet's height (2026-11-19, Søren: "The light sheets from the objectives also do not seem to follow the imaging
      plane": they sat at the block's middle whatever the depth) */
@@ -18421,6 +18471,17 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   box(60000, 60000, 70000, "#1b1f24", 0, 0, zC - 25000); lab("sCMOS camera (2048 × 2048)", 0, 0, zC - 70000);
   { const PC = rigPCAt(grp, new THREE.Vector3(300000, 40000, zC + 10000), 2, "-z", () => TPM.cur && TPM.cur.cv, "Light sheet · camera", grp.userData, null);
     rigCable(grp, [new THREE.Vector3(30000, 0, zC - 40000), new THREE.Vector3(120000, 20000, zC - 80000), PC.backIn, PC.back], 2500, 0x161b22);
+    /* the rest of what the PC drives (2026-12-13, Søren: "Should none of the other components be connected with the
+       computer?"): the galvo(s) take its DAQ's waveforms (sheet height/pivot, and the ASLM's remote focus); the
+       combiner (lines, powers, AOTF, shutter), the filter wheel and the stage's controller take commands over USB */
+    { const V = (x, y, z) => new THREE.Vector3(x, y, z), aZ = TPM.depth - BX.sz / 2, b = PC.back, bi = PC.backIn;
+      const run = (p0, k, c) => rigCable(grp, [p0, V(p0.x, p0.y, p0.z - 40000), V((p0.x + bi.x) / 2, bi.y + 30000 + k * 6000, Math.min(p0.z, bi.z) - 60000), V(bi.x, bi.y + k * 3000, bi.z), V(b.x, b.y + k * 3000, b.z)], 1300, c || 0x2b2b2b);
+      for (const sgn of L.dual ? [-1, 1] : [-1]) run(V(sgn * (back + 102000) - sgn * 13000 / Math.SQRT2 * 1.6, 0, aZ - 13000 / Math.SQRT2 * 1.6), sgn, 0x2b2b2b);
+      run(V(-(back + 230000) - 60000, 0, aZ + 60000 - 25000), -2, 0x2b2b2b);
+      run(V(28000, 43000, zF), 2, 0x2b2b2b);
+      const sz = (BX.sz / 2 + 2000) + 12000; box(16000, 10000, 12000, "#30363d", 40000, 30000, sz); lab("Stage controller", 40000, 30000, sz + 12000);
+      rigCable(grp, [V(11000, 0, sz), V(32000, 30000, sz)], 900, 0x2b2b2b); run(V(40000, 30000, sz - 6000), 3, 0x2b2b2b);
+      lab("To the PC: galvo waveforms (DAQ) · lasers + AOTF + shutter · filter wheel · stage (USB)", (bi.x + 40000) / 2, bi.y + 40000, bi.z - 70000); }
     lab("PC: the camera's frames (CoaXPress) → the volume", PC.top.x, PC.top.y, PC.top.z - 20000); }
   const emB = [], camB = [];
   /* THE FLUORESCENCE AS A BUNDLE, NOT A RAY (2026-11-19, Søren: "If it can acquire light from the whole sample at once,
