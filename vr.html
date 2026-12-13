@@ -18380,46 +18380,48 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   /* the illumination arms */
   const fibEnds = [];
   for (const sgn of L.dual ? [-1, 1] : [-1]){
-    /* THE ARM, FOLDED AT THE GALVO (2026-12-13, Søren: "What is inside the Galvo pivot?", "What does a fibre collimator
-       look like? does it have anything to do with optic fibres?"): a galvo is a small mirror on a motor shaft, so the
-       beam must reflect off it -- the fibre and its collimator now sit ABOVE the galvo, the light comes down through
-       the cylindrical lens onto the mirror (45°) and leaves along the arm. Turning the mirror tilts the beam in the
-       sheet's height (y): its axis lies in the mirror, across the beam. The fibre collimator is what the fibre ends in:
-       an FC/APC connector screwed onto a short barrel; the light spreads from the fibre's 4 µm core and a lens 11 mm
-       on makes it a parallel 1-2 mm beam. */
-    const xT = sgn * (back + 30000), xS = sgn * (back + 80000), xG = sgn * (back + 102000), zCy = -23000, zCo = -64000;
+    /* THE ARM, FOLDED AT THE GALVO -- AS A GALVO IS BUILT (2026-12-13, Søren: "That is not how a mirror reflects light"):
+       a scan mirror turns about an axis in its own surface and square to the plane in which it folds the beam, so it
+       sweeps the beam within that plane. The sweep must be in the sheet's height (y), so the fold is in the x-y plane:
+       the light arrives along y from the fibre collimator beside the arm, meets the mirror at 45°, and leaves along
+       the arm (x). The motor stands upright (its shaft along z) with the mirror on the shaft's end -- the familiar
+       galvo. The cylindrical lens on the incoming leg is curved across it (in x), the direction the mirror turns into
+       the sheet's height, so it still focuses the beam to a line on the mirror. */
+    const xT = sgn * (back + 30000), xS = sgn * (back + 80000), xG = sgn * (back + 102000), yCy = 23000, yCo = 64000;
     lensX(11000, xT, 0, 0); lab("Tube lens", xT, 0, -16000);
     lensX(9000, xS, 0, 0); lab("Scan lens", xS, 0, -14000);
-    /* the galvo: a see-through housing, the mirror at 45° on its motor's shaft, the motor behind it */
-    { const n = new THREE.Vector3(sgn, 0, -1).normalize(), t = new THREE.Vector3(-sgn, 0, -1).normalize();   // the shaft: in the mirror, across the beam; the motor away from both beams
-      const hs = new THREE.Mesh(new THREE.BoxGeometry(18000, 18000, 18000), mat("#2d333b", { transparent: true, opacity: 0.18, depthWrite: false })); hs.position.set(xG, 0, 0); grp.add(hs);
-      const mg = new THREE.Group(); mg.position.set(xG, 0, 0); grp.add(mg); (grp.userData.galvos = grp.userData.galvos || []).push({ g: mg, t });
+    /* the galvo: the mirror at 45° in the x-y plane, on an upright shaft; the motor above; a see-through housing */
+    { const n = new THREE.Vector3(sgn, 1, 0).normalize(), h = new THREE.Vector3(1, -sgn, 0).normalize(), Z = new THREE.Vector3(0, 0, 1);
+      const hs = new THREE.Mesh(new THREE.BoxGeometry(18000, 18000, 18000), mat("#2d333b", { transparent: true, opacity: 0.15, depthWrite: false })); hs.position.set(xG, 0, -2000); grp.add(hs);
+      const mg = new THREE.Group(); mg.position.set(xG, 0, 0); grp.add(mg); (grp.userData.galvos = grp.userData.galvos || []).push({ g: mg, t: Z });
       const mir = new THREE.Mesh(new THREE.BoxGeometry(9000, 600, 6000), mat("#e8eef7", { metalness: 0.9, roughness: 0.08, emissive: "#3a4250" }));
-      mir.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), n); mg.add(mir);
-      const sh = new THREE.Mesh(new THREE.CylinderGeometry(600, 600, 7000, 12), mat("#8b949e")); sh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), t); sh.position.copy(t).multiplyScalar(5500); mg.add(sh);
-      const mo = new THREE.Mesh(new THREE.CylinderGeometry(3200, 3200, 11000, 24), mat("#3b4a63")); mo.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), t); mo.position.set(xG + t.x * 13000, 0, t.z * 13000); grp.add(mo);
-      lab(L.aslm ? "Galvo: mirror on a motor (sheet height) + remote focus (ASLM)" : "Galvo: a mirror on a motor shaft (sheet height / pivot)", xG, 0, 16000); }
-    /* the cylindrical lens: curved in y only, so it focuses the beam to a line on the galvo mirror */
-    { const cyl = new THREE.Mesh(new THREE.CylinderGeometry(7000, 7000, 14000, 32, 1, false, 0, Math.PI), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 }));
-      cyl.rotation.z = Math.PI / 2; cyl.scale.set(1, 1, 0.35); cyl.position.set(xG, 0, zCy); grp.add(cyl); lab("Cylindrical lens", xG + sgn * 16000, 0, zCy); }
-    /* the fibre collimator: barrel, lens, FC/APC connector, the fibre's boot */
-    { const cz = zCo, bl = 24000;
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(6000, 6000, bl, 32), mat("#22272e", { metalness: 0.5, roughness: 0.4 })); bar.rotation.x = Math.PI / 2; bar.position.set(xG, 0, cz); grp.add(bar);
-      const gl = new THREE.Mesh(new THREE.CylinderGeometry(4500, 4500, 600, 32), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 })); gl.rotation.x = Math.PI / 2; gl.position.set(xG, 0, cz + bl / 2 - 600); grp.add(gl);
-      const nut = new THREE.Mesh(new THREE.CylinderGeometry(4200, 4200, 5000, 6), mat("#b8bec7", { metalness: 0.8, roughness: 0.25 })); nut.rotation.x = Math.PI / 2; nut.position.set(xG, 0, cz - bl / 2 - 2500); grp.add(nut);
-      const key = new THREE.Mesh(new THREE.BoxGeometry(1200, 1200, 3000), mat("#5a6270")); key.position.set(xG + 4400, 0, cz - bl / 2 - 2500); grp.add(key);
-      const boot = new THREE.Mesh(new THREE.CylinderGeometry(1600, 3000, 12000, 20), mat("#1f2937")); boot.rotation.x = -Math.PI / 2; boot.position.set(xG, 0, cz - bl / 2 - 11000); grp.add(boot);
-      lab("Fibre collimator: FC/APC connector + lens (f 11 mm)", xG + sgn * 20000, 0, cz);
+      mir.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(h, n, Z)); mir.position.copy(n).multiplyScalar(-300); mg.add(mir);   // the reflecting face on the fold point
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(600, 600, 6000, 12), mat("#8b949e")); sh.rotation.x = Math.PI / 2; sh.position.set(0, 0, -5500); mg.add(sh);
+      const mo = new THREE.Mesh(new THREE.CylinderGeometry(3200, 3200, 13000, 24), mat("#3b4a63")); mo.rotation.x = Math.PI / 2; mo.position.set(xG, 0, -15000); grp.add(mo);
+      const cn = new THREE.Mesh(new THREE.CylinderGeometry(1400, 1400, 2000, 12), mat("#8b949e")); cn.rotation.x = Math.PI / 2; cn.position.set(xG, 0, -22500); grp.add(cn);
+      lab(L.aslm ? "Galvo: a mirror on an upright motor shaft (sheet height) + remote focus (ASLM)" : "Galvo: mirror on an upright motor (sweeps the sheet height)", xG, 0, -30000); }
+    /* the cylindrical lens: plano-convex, curved in x, long in z, across the incoming beam */
+    { const sh = new THREE.Shape(); sh.moveTo(-6000, -1300); sh.lineTo(6000, -1300); sh.lineTo(6000, 0); sh.quadraticCurveTo(0, 2800, -6000, 0); sh.closePath();
+      const gm = new THREE.ExtrudeGeometry(sh, { depth: 14000, bevelEnabled: false, curveSegments: 24 }); gm.translate(0, 0, -7000);
+      const cyl = new THREE.Mesh(gm, mat("#a9d8ff", { transparent: true, opacity: 0.55, metalness: 0.1, roughness: 0.05 })); cyl.position.set(xG, yCy, 0); grp.add(cyl);
+      for (const s2 of [-1, 1]){ const fr = new THREE.Mesh(new THREE.BoxGeometry(1500, 3200, 15000), mat("#2d333b")); fr.position.set(xG + s2 * 6750, yCy, 0); grp.add(fr); }
+      lab("Cylindrical lens (focuses one direction only)", xG + sgn * 16000, yCy, -9000); }
+    /* the fibre collimator, beside the arm: barrel, lens towards the galvo, FC/APC connector, the fibre's boot */
+    { const cy = yCo, bl = 24000;
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(6000, 6000, bl, 32), mat("#22272e", { metalness: 0.5, roughness: 0.4 })); bar.position.set(xG, cy, 0); grp.add(bar);
+      const gl = new THREE.Mesh(new THREE.CylinderGeometry(4500, 4500, 600, 32), mat("#a9d8ff", { transparent: true, opacity: 0.6, metalness: 0.1, roughness: 0.05 })); gl.position.set(xG, cy - bl / 2 + 600, 0); grp.add(gl);
+      const nut = new THREE.Mesh(new THREE.CylinderGeometry(4200, 4200, 5000, 6), mat("#b8bec7", { metalness: 0.8, roughness: 0.25 })); nut.position.set(xG, cy + bl / 2 + 2500, 0); grp.add(nut);
+      const key = new THREE.Mesh(new THREE.BoxGeometry(1200, 3000, 1200), mat("#5a6270")); key.position.set(xG, cy + bl / 2 + 2500, -4400); grp.add(key);
+      const boot = new THREE.Mesh(new THREE.CylinderGeometry(1600, 3000, 12000, 20), mat("#1f2937")); boot.position.set(xG, cy + bl / 2 + 11000, 0); grp.add(boot);
+      lab("Fibre collimator: FC/APC connector + lens (f 11 mm)", xG + sgn * 20000, cy, -9000);
       if (tpmShutter()){ const cone = new THREE.Mesh(new THREE.CylinderGeometry(60, 1000, 11000, 24, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        cone.rotation.x = -Math.PI / 2; cone.position.set(xG, 0, cz + bl / 2 - 600 - 5500); grp.add(cone); lasV.push(cone.material); }
-      fibEnds.push([xG, 0, cz - bl / 2 - 17000, sgn]); }
-    /* the beam's shape along the arm: 1 mm from the collimator; the cylindrical lens (f 23 mm) focuses it in the
-       sheet's height only, to a line on the galvo; the scan lens (f 22 mm) makes that direction parallel and focuses the
-       other; the tube lens (f 28 mm) makes both parallel and wider; the illumination objective focuses the thickness
-       direction into the sheet's waist at the block's middle while the height stays wide (the fan). The path bends at
-       the galvo mirror (mitred there, so no tube end shows) */
-    if (tpmShutter()){ const z0 = zCo + 12000, dG = -z0, along = x => dG + Math.abs(xG) - Math.abs(x), sO = along(sgn * (tip + 19000)), sC = dG + Math.abs(xG);
-      const env = beamEnvelope([[xG, 0, z0], [xG, 0, 0], [sgn * tip, 0, 0]], [{ s: zCy - z0, f: 23000, ax: "a" }, { s: along(xS), f: 22000 }, { s: along(xT), f: 28000 }, { s: sO, f: sC - sO }], [1000, 1000], null, col, { ref: [0, 0, 1], op: 0.4 });
+        cone.position.set(xG, cy - bl / 2 + 600 + 5500, 0); grp.add(cone); lasV.push(cone.material); }
+      fibEnds.push([xG, cy + bl / 2 + 17000, 0, sgn]); }
+    /* the beam: from the collimator along −y, the cylindrical lens (f 23 mm) focuses it in x to a line on the mirror,
+       the mirror turns it along the arm (x stays the line's long side... now the sheet's height), then scan lens, tube
+       lens and the illumination objective as before; mitred on the mirror, so no tube end shows */
+    if (tpmShutter()){ const y0 = yCo - 12000, dG = y0, along = x => dG + Math.abs(xG) - Math.abs(x), sO = along(sgn * (tip + 19000)), sC = dG + Math.abs(xG);
+      const env = beamEnvelope([[xG, y0, 0], [xG, 0, 0], [sgn * tip, 0, 0]], [{ s: y0 - yCy, f: 23000, ax: "a" }, { s: along(xS), f: 22000 }, { s: along(xT), f: 28000 }, { s: sO, f: sC - sO }], [1000, 1000], null, col, { ref: [0, 0, 1], op: 0.4 });
       grp.add(env.mesh); lasV.push(env.mesh.material);
       lab("Back focal plane: a line at 90° to the sheet (the objective swaps them)", sgn * (back + 4000), 0, -9000); }
   }
@@ -18437,8 +18439,14 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   const zB = 60000, xA = xL + 72000, yS = -12000, xSh = xA + 20000, xCp = xA + 34000, yCp = yS * 1.7, open = tpmShutter();
   box(14000, 12000, 12000, "#4a5568", xA, 0, zB); lab("AOTF: picks the line", xA, 0, zB - 16000);
   box(14000, 14000, 14000, "#0d0d0d", xA + 34000, 0, zB); lab("Beam dump (zeroth order)", xA + 34000, 0, zB + 16000);
-  box(3000, 16000, 16000, "#c9a227", xSh, yS + (open ? 15000 : 0), zB); lab(open ? "Shutter (open)" : "Shutter (closed: its blade blocks the beam)", xSh, yS - 16000, zB - 8000);
-  box(10000, 8000, 8000, "#8b949e", xCp, yCp, zB); lab("Fibre coupler" + (L.dual ? " + 1×2 fibre switch" : ""), xCp, yCp - 12000, zB + 8000);
+  /* (2026-12-13, Søren: "Is it normally in front of the beam dump? and why does the laser beam go through it?"): it sits
+     on the first order only, away from the zeroth order's path to the dump; the beam goes through its open aperture,
+     or stops on the blade */
+  { const hs = new THREE.Mesh(new THREE.RingGeometry(2500, 8000, 32), mat("#22272e", { side: THREE.DoubleSide })); hs.rotation.y = Math.PI / 2; hs.position.set(xSh, yS, zB); grp.add(hs);
+    const rm = new THREE.Mesh(new THREE.TorusGeometry(8000, 700, 8, 32), mat("#30363d")); rm.rotation.y = Math.PI / 2; rm.position.set(xSh, yS, zB); grp.add(rm);
+    const bl = new THREE.Mesh(new THREE.CylinderGeometry(3200, 3200, 600, 24), mat("#c9a227", { metalness: 0.6 })); bl.rotation.z = Math.PI / 2; bl.position.set(xSh + 900, yS - (open ? 6500 : 0), zB); grp.add(bl); }
+  lab(open ? "Shutter (open: the beam passes its aperture)" : "Shutter (closed: its blade blocks the beam)", xSh - 4000, yS - 24000, zB + 16000);
+  box(10000, 8000, 8000, "#8b949e", xCp, yCp, zB); lab("Fibre coupler" + (L.dual ? " + 1×2 fibre switch" : ""), xCp + 6000, yCp - 8000, zB + 14000);
   if (TPM.laserOn){
     const x0 = xA + 7000, at = x => [x, yCp * (x - x0) / (xCp - 5000 - x0), zB];          // the first order's line, AOTF → coupler (through the shutter)
     beam([[xL + 60000, 0, zB], [xA - 7000, 0, zB]], col, 500, lasB);
@@ -18447,8 +18455,8 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   }
   { const V = (x, y, z) => new THREE.Vector3(x, y, z), st = V(xCp + 5000, yCp, zB);
     fibEnds.forEach(([fx, fy, fz, sgn]) => {             // into the collimator's boot, from above
-      const pts = sgn < 0 ? [st, V(xCp + 14000, yCp, zB - 12000), V(fx - 30000, -20000, fz - 30000), V(fx, 0, fz - 22000), V(fx, 0, fz)]
-                          : [st, V(xCp + 18000, yCp - 20000, zB + 14000), V(0, -70000, zB + 26000), V(fx + 30000, -30000, fz - 30000), V(fx, 0, fz - 22000), V(fx, 0, fz)];
+      const pts = sgn < 0 ? [st, V(xCp + 14000, yCp, zB - 12000), V(fx - 20000, fy + 40000, 30000), V(fx, fy + 22000, 0), V(fx, fy, 0)]          // into the boot, along the collimator's axis (y)
+                          : [st, V(xCp + 18000, yCp + 30000, zB + 14000), V(0, fy + 60000, zB + 26000), V(fx + 20000, fy + 40000, 30000), V(fx, fy + 22000, 0), V(fx, fy, 0)];
       const m = rigCable(grp, pts, 1400, 0xf2c14e);
       if (TPM.laserOn && open){ m.material.emissive = new THREE.Color(col); m.material.emissiveIntensity = 0.35; } });
     lab("Single-mode fibre" + (L.dual ? "s" : "") + ": the light travels inside", xCp + 30000, yCp - 30000, zB - 10000); }
@@ -18476,7 +18484,7 @@ function lsRigParts(grp, Bk, By, Bz, BX){
        combiner (lines, powers, AOTF, shutter), the filter wheel and the stage's controller take commands over USB */
     { const V = (x, y, z) => new THREE.Vector3(x, y, z), aZ = TPM.depth - BX.sz / 2, b = PC.back, bi = PC.backIn;
       const run = (p0, k, c) => rigCable(grp, [p0, V(p0.x, p0.y, p0.z - 40000), V((p0.x + bi.x) / 2, bi.y + 30000 + k * 6000, Math.min(p0.z, bi.z) - 60000), V(bi.x, bi.y + k * 3000, bi.z), V(b.x, b.y + k * 3000, b.z)], 1300, c || 0x2b2b2b);
-      for (const sgn of L.dual ? [-1, 1] : [-1]) run(V(sgn * (back + 102000) - sgn * 13000 / Math.SQRT2 * 1.6, 0, aZ - 13000 / Math.SQRT2 * 1.6), sgn, 0x2b2b2b);
+      for (const sgn of L.dual ? [-1, 1] : [-1]) run(V(sgn * (back + 102000), 0, aZ - 23500), sgn, 0x2b2b2b);   // into the upright motor's top connector
       run(V(-(back + 230000) - 60000, 0, aZ + 60000 - 25000), -2, 0x2b2b2b);
       run(V(28000, 43000, zF), 2, 0x2b2b2b);
       const sz = (BX.sz / 2 + 2000) + 12000; box(16000, 10000, 12000, "#30363d", 40000, 30000, sz); lab("Stage controller", 40000, 30000, sz + 12000);
