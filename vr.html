@@ -14045,12 +14045,31 @@ function rigScreenDraw(S){
   ["#ff5f56", "#ffbd2e", "#27c93f"].forEach((c, i) => { g.fillStyle = c; g.beginPath(); g.arc(W - 14 - i * 14, 11, 4, 0, 7); g.fill(); });
   let src = null; try { src = S.src && S.src(); } catch (e){}
   if (src && src.width){ const s = Math.min((W - 120) / src.width, (H - 32) / src.height), w = src.width * s, h = src.height * s; g.imageSmoothingEnabled = false; g.drawImage(src, 6, 27, w, h); g.imageSmoothingEnabled = true;
+    let f = null; try { f = S.line && S.line(); } catch (e){} if (f != null && f > 0 && f < 1){ g.fillStyle = "rgba(255,255,255,0.85)"; g.fillRect(6, 27 + f * h - 1, w, 2); }
     g.fillStyle = "#8b949e"; g.font = "11px system-ui, sans-serif"; ["Live", "Exposure", "Gain", "ROI", "Save"].forEach((t, i) => { g.fillStyle = "#21262d"; g.fillRect(W - 106, 30 + i * 30, 100, 24); g.fillStyle = "#c9d1d9"; g.fillText(t, W - 98, 46 + i * 30); }); }
   else { g.fillStyle = "#484f58"; g.font = "14px system-ui, sans-serif"; g.fillText("No picture yet", W / 2 - 50, H / 2); }
   S.tex.needsUpdate = true;
 }
+/* ── A DESK PC FOR EVERY RIG (2026-12-13, Søren: "the PMTs and detectors and other relevant equipment should also be
+   connected to a computer in the other setups. Make it as nice with the screen and the capture showing on the screen") ──
+   The rig kit's PC built in a group of its own -- any scale, y up or (the light sheet's frame) -z up -- with its ports
+   given back in the parent's units, so cables can run from the detectors to its back. */
+function rigPCAt(parent, pos, S, up, src, title, A, line){
+  const sub = new THREE.Group(); sub.position.copy(pos); sub.scale.setScalar(S); if (up === "-z") sub.rotation.x = -Math.PI / 2; parent.add(sub);
+  const P = rigKit(sub, 1000).pc(0, 0, 0, src, title, A);
+  if (A && A.pcScr) A.pcScr.line = line || null;
+  sub.updateMatrix();
+  const map = p => new THREE.Vector3(p[0] * 1000, p[1] * 1000, p[2] * 1000).applyMatrix4(sub.matrix);
+  return { sub, back: map(P.back), backIn: map(P.backIn), top: map(P.top), at: (x, y, z) => map([x, y, z]) };
+}
+function rigCable(parent, pts, r, c){
+  const cv = new THREE.CatmullRomCurve3(pts, false, "centripetal");
+  const m = new THREE.Mesh(new THREE.TubeGeometry(cv, Math.max(24, pts.length * 16), r, 8), new THREE.MeshStandardMaterial({ color: c || 0x161b22, roughness: 0.5, metalness: 0.1 }));
+  parent.add(m); return m;
+}
 function rigScreenTick(A, dt){
   const S = A && A.pcScr; if (!S) return;
+  if (dt == null){ const n = performance.now(); dt = S.last ? (n - S.last) / 1000 : 0; S.last = n; }
   S.t += dt; if (S.t < 0.25) return; S.t = 0; rigScreenDraw(S);
 }
 /* AUTO RANGE AFTER "BEST" (2026-12-12, Søren: "When pressing Best … the detectors also had the auto range, so that the
@@ -15251,7 +15270,10 @@ function mpmRigBuild(){
   [[-165, -115], [165, -115], [-165, 115], [165, 115]].forEach(([x, z]) => box(8, 300, 8, 0x6e7681, x, -30, z));   // the posts
   box(200, 90, 150, 0xdfe5ec, -50, 45, 0, "Fibre laser 920 nm (Coherent Axon)");
   box(60, 40, 50, 0x4a5568, 110, 20, 0, "Launch: 3-axis stage + lens");
-  box(130, 120, 140, 0x1f2937, -60, -100, 0); lab("PC · ScanImage · DAQ (MBF Bioscience)", R0.x / mm - 60, R0.y / mm - 175, R0.z / mm + 120, 18000);
+  box(130, 120, 140, 0x1f2937, -60, -100, 0); lab("DAQ: digitises the SiPMs, drives MEMS + ETL", R0.x / mm - 60, R0.y / mm - 175, R0.z / mm + 120, 18000);
+  { const PC = rigPCAt(grp, at(300, -168, 40), 2, "y", () => TPM.cur && TPM.cur.cv, "MINI2P · ScanImage", A, () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.scanP : null);
+    rigCable(grp, [at(-60, -100, -72), at(-60, -150, -100), at(150, -175, -60), PC.backIn, PC.back], 0.9 * mm, 0x161b22);
+    lab("PC · ScanImage (MBF Bioscience)", PC.top.x / mm, PC.top.y / mm + 40, PC.top.z / mm, 18000); }
   box(60, 25, 50, 0x8b5cf6, 70, -147, 40, "MEMS amp (PicoAmp)");
   box(55, 20, 40, 0x0ea5e9, 140, -150, 40, "ETL controller (NI USB-8451)");
   /* the laser's output into the launch: a short free-space beam */
@@ -16478,6 +16500,19 @@ function tpmRigBuild(){
   };
   pmtTube(new THREE.Vector3(xS, yD + 34000, 0), new THREE.Vector3(0, 1, 0), "#3dff6a", TPM.pmt[0], true); lab("Green PMT", xS, yD + 128000, 0);
   pmtTube(new THREE.Vector3(xS + 34000, yD, 0), new THREE.Vector3(1, 0, 0), "#ff4f6a", TPM.pmt[1], false); lab("Red PMT", xS + 75000, yD + 34000, 0);
+  /* THE PC (2026-12-13): each PMT's anode current → a current preamplifier on its socket → the digitizer in the PC
+     (ScanImage + vDAQ), which also sends the scanners their waveforms; its monitor shows the picture as it is written */
+  { const PC = rigPCAt(grp, new THREE.Vector3(260000, -70000, -380000), 2, "y", () => TPM.cur && TPM.cur.cv, (M.nph === 3 ? "3P" : M.nph === 2 ? "2P" : "1P") + " · ScanImage", TPM.rigAnim,
+      () => (TPM.live || TPM.stack.run) && !TPM.park ? TPM.scanP : null);
+    const pre = (x, y, z, w, h, d) => { box(w, h, d, "#30363d", x, y, z); box(3000, 3000, 1500, "#3fb950", x, y + h / 2 - 3000, z + d / 2 + 600, { emissive: "#3fb950", emissiveIntensity: 0.8 }); };
+    const gE = [xS, yD + 34000 + 89000 + 9000, 0], rE = [xS + 34000 + 89000 + 9000, yD, 0];
+    pre(gE[0], gE[1], 0, 20000, 18000, 24000); pre(rE[0], rE[1], 0, 18000, 20000, 24000);
+    lab("Current preamplifiers", rE[0] + 30000, yD + 26000, 0);
+    const V3 = (x, y, z) => new THREE.Vector3(x, y, z), b = PC.back, bi = PC.backIn;
+    rigCable(grp, [V3(gE[0], gE[1] + 9000, 0), V3(gE[0] + 60000, gE[1] + 40000, 30000), V3(bi.x - 40000, b.y + 30000, b.z + 4000), V3(bi.x, b.y, b.z + 4000), V3(b.x, b.y, b.z + 4000)], 1800, 0x161b22);
+    rigCable(grp, [V3(rE[0] + 9000, rE[1], 0), V3(rE[0] + 50000, rE[1] - 20000, 40000), V3(bi.x - 30000, b.y, b.z - 4000), V3(bi.x, b.y, b.z - 4000), V3(b.x, b.y, b.z - 4000)], 1800, 0x161b22);
+    rigCable(grp, [V3(0, yM + 14000, zL - 14000), V3(60000, yM + 60000, -40000), V3(bi.x - 60000, b.y + 60000, b.z - 20000), V3(bi.x, b.y + 12000, b.z - 12000), V3(b.x, b.y + 12000, b.z - 12000)], 1500, 0x2b2b2b);
+    lab("PC: ScanImage · digitizer (vDAQ) · scanner waveforms", PC.top.x, PC.top.y + 30000, PC.top.z); }
   /* the light */
   /* infrared is invisible: drawn in the mode's magenta, not red, so it is not mistaken for the red fluorescence */
   const ex = M.col;
@@ -16564,8 +16599,8 @@ function tpmRigBuild(){
 /* the mirrors swing and the electrons run (2026-12-03), every drawn frame while the rig is shown */
 function tpmRigAnim(dt){
   const A = TPM.rigAnim; if (!A || !TPM.rigMesh || !TPM.rigMesh.visible) return;
-  if (A.mini) return mpmRigAnim(dt, A);
   rigScreenTick(A, dt);
+  if (A.mini) return mpmRigAnim(dt, A);
   if (A.oct) return octRigAnim(dt, A);
   if (A.epi) return epiRigAnim(dt, A);
   if (A.lsp || A.ios) return;
@@ -18384,6 +18419,9 @@ function lsRigParts(grp, Bk, By, Bz, BX){
     f.rotation.x = Math.PI / 2; f.position.set(Math.cos(a) * 28000, Math.sin(a) * 28000, 0); wheel.add(f); });
   lab("Emission filter wheel (25 mm filters)", 80000, 0, zF);
   box(60000, 60000, 70000, "#1b1f24", 0, 0, zC - 25000); lab("sCMOS camera (2048 × 2048)", 0, 0, zC - 70000);
+  { const PC = rigPCAt(grp, new THREE.Vector3(300000, 40000, zC + 10000), 2, "-z", () => TPM.cur && TPM.cur.cv, "Light sheet · camera", grp.userData, null);
+    rigCable(grp, [new THREE.Vector3(30000, 0, zC - 40000), new THREE.Vector3(120000, 20000, zC - 80000), PC.backIn, PC.back], 2500, 0x161b22);
+    lab("PC: the camera's frames (CoaXPress) → the volume", PC.top.x, PC.top.y, PC.top.z - 20000); }
   const emB = [], camB = [];
   /* THE FLUORESCENCE AS A BUNDLE, NOT A RAY (2026-11-19, Søren: "If it can acquire light from the whole sample at once,
      shouldn't the emitted light be the size of the sample?"): every point of the lit plane in the camera's field sends
@@ -18419,6 +18457,7 @@ function lsRigParts(grp, Bk, By, Bz, BX){
 }
 function lsFrame3d(){
   if (!TPM.lsMesh) return;
+  try { rigScreenTick(TPM.lsMesh.userData, null); } catch (e){}
   const B = tpmBasis(), u = TPM.lsMesh.userData, z = TPM.depth;
   /* the sheet and the detection focus move together through the block (the block is the frame: x = e1, y = e2, z = n) */
   u.sheet.position.z = z - u.BX.sz / 2;
