@@ -5563,6 +5563,7 @@ function mouseFly(){
     const vc = mouseShownCentre();
     const focus0 = vc, focus1 = vc;
     MOUSE.fly = { t: 0, dur: 6, s0, s1, f0: focus0, f1: focus1, anchor: HOME.clone() };
+    if (out && typeof TPM !== "undefined" && TPM.on && TPM.mode !== "ls") try { mouseFlyLeft(MOUSE.fly, vc); } catch (e){}   // not for the light sheet (2026-12-14)
     USER_MOVED = true; MENU.dirty = true;
   };
   go();
@@ -5573,6 +5574,25 @@ function mouseShownCentre(){
   for (const c of CELLS){ const m = c.mesh || c.nucMesh; if (!m || !m.visible) continue; const b = cellBoxOf(c); if (b) box.union(b); }
   if (box.isEmpty() && CELL_BOX) box.copy(CELL_BOX);
   return box.isEmpty() ? new THREE.Vector3(950, 600, 715) : box.getCenter(new THREE.Vector3());
+}
+/* THE MICROSCOPE'S FLY-OUT LOOKS AT THE MOUSE FROM ITS LEFT (2026-12-14, Søren: "the camera zooms out to the butt of the
+   mouse when switching to microscope. It would be nicer if it zooms out towards the left side of the mouse"): the fly
+   only scaled the room about the cells, so the view kept whatever direction it had -- along the body, from behind. The
+   mouse's own axes are read from the model: its long axis is the body, the end nearer the cells (the brain) is the
+   head, "up" is from the body's middle towards the cells across that axis, and left = up × forward. During the fly the
+   desktop camera swings round the cells to look from that side, a little from above. (In the headset the room is not
+   turned: you walk round yourself.) */
+function mouseFlyLeft(F, vc){
+  if (renderer.xr.isPresenting || !MOUSE.parts.mouse) return;
+  const m = MOUSE.parts.mouse; m.updateMatrixWorld(true);
+  const bb = m.geometry.boundingBox || (m.geometry.computeBoundingBox(), m.geometry.boundingBox), sz = bb.getSize(new THREE.Vector3());
+  const ax = sz.x >= sz.y && sz.x >= sz.z ? new THREE.Vector3(1, 0, 0) : sz.y >= sz.z ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+  const cW = m.localToWorld(bb.getCenter(new THREE.Vector3())), hW = content.localToWorld(vc.clone());
+  const fwd = ax.transformDirection(m.matrixWorld); const toHead = hW.clone().sub(cW); if (toHead.dot(fwd) < 0) fwd.negate();
+  const up = toHead.clone().addScaledVector(fwd, -toHead.dot(fwd)); if (up.lengthSq() < 1e-12) return; up.normalize();
+  const left = up.clone().cross(fwd).normalize();
+  F.dir0 = camera.position.clone().sub(controls.target).normalize();
+  F.dir1 = left.multiplyScalar(Math.cos(0.45)).addScaledVector(up, Math.sin(0.45)).normalize();    // ~25° from above
 }
 const _mf = new THREE.Vector3();
 function mouseFrame(dt){
@@ -5586,7 +5606,9 @@ function mouseFrame(dt){
     stage.scale.setScalar(s); stage.updateMatrixWorld(true);
     const w = content.localToWorld(_mf.clone());
     stage.position.add(F.anchor.clone().sub(w)); stage.updateMatrixWorld(true);
-    if (!renderer.xr.isPresenting){ controls.target.copy(F.anchor); }
+    if (!renderer.xr.isPresenting){ controls.target.copy(F.anchor);
+      if (F.dir1){ const dist = camera.position.distanceTo(controls.target), d = F.dir0.clone().lerp(F.dir1, e); if (d.lengthSq() < 1e-6) d.copy(F.dir1);
+        camera.position.copy(controls.target).addScaledVector(d.normalize(), dist); camera.lookAt(controls.target); } }
     if (u >= 1){ MOUSE.fly = null; MENU.dirty = true; const fb = document.getElementById("mouseFly"); if (fb) fbLabel(fb); }
   }
   mousePeel();
@@ -5667,6 +5689,12 @@ function winHole(mat, r, top){
    (2026-11-18, Søren: "there is also a gap between the glass and the dental cement, which is not realistic. usually the
    glass rim is covered by cement so the field of view is smaller"). The fur is opened only as far as the cement. */
 const WIN_OPEN = 1500, WIN_CEM = 3050;
+/* START 50 µm OVER THE LEPTOMENINGES (2026-12-14, Søren: "For several of the techniques, the highest point you can image
+   is below the pial vessels and leptomeninges ... I would like if you can start just above (50 µm) the leptomeninges").
+   Measured within ±0.65 mm of the window's centre, above the glia limitans plane: the traced arachnoid reaches 46 µm, the
+   pial arteries and veins (tops, with their radius) 44-45 µm. So the focus may start at -96 µm; the glass is raised from
+   60 to 100 µm over the glia limitans so that range is fluid, not glass. */
+const LEPTO_TOP = 46, WIN_GAP = 100, TPM_TOP = -(LEPTO_TOP + 50);
 function winAxes(){ const { n } = winGeom(), e1 = new THREE.Vector3(1, 0, 0).projectOnPlane(n).normalize(); return { e1, e2: new THREE.Vector3().crossVectors(n, e1) }; }
 /* the skin's height above the glia limitans at radius r and angle th round the window's axis: the skin nearest the
    brain along the ray (not an ear standing above it), and never more than 3.5 mm up */
@@ -5698,7 +5726,7 @@ function winBuild(){
   const at = h => c.clone().addScaledVector(n, -h);      /* h µm out of the brain along the window's axis */
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(WIN_R, WIN_R, 150, 128, 1),
     new THREE.MeshStandardMaterial({ color: "#d8ecff", transparent: true, opacity: 0.14, roughness: 0.05, metalness: 0.1, depthWrite: false }));
-  glass.position.copy(at(60 + 75)); glass.quaternion.copy(q); glass.renderOrder = 5; grp.add(glass);
+  glass.position.copy(at(WIN_GAP + 75)); glass.quaternion.copy(q); glass.renderOrder = 5; grp.add(glass);
   /* cement: from just over the glass edge up to the skin all the way round (2026-11-18, Søren: "We still have a gap on
      one side of the cranial window, where the skin is missing"): the head slopes, so the skin is higher above the
      window on one side; the cement's outer edge is raised to where a ray along the window's axis meets the fur, angle
@@ -5714,12 +5742,12 @@ function winBuild(){
   for (let a = 0; a < NA; a++) rim.push(Math.max(700, Math.min(3240, skR1[a] + 60)));
   /* the fur's hole stops a little over the cement's rim, angle by angle */
   winUniforms().uWinRim.value = rim.map(h => h + 120);
-  /* top surface: rings from the glass rim (r WIN_OPEN, h 260) to the skin (r R1, h rim) */
+  /* top surface: rings from the glass rim (r WIN_OPEN, h 300) to the skin (r R1, h rim) */
   for (let k = 0; k <= NR; k++){ const u = k / NR, r = WIN_OPEN + (R1 - WIN_OPEN) * u;
-    for (let a = 0; a < NA; a++){ const th = a / NA * Math.PI * 2, h = 260 + (rim[a] - 260) * Math.pow(u, 0.7);
+    for (let a = 0; a < NA; a++){ const th = a / NA * Math.PI * 2, h = 300 + (rim[a] - 300) * Math.pow(u, 0.7);
       const p = c.clone().addScaledVector(e1, Math.cos(th) * r).addScaledVector(e2, Math.sin(th) * r).addScaledVector(n, -h); P.push(p.x, p.y, p.z); } }
   /* the inner lip, down onto the glass */
-  for (let a = 0; a < NA; a++){ const th = a / NA * Math.PI * 2, p = c.clone().addScaledVector(e1, Math.cos(th) * (WIN_OPEN + 10)).addScaledVector(e2, Math.sin(th) * (WIN_OPEN + 10)).addScaledVector(n, -205); P.push(p.x, p.y, p.z); }
+  for (let a = 0; a < NA; a++){ const th = a / NA * Math.PI * 2, p = c.clone().addScaledVector(e1, Math.cos(th) * (WIN_OPEN + 10)).addScaledVector(e2, Math.sin(th) * (WIN_OPEN + 10)).addScaledVector(n, -245); P.push(p.x, p.y, p.z); }
   const ring = k => k * NA;
   for (let k = 0; k < NR; k++) for (let a = 0; a < NA; a++){ const b = (a + 1) % NA, p0 = ring(k) + a, p1 = ring(k) + b, q0 = ring(k + 1) + a, q1 = ring(k + 1) + b; I.push(p0, q0, p1, p1, q0, q1); }
   const lip = ring(NR + 1); for (let a = 0; a < NA; a++){ const b = (a + 1) % NA; I.push(lip + a, ring(0) + a, lip + b, lip + b, ring(0) + a, ring(0) + b); }
@@ -5731,7 +5759,7 @@ function winBuild(){
   /* THINNER, AND UNDER THE SKIN (2026-11-18, Søren: "the dental cement is penetrating the skin at one side, perhaps it
      could be a bit less thick?"): the ring is ~0.7 mm high instead of 0.9, and angle by angle its top is kept 0.1 mm
      under the skin, so where the head slopes away it thins rather than pokes out */
-  const prof = [[WIN_OPEN, 170], [WIN_OPEN - 20, 260], [1650, 450], [1900, 620], [2300, 700], [2650, 660], [2900, 560], [WIN_CEM, 430], [WIN_CEM, 300], [2100, 170], [WIN_OPEN, 170]];
+  const prof = [[WIN_OPEN, 210], [WIN_OPEN - 20, 300], [1650, 450], [1900, 620], [2300, 700], [2650, 660], [2900, 560], [WIN_CEM, 430], [WIN_CEM, 300], [2100, 170], [WIN_OPEN, 210]];
   const NP = prof.length, BP = [], BI = [];
   for (let a = 0; a < NA; a++){ const th = a / NA * Math.PI * 2;
     prof.forEach(([r, h], j) => {
@@ -12837,7 +12865,7 @@ function lspRigBuild(){
      the glass (2026-12-12, Søren: "The laser seems to miss the window a bit and stop in the middle of the air") */
   const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
   const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm;   // the window's centre in the rig's frame, mm
-  const yG = yW + 0.21, Ra = (WIN_OPEN - 60) / mm;             // the glass's top (60 µm gap + 150 µm glass over the glia limitans); the clear radius
+  const yG = yW + (WIN_GAP + 150) / mm, Ra = (WIN_OPEN - 60) / mm;             // the glass's top (WIN_GAP + 150 µm glass over the glia limitans); the clear radius
   const ang = 35 * Math.PI / 180, Lc = new THREE.Vector3(Math.sin(ang), Math.cos(ang), 0).multiplyScalar(90);   // from the window's centre up to the laser, mm
   { const lg = new THREE.Group(); lg.add(new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 30 * mm, 32), mat(LSP.laser === "vhg" ? 0x9a6b2f : 0x6b7280, 1, 0, 0.5)));
     const ex = new THREE.Mesh(new THREE.CylinderGeometry(4 * mm, 6 * mm, 14 * mm, 32), mat(0x4a5060, 1)); ex.position.y = -20 * mm; lg.add(ex);
@@ -13345,7 +13373,7 @@ function iosRigBuild(){
     grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
   const WD = 34, yW = -WD, live = TPM.laserOn && TPM.live, K = rigKit(grp, mm);
   const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
-  const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm, yG = yW + 0.21, Ra = (WIN_OPEN - 60) / mm;
+  const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm, yG = yW + (WIN_GAP + 150) / mm, Ra = (WIN_OPEN - 60) / mm;
   /* macro lens, tube and camera on one axis */
   add(new THREE.Mesh(new THREE.CylinderGeometry(16 * mm, 14 * mm, 50 * mm, 48, 1, true), mat(0x2b2f36, 0.45)), 0, 25, 0);
   add(new THREE.Mesh(new THREE.CylinderGeometry(12 * mm, 12 * mm, 1.5 * mm, 40), mat(0xbfe3ff, 0.45, 0x0b1a24)), 0, 1, 0);
@@ -13661,7 +13689,7 @@ function octSetObj(k){ OCT.obj = k; OCT.fov = OCT_OBJ[k].fov; OCT.geo = null; TP
 /* ── THE VOXELS: which vessel piece fills each, and how much ── */
 function octGeo(){
   const N = STK.net; if (!N) return null;
-  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, nL = OCT.nL, nZ = OCT.nZ, dz = OCT.zMax / nZ, px = F / nL;
+  const B = tpmBasis(), c0 = tpmFocus(TPM_TOP), F = OCT.fov, nL = OCT.nL, nZ = OCT.nZ, dz = OCT.zMax / nZ, px = F / nL;      // the volume starts 50 µm over the meninges
   const key = [N.nc, F, nL, nZ, c0.x.toFixed(0), c0.y.toFixed(0), c0.z.toFixed(0)].join("|");
   if (OCT.geo && OCT.geo.key === key) return OCT.geo;
   const NV = nL * nL * nZ, bf = new Float32Array(NV), pid = new Int32Array(NV).fill(-1), prof = new Float32Array(NV), best = new Float32Array(NV), bestR = new Float32Array(NV);
@@ -13720,8 +13748,8 @@ function octGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Ma
 function octAcquire(){
   const G = octGeo(); if (!G || !STK.Q) return null;
   const { nL, nZ, dz, px, bf } = G, tau = 1 / OCT.aRate, dtB = 0.011, w0 = OCT_OBJ[OCT.obj].w0, qq = 4 * Math.PI * OCT_N / OCT_LAM;
-  const kzD = Math.max(0, Math.min(nZ - 1, Math.floor(OCT.zD / dz))), by = Math.max(0, Math.min(nL - 1, Math.floor(OCT.by * nL)));
-  const k0 = Math.max(0, Math.floor(OCT.z0 / dz)), k1 = Math.min(nZ - 1, Math.ceil(OCT.z1 / dz));
+  const kzD = Math.max(0, Math.min(nZ - 1, Math.floor((OCT.zD - TPM_TOP) / dz))), by = Math.max(0, Math.min(nL - 1, Math.floor(OCT.by * nL)));
+  const k0 = Math.max(0, Math.floor((OCT.z0 - TPM_TOP) / dz)), k1 = Math.min(nZ - 1, Math.ceil((OCT.z1 - TPM_TOP) / dz));
   const P = { struct: new Float32Array(nL * nL), angio: new Float32Array(nL * nL), adep: new Float32Array(nL * nL), dop: new Float32Array(nL * nL), spd: new Float32Array(nL * nL), dif: new Float32Array(nL * nL),
               bS: new Float32Array(nL * nZ), bA: new Float32Array(nL * nZ), bD: new Float32Array(nL * nZ), bV: new Float32Array(nL * nZ), kzD, by, nL, nZ };
   const vv = [0, 0, 0], floor = 1e-4;
@@ -13729,10 +13757,10 @@ function octAcquire(){
     let blood = 0, flowB = 0, mx = 0, mk = 0;
     const col = iy * nL + ix, isB = iy === by;
     for (let iz = 0; iz < nZ; iz++){
-      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = (iz + 0.5) * dz;
+      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = TPM_TOP + (iz + 0.5) * dz, tis = z < -LEPTO_TOP ? 0.05 : z < 0 ? 0.6 : 1;
       octVel(G, v, vv); const vz = vv[0], vt = vv[1], sp = Math.hypot(vz, vt), mov = b * Math.min(1, sp / 20);
       /* the light: down and back through tissue and the blood above */
-      const att = Math.exp(-2 * (0.002 * z + 0.02 * blood)), sc = att * (1 + 2 * b), I = sc * octSpk() + floor * octSpk();       // speckle: the mean of 4 B-scans
+      const att = Math.exp(-2 * (0.002 * Math.max(0, z) + 0.02 * blood)), sc = att * (tis + 2 * b), I = sc * octSpk() + floor * octSpk();       // speckle: the mean of 4 B-scans
       const snr = sc / floor;
       /* angiography: decorrelation over 11 ms by moving cells, the tail under flowing blood, and noise */
       const dec = mov * (1 - Math.exp(-((vt * dtB / w0) ** 2) - ((vz * dtB / OCT_WZ) ** 2))) + (1 - Math.exp(-0.015 * flowB)) * 0.6, nse = 1 / (1 + snr);
@@ -13750,7 +13778,7 @@ function octAcquire(){
   }
   /* the en-face Doppler, from the exact cut: the phase of blood (share f, scattering 3×) mixed with static tissue, averaged
      over 4 pairs of A-scans, wrapped beyond ±π */
-  const C = octCut((kzD + 0.5) * dz); P.cut = C; P.dv = new Float32Array(nL * nL);
+  const C = octCut(TPM_TOP + (kzD + 0.5) * dz); P.cut = C; P.dv = new Float32Array(nL * nL);
   if (C) for (let i = 0; i < nL * nL; i++){
     const f = C.fr[i], wB = 3 * f / (3 * f + (1 - f) + 1e-9), ph = qq * C.vz[i] * tau, sN = 1 / Math.sqrt(4 * (P.snr ? P.snr[i] : 1e3) + 1e-9);
     const re = (1 - wB) + wB * Math.cos(ph) + sN * octGauss(), im = wB * Math.sin(ph) + sN * octGauss(), d = Math.atan2(im, re);
@@ -13914,7 +13942,7 @@ function octBeam(on){
 /* the volume's outline and the B-scan as a picture standing in the tissue */
 function octPlane3d(){
   if (!TPM.grp || !OCT.prod) return;
-  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, Z = OCT.zMax, key = [F, OCT.by, c0.x.toFixed(0), c0.z.toFixed(0)].join("|");
+  const B = tpmBasis(), c0 = tpmFocus(TPM_TOP), F = OCT.fov, Z = OCT.zMax, key = [F, OCT.by, c0.x.toFixed(0), c0.z.toFixed(0)].join("|");
   const P = (u, v, z) => c0.clone().addScaledVector(B.e1, (u - 0.5) * F).addScaledVector(B.e2, (v - 0.5) * F).addScaledVector(B.n, z);
   if (!OCT.g3 || OCT.g3.key !== key){
     if (OCT.g3) { TPM.grp.remove(OCT.g3.grp); OCT.g3.grp.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
@@ -14639,10 +14667,10 @@ function octMonitor(P, g, x, y, s){
     else { const h = s * OCT.zMax / OCT.fov; g.drawImage(VS && VS.rows[VS.sel] ? octVolRowCv(VS.rows[VS.sel]) : OCT.bimg, x, y, s, Math.min(s, h)); }
     g.imageSmoothingEnabled = true;
     if (en){ g.strokeStyle = "rgba(255,216,74,0.8)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, y + OCT.by * s); g.lineTo(x + s, y + OCT.by * s); g.stroke(); g.setLineDash([]); }
-    else { const h = s * OCT.zMax / OCT.fov, zy = y + OCT.zD / OCT.zMax * Math.min(s, h); g.strokeStyle = "rgba(255,216,74,0.7)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, zy); g.lineTo(x + s, zy); g.stroke(); g.setLineDash([]); }
+    else { const h = s * OCT.zMax / OCT.fov, zy = y + (OCT.zD - TPM_TOP) / OCT.zMax * Math.min(s, h); g.strokeStyle = "rgba(255,216,74,0.7)"; g.setLineDash([6, 5]); g.beginPath(); g.moveTo(x, zy); g.lineTo(x + s, zy); g.stroke(); g.setLineDash([]); }
     if (TPM.tab === "dop" && en && OCT.flows) OCT.flows.forEach((f, i) => { g.strokeStyle = /^(pa|part|act)/.test(f.cls) ? "#ff7070" : "#70a0ff"; g.lineWidth = 2; g.beginPath(); g.arc(x + f.x * s, y + f.y * s, 14, 0, 7); g.stroke(); tpmTxt(g, String(i + 1), x + f.x * s + 15, y + f.y * s - 8, 20, "#fff"); });
-    if (TPM.tab === "flux" && !en && OCT.caps){ const h = Math.min(s, s * OCT.zMax / OCT.fov); OCT.caps.forEach((c, i) => { g.strokeStyle = i === OCT.cap ? "#ffd84a" : "rgba(127,255,170,0.8)"; g.lineWidth = i === OCT.cap ? 3 : 1.5; g.beginPath(); g.arc(x + c.x * s, y + c.z / OCT.zMax * h, i === OCT.cap ? 9 : 5, 0, 7); g.stroke(); }); }
-    if (TPM.tab === "dls" && OCT.pick){ const h = Math.min(s, s * OCT.zMax / OCT.fov); g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(x + OCT.pick.u * s, en ? y + OCT.by * s : y + OCT.pick.z / OCT.zMax * h, 8, 0, 7); g.stroke(); }
+    if (TPM.tab === "flux" && !en && OCT.caps){ const h = Math.min(s, s * OCT.zMax / OCT.fov); OCT.caps.forEach((c, i) => { g.strokeStyle = i === OCT.cap ? "#ffd84a" : "rgba(127,255,170,0.8)"; g.lineWidth = i === OCT.cap ? 3 : 1.5; g.beginPath(); g.arc(x + c.x * s, y + (c.z - TPM_TOP) / OCT.zMax * h, i === OCT.cap ? 9 : 5, 0, 7); g.stroke(); }); }
+    if (TPM.tab === "dls" && OCT.pick){ const h = Math.min(s, s * OCT.zMax / OCT.fov); g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(x + OCT.pick.u * s, en ? y + OCT.by * s : y + (OCT.pick.z - TPM_TOP) / OCT.zMax * h, 8, 0, 7); g.stroke(); }
   } else tpmLines(g, OCT.msg || (TPM.laserOn ? "Press ▶ Live: the OCT scans a volume of the cortex under the window." : "The light is off."), x + 30, y + s / 2 - 20, s - 60, 26, "#aaa", 4);
   const vn = { struct: "Structure (OCT signal, log)", angio: "Angiogram: decorrelation, max over " + OCT.z0 + "–" + OCT.z1 + " µm", adep: "Angiogram, colour = depth " + OCT.z0 + "–" + OCT.z1 + " µm", dop: "Doppler phase: red into the brain, blue out", spd: "DLS-OCT: speed", dif: "DLS-OCT: diffusion" }[OCT.view];
   tpmTxt(g, (en ? "En face at " + OCT.zD + " µm · " : "B-scan (x, depth) · ") + vn, x + 14, y + 34, 22, "#fff", s - 150);
@@ -14659,7 +14687,7 @@ function octMonitor(P, g, x, y, s){
     const p = TPM.ptr; if (!p) return; const u = (p.x - x) / s, v = (p.y - y) / s; if (u < 0 || u > 1 || v < 0 || v > 1) return;
     if (u > 1 - 140 / s && v < 72 / s) return;                                     // the − / + buttons, not the picture
     if (en){ if (TPM.tab === "dls") OCT.pick = { u, z: OCT.zD, yv: v }; OCT.by = Math.max(0.005, Math.min(0.995, v)); octAcquire(); octPaint(); octPlane3d(); return; }
-    const h = Math.min(s, s * OCT.zMax / OCT.fov), z = v * s / h * OCT.zMax; if (z > OCT.zMax) return;
+    const h = Math.min(s, s * OCT.zMax / OCT.fov), z = TPM_TOP + v * s / h * OCT.zMax; if (z > TPM_TOP + OCT.zMax) return;
     if (TPM.tab === "flux" && OCT.caps && OCT.caps.length){ let bi = 0, bd = 1e9; OCT.caps.forEach((c, i) => { const d = Math.hypot((c.x - u) * OCT.fov, c.z - z); if (d < bd){ bd = d; bi = i; } }); OCT.cap = bi; OCT.flux = null; return; }
     if (TPM.tab === "dls"){ OCT.pick = { u, z }; return; }
     OCT.zD = Math.round(z / 10) * 10; octAcquire(); octPaint(); } });
@@ -14690,14 +14718,14 @@ function octTabRig(P, g, X, Y, W){
 function octVolRow(iy){
   const G = octGeo(); if (!G || !STK.Q) return null;
   const { nL, nZ, dz, bf } = G, tau = 1 / OCT.aRate, dtB = 0.011, w0 = OCT_OBJ[OCT.obj].w0, qq = 4 * Math.PI * OCT_N / OCT_LAM, floor = 1e-4;
-  const k0 = Math.max(0, Math.floor(OCT.z0 / dz)), k1 = Math.min(nZ - 1, Math.ceil(OCT.z1 / dz)), kzD = Math.max(0, Math.min(nZ - 1, Math.floor(OCT.zD / dz)));
+  const k0 = Math.max(0, Math.floor((OCT.z0 - TPM_TOP) / dz)), k1 = Math.min(nZ - 1, Math.ceil((OCT.z1 - TPM_TOP) / dz)), kzD = Math.max(0, Math.min(nZ - 1, Math.floor((OCT.zD - TPM_TOP) / dz)));
   const S = new Float32Array(nL * nZ), A = new Float32Array(nL * nZ), D = new Float32Array(nL * nZ), mip = new Float32Array(nL), dep = new Float32Array(nL), sD = new Float32Array(nL), pD = new Float32Array(nL), vv = [0, 0, 0];
   for (let ix = 0; ix < nL; ix++){
     let blood = 0, flowB = 0, mx = 0, mk = 0;
     for (let iz = 0; iz < nZ; iz++){
-      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = (iz + 0.5) * dz;
+      const v = (iz * nL + iy) * nL + ix, b = bf[v], z = TPM_TOP + (iz + 0.5) * dz, tis = z < -LEPTO_TOP ? 0.05 : z < 0 ? 0.6 : 1;
       octVel(G, v, vv); const vz = vv[0], vt = vv[1], sp = Math.hypot(vz, vt), mov = b * Math.min(1, sp / 20);
-      const att = Math.exp(-2 * (0.002 * z + 0.02 * blood)), sc = att * (1 + 2 * b), I = sc * octSpk() + floor * octSpk(), snr = sc / floor;
+      const att = Math.exp(-2 * (0.002 * Math.max(0, z) + 0.02 * blood)), sc = att * (tis + 2 * b), I = sc * octSpk() + floor * octSpk(), snr = sc / floor;
       const dec = mov * (1 - Math.exp(-((vt * dtB / w0) ** 2) - ((vz * dtB / OCT_WZ) ** 2))) + (1 - Math.exp(-0.015 * flowB)) * 0.6, nse = 1 / (1 + snr);
       const Dc = Math.min(1, dec + nse * (0.5 + 0.5 * Math.random()));
       const wB = 2 * b / (2 * b + (1 - b) + 1e-9), ph = qq * vz * tau, sN = 1 / Math.sqrt(4 * snr + 1e-9);
@@ -14731,7 +14759,7 @@ function octVolRowCv(r){ const k = octVsKind(); if (!r.cv || r.cvK !== k){ r.cv 
 function octVolStep(sdt){
   const V = OCT.vs, rate = OCT.aRate / (V.n * 2);                // B-scans per second (each twice)
   V.acc += sdt * rate * V.slow;
-  const B = tpmBasis(), c0 = tpmFocus(0), F = OCT.fov, Z = OCT.zMax, t0 = performance.now(); let made = 0;
+  const B = tpmBasis(), c0 = tpmFocus(TPM_TOP), F = OCT.fov, Z = OCT.zMax, t0 = performance.now(); let made = 0;
   while (V.acc >= 1 && V.j < V.n && performance.now() - t0 < 25){
     V.acc -= 1; const j = V.j, r = octVolRow(j); if (!r) break;
     V.rows[j] = r; V.sel = j;
@@ -14758,7 +14786,7 @@ function octMoveField(a, b){ TPM.cx += a * OCT.fov / 4; TPM.cy += b * OCT.fov / 
 function octTabScan(P, g, X, Y, W){
   let y = tpmLines(g, "A-scan: one line into the depth from one spectrum. B-scan: A-scans side by side along x -- an x × depth picture. Volume: B-scans stepped along y. (Two-photon builds a volume from x-y frames stepped in z; OCT from x-z B-scans stepped in y.)", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
   tpmSlider(P, g, X, y + 10, 500, "A-scan rate " + (OCT.aRate / 1000).toFixed(0) + " kHz", OCT.aRate, 10000, 200000, v => { OCT.aRate = Math.round(v / 1000) * 1000; }, { log: true, key: "oar", mark: 47000 });
-  tpmSlider(P, g, X + 540, y + 10, 500, "En-face depth " + OCT.zD + " µm", OCT.zD, 0, 990, v => { OCT.zD = Math.round(v / 10) * 10; }, { step: 10, key: "ozd" });
+  tpmSlider(P, g, X + 540, y + 10, 500, "En-face depth " + OCT.zD + " µm", OCT.zD, TPM_TOP, TPM_TOP + 990, v => { OCT.zD = Math.round(v / 10) * 10; }, { step: 10, key: "ozd" });
   y += 92;
   /* the stage */
   tpmTxt(g, "Move the field", X, y + 36, 24, "#fff");
@@ -14781,8 +14809,8 @@ function octTabScan(P, g, X, Y, W){
 }
 function octTabAngio(P, g, X, Y, W){
   let y = tpmLines(g, "Angiography: every place is scanned twice, 11 ms apart. Static tissue gives the same signal twice; where red cells move, the speckle has changed (decorrelated). The maximum decorrelation over a depth range is the vessel map -- capillaries included, no dye (Srinivasan et al. 2010).", X, Y + 10, W, 22, "#f6ecff", 4) + 8;
-  tpmSlider(P, g, X, y + 10, 500, "From " + OCT.z0 + " µm", OCT.z0, 0, 900, v => { OCT.z0 = Math.min(OCT.z1 - 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz0" });
-  tpmSlider(P, g, X + 540, y + 10, 500, "to " + OCT.z1 + " µm", OCT.z1, 50, 1000, v => { OCT.z1 = Math.max(OCT.z0 + 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz1" });
+  tpmSlider(P, g, X, y + 10, 500, "From " + OCT.z0 + " µm", OCT.z0, TPM_TOP, TPM_TOP + 900, v => { OCT.z0 = Math.min(OCT.z1 - 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz0" });
+  tpmSlider(P, g, X + 540, y + 10, 500, "to " + OCT.z1 + " µm", OCT.z1, TPM_TOP + 50, TPM_TOP + 1000, v => { OCT.z1 = Math.max(OCT.z0 + 50, Math.round(v / 10) * 10); }, { step: 10, key: "oz1" });
   y += 90;
   [["angio", "Grey"], ["adep", "Colour = depth"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 260, y, 250, 54, l, () => { OCT.view = k; octPaint(); }, { on: OCT.view === k, key: "oa" + k, size: 21 }));
   y += 70;
@@ -15476,15 +15504,16 @@ function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
-   glia limitans and the window's glass, which sits 60 µm above it here. Depths there are negative (µm above). */
+   glia limitans and the window's glass, which sits WIN_GAP (100 µm) above it here. Depths there are negative (µm above);
+   the top is TPM_TOP, 50 µm over the leptomeninges. */
 /* THE SHUTTER (2026-11-19, Søren: "When you are not live, the laser should not light in the tissue, it should be shut
    off. I guess instead of Laser on, it should be Shutter off"): on a real rig the laser runs all day and a shutter
    (with the Pockels cell / AOTF) lets light onto the tissue only while something is being acquired. So the light
    reaches the brain or the block only during ▶ Live, a z-stack or a parked beam; otherwise the shutter is closed and
    the beam ends in the dump. "Laser ON/off" is the laser itself (and its key, which stays on all session). */
 function tpmShutter(){ return !!(TPM.laserOn && (TPM.rig || TPM.epi) && (TPM.live || TPM.stack.run || TPM.park)); }
-function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(-55, MPM.base - MPM.etl); return TPM.mode === "ls" ? 0 : -55; }
-function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); if (TPM.inst === "mini") return MPM.base + MPM.etl; return Math.max(0, TPM.obj.wd * 1000 - 260); }              // the objective's tip must stay over the glass (150 µm + 60 µm + water)
+function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(TPM_TOP, MPM.base - MPM.etl); return TPM.mode === "ls" ? 0 : TPM_TOP; }
+function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); if (TPM.inst === "mini") return MPM.base + MPM.etl; return Math.max(0, TPM.obj.wd * 1000 - WIN_GAP - 200); }              // the objective's tip must stay over the glass (150 µm + WIN_GAP + water)
 function tpmPsf(z){
   const M = tpmM(), NA = tpmNA(), n = 1.33, ab = TPM.ao || TPM.sample === "beads" ? 1 : 1 + Math.max(0, z) / 700;
   if (TPM.mode === "ls") return { xy: 0.61 * M.lamEm / Math.max(0.05, TPM.obj.na) / TPM.ls.E, z: lsW(0) / TPM.ls.E };
@@ -15523,9 +15552,9 @@ function tpmPower(z){
 }
 function tpmObjP(z){ return tpmPower(z) * tpmOpt().TL; }                          // what the dichroic lets through to the objective
 function tpmFocal(z){ return tpmObjP(z) * Math.exp(-Math.max(0, z) / tpmM().ls); }
-function tpmLayer(z){ return z < 0 ? "meninges" : z < 100 ? "L1" : z < 300 ? "L2/3" : z < 420 ? "L4" : z < 620 ? "L5" : z < 900 ? "L6" : "white matter"; }
+function tpmLayer(z){ return z < -LEPTO_TOP ? "fluid over the meninges" : z < 0 ? "meninges" : z < 100 ? "L1" : z < 300 ? "L2/3" : z < 420 ? "L4" : z < 620 ? "L5" : z < 900 ? "L6" : "white matter"; }
 /* the cone of light reaching the glass: wider than the window's opening = light lost (vignetting) */
-function tpmVignette(z){ const r = (Math.max(0, z) + 60) * Math.tan(tpmTheta()) + tpmFov() / 2; return r > WIN_OPEN ? Math.pow(WIN_OPEN / r, 2) : 1; }
+function tpmVignette(z){ const r = (Math.max(0, z) + WIN_GAP) * Math.tan(tpmTheta()) + tpmFov() / 2; return r > WIN_OPEN ? Math.pow(WIN_OPEN / r, 2) : 1; }
 
 function tpmBasis(){ const { c, n } = winGeom(), { e1, e2 } = winAxes(); return { c, n, e1, e2 }; }
 /* the field's centre on the glia limitans: over the loaded cells (or the window's centre), moved by the stage */
@@ -16302,7 +16331,7 @@ function tpmObjective(){
   /* the water: between the front lens and the glass, never wider than the lens nor than the cement's well (its opening
      at the glass, its rim higher up) -- 2026-11-19, Søren: "The water under the objective should not be wider than the
      rim of the lens or the rim of the dental cement." Dry objectives have none. */
-  const gap = WDu - TPM.depth - 210;
+  const gap = WDu - TPM.depth - WIN_GAP - 150;
   if (o.imm === "water" && gap > 0 && TPM.mode !== "ls"){ const w = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(rFront - 150, WIN_CEM - 650), Math.min(rFront - 150, WIN_OPEN), gap, 48, 1, false), new THREE.MeshStandardMaterial({ color: "#9fd3ff", transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.05 }));
     w.position.y = -gap / 2; grp.add(w); }
   return grp;
@@ -17314,7 +17343,7 @@ function tpmTabObj(P, g, X, Y, W){
   g.fillStyle = "rgba(210,215,225,0.85)"; g.beginPath(); g.moveTo(ox - rFront * sc, tipY); g.lineTo(ox - rBody * sc, tipY - noseLen * sc); g.lineTo(ox - rBody * sc, Math.max(Y + 545, tipY - (Lp - WDu - 7000) * sc)); g.lineTo(ox + rBody * sc, Math.max(Y + 545, tipY - (Lp - WDu - 7000) * sc)); g.lineTo(ox + rBody * sc, tipY - noseLen * sc); g.lineTo(ox + rFront * sc, tipY); g.closePath(); g.fill();
   g.fillStyle = TPM_MAGCOL(o.mag); g.fillRect(ox - rBody * sc, tipY - (noseLen + 4300) * sc, 2 * rBody * sc, 2600 * sc);
   g.fillStyle = "rgba(255,60,60,0.35)"; g.beginPath(); g.moveTo(ox - (rFront - 700) * sc, tipY); g.lineTo(ox, oy); g.lineTo(ox + (rFront - 700) * sc, tipY); g.fill();
-  g.fillStyle = "rgba(160,210,255,0.35)"; g.fillRect(ox - 260, oy - 210 * sc, 520, 150 * sc + 2);
+  g.fillStyle = "rgba(160,210,255,0.35)"; g.fillRect(ox - 260, oy - (WIN_GAP + 150) * sc, 520, 150 * sc + 2);
   g.strokeStyle = "#ffd6e0"; g.beginPath(); g.moveTo(ox - 150, oy - TPM.depth * sc); g.lineTo(ox + 150, oy - TPM.depth * sc); g.stroke();
   tpmTxt(g, "WD " + o.wd.toFixed(1) + " mm", ox + rFront * sc + 14, (tipY + oy) / 2, 24, "#fff");
   tpmTxt(g, "to scale (" + (Lp / 1000).toFixed(0) + " mm tall)", ox - 330, Y + 540, 22, "#e9d5ff");
@@ -22186,9 +22215,27 @@ function tlHit(e){
   const lane = Math.floor((y - 20) / 28); if (lane < 0 || lane > 4) return null;
   const L = TL.keys[TL_LANES[lane][0]];
   /* A caption is a bar: anywhere on it picks it. */
-  if (TL_LANES[lane][0] === "cap" || TL_LANES[lane][0] === "fx"){ for (let i = L.length - 1; i >= 0; i--){ const k = L[i]; if (x >= tlX(k.t, r.width) - 8 && x <= tlX(Math.min(TL.dur, k.t + (k.dur || 0)), r.width) + 8) return k; } return null; }
+  /* Effects: a dot (clock, synapses, electrodes) near the pointer first; then of the bars under it, the one in the
+     half-height row the pointer is in when bars overlap (drawn so in tlDraw) */
+  if (TL_LANES[lane][0] === "fx"){
+    const dot = k => k.kind === "electrodes" || k.kind === "synapses" || k.kind === "clock";
+    let best = null, bd = 9;
+    for (const k of L) if (dot(k)){ const d = Math.abs(tlX(k.t, r.width) - x); if (d < bd){ bd = d; best = k; } }
+    if (best) return best;
+    const bars = L.filter(k => !dot(k) && x >= tlX(k.t, r.width) - 4 && x <= tlX(Math.min(TL.dur, k.t + (k.dur || 0)), r.width) + 4);
+    if (!bars.length) return null;
+    const cy = 20 + lane * 28 + 13, want = y < cy ? 0 : 1;
+    const rowOf = k => { const ov = L.filter(o => o.kind !== "electrodes" && o.t < k.t + k.dur && k.t < o.t + o.dur);
+      return ov.length > 1 ? ov.filter(o => o.t < k.t || (o.t === k.t && o.id < k.id)).length % 2 : -1; };
+    return bars.find(k => rowOf(k) === want) || bars[bars.length - 1];
+  }
+  if (TL_LANES[lane][0] === "cap"){ for (let i = L.length - 1; i >= 0; i--){ const k = L[i]; if (x >= tlX(k.t, r.width) - 8 && x <= tlX(Math.min(TL.dur, k.t + (k.dur || 0)), r.width) + 8) return k; } return null; }
   let best = null, bd = 9;
   for (const k of L){ const d = Math.abs(tlX(k.t, r.width) - x); if (d < bd){ bd = d; best = k; } }
+  /* several keys at one moment (stimuli of different kinds): pressing the selected one again picks the next */
+  if (best && TL.sel && TL.sel.lane === best.lane && Math.abs(TL.sel.t - best.t) < 0.05){
+    const here = L.filter(k => Math.abs(k.t - best.t) < 0.05);
+    if (here.length > 1){ const i = here.indexOf(TL.sel); if (i >= 0) return here[(i + 1) % here.length]; } }
   return best;
 }
 /* A recorded-activity effect as long as its clips; the timeline grows to hold it (up to 300 s). */
@@ -22201,9 +22248,20 @@ function tlRecFit(k){
 }
 function tlSort(){ for (const l in TL.keys) TL.keys[l].sort((a, b) => a.t - b.t); }
 function tlAdd(lane, o){
-  /* A key at the same moment in the same lane is replaced, not doubled. */
+  /* A key at the same moment in the same lane is replaced, not doubled -- except effects (2026-12-14, Søren: "It seems
+     like one effect replaces the other, so I can't set the clock and have another effect at the same time"): different
+     effects run together, so only the same effect (the same kind, on the same cell) is replaced. */
   const t = Math.round(TL.t * 10) / 10;
-  TL.keys[lane] = TL.keys[lane].filter(k => Math.abs(k.t - t) > 0.05);
+  /* Stimuli add up too (2026-12-14, Søren: "what about stimuli? can they add?"): another cell stimulated the same way at
+     the same moment joins that stimulus (its cells fire together, or staggered); a different kind of stimulus, gain or
+     mode is a key of its own; only the same cell stimulated the same way is replaced. */
+  if (lane === "stim"){
+    const same = x => (x.kind || "spike") === (o.kind || "spike") && String(x.gain) === String(o.gain) && x.mode === o.mode;
+    const k0 = TL.keys.stim.find(x => Math.abs(x.t - t) < 0.05 && same(x));
+    if (k0){ const cs = tlStimCells(k0); if (!cs.includes(o.cell)){ k0.cells = cs.concat([o.cell]); k0.cell = k0.cells[0]; }
+      TL.sel = k0; tlSave(); tlSync(); return; }
+  }
+  TL.keys[lane] = TL.keys[lane].filter(k => Math.abs(k.t - t) > 0.05 || ((lane === "fx" || lane === "stim") && (k.kind !== o.kind || k.cell !== o.cell || (lane === "stim" && (String(k.gain) !== String(o.gain) || k.mode !== o.mode)))));
   const k = tlKey(lane, Object.assign({ t }, o));
   if (lane === "cam") tlThumb(k);
   TL.keys[lane].push(k); tlSort(); TL.sel = k; TL.viewApplied = lane === "view" ? k.id : TL.viewApplied;
@@ -22482,9 +22540,9 @@ function tlDraw(){
       else { g.moveTo(x + 2, cy - 9); g.lineTo(x - 5, cy + 1); g.lineTo(x, cy + 1); g.lineTo(x - 2, cy + 9); g.lineTo(x + 5, cy - 1); g.lineTo(x, cy - 1); g.closePath(); }
       g.fill(); g.stroke();
       if (lane === "stim"){
-        const cs = tlStimCells(k);
+        const cs = tlStimCells(k), sib = TL.keys.stim.filter(o => Math.abs(o.t - k.t) < 0.05).sort((a, b) => a.id - b.id), nth = sib.indexOf(k), two = sib.length > 1;
         for (let p = 0; p < (k.n || 1); p++) cs.forEach((ci, j) => { if (!p && !j) return; const xp = tlX(k.t + p * (k.every || 0.5) + j * (k.stagger || 0), W); if (xp > W - 12) return; g.fillStyle = col; g.fillRect(xp - 1, cy - 5, 2, 10); });
-        const c = CELLS[cs[0]]; if (c){ g.fillStyle = "#c9d1d9"; g.font = "10px system-ui, sans-serif"; g.fillText(shortName(c) + (cs.length > 1 ? " +" + (cs.length - 1) : "") + " ×" + k.gain, x + 9, cy + 4); }
+        const c = CELLS[cs[0]]; if (c){ g.fillStyle = "#c9d1d9"; g.font = "10px system-ui, sans-serif"; g.fillText((k.kind === "ca" ? "Ca²⁺ " : "") + shortName(c) + (cs.length > 1 ? " +" + (cs.length - 1) : "") + (k.kind === "ca" ? "" : " ×" + k.gain), x + 9, two ? cy - 3 + (nth % 2) * 11 : cy + 4); }
       }
     }
     g.restore();
