@@ -5563,7 +5563,9 @@ function mouseFly(){
     const vc = mouseShownCentre();
     const focus0 = vc, focus1 = vc;
     MOUSE.fly = { t: 0, dur: 6, s0, s1, f0: focus0, f1: focus1, anchor: HOME.clone() };
-    if (out && typeof TPM !== "undefined" && TPM.on && TPM.mode !== "ls") try { mouseFlyLeft(MOUSE.fly, vc); } catch (e){}   // not for the light sheet (2026-12-14)
+    /* every fly-out ends on the mouse's left side, not only the microscope's (2026-12-14, Søren: "It still zooms out the
+       backside of the mouse" -- Mouse or Window pressed first flew out from behind, and the microscope then did not fly) */
+    if (out && !(typeof TPM !== "undefined" && TPM.on && TPM.mode === "ls")) try { mouseFlyLeft(MOUSE.fly, vc); } catch (e){}   // not for the light sheet
     USER_MOVED = true; MENU.dirty = true;
   };
   go();
@@ -5582,6 +5584,13 @@ function mouseShownCentre(){
    head, "up" is from the body's middle towards the cells across that axis, and left = up × forward. During the fly the
    desktop camera swings round the cells to look from that side, a little from above. (In the headset the room is not
    turned: you walk round yourself.) */
+/* the camera turns to the mouse's left side, where it stands, without zooming or moving the mouse */
+function mouseTurnLeft(){
+  if (!MOUSE.on || MOUSE.fly || !mouseOut() || renderer.xr.isPresenting) return;
+  const F = { t: 0, dur: 1.5, turn: true, anchor: controls.target.clone() };
+  try { mouseFlyLeft(F, mouseShownCentre()); } catch (e){ return; }
+  if (F.dir1 && F.dir0.angleTo(F.dir1) > 0.2) MOUSE.fly = F;
+}
 function mouseFlyLeft(F, vc){
   if (renderer.xr.isPresenting || !MOUSE.parts.mouse) return;
   const m = MOUSE.parts.mouse; m.updateMatrixWorld(true);
@@ -5600,12 +5609,14 @@ function mouseFrame(dt){
   const F = MOUSE.fly;
   if (F){
     F.t = Math.min(F.dur, F.t + dt); const u = F.t / F.dur, e = u * u * (3 - 2 * u);
+    if (!F.turn){
     const s = Math.exp(Math.log(F.s0) + (Math.log(F.s1) - Math.log(F.s0)) * e);
     /* the point looked at slides from the one focus to the other on the same curve, kept at the room's centre */
     _mf.copy(F.f0).lerp(F.f1, smooth01(0.15, 0.85, u));
     stage.scale.setScalar(s); stage.updateMatrixWorld(true);
     const w = content.localToWorld(_mf.clone());
     stage.position.add(F.anchor.clone().sub(w)); stage.updateMatrixWorld(true);
+    }
     if (!renderer.xr.isPresenting){ controls.target.copy(F.anchor);
       if (F.dir1){ const dist = camera.position.distanceTo(controls.target), d = F.dir0.clone().lerp(F.dir1, e); if (d.lengthSq() < 1e-6) d.copy(F.dir1);
         camera.position.copy(controls.target).addScaledVector(d.normalize(), dist); camera.lookAt(controls.target); } }
@@ -5631,6 +5642,7 @@ async function winShow(on){
   if (!MOUSE.on) await setMouse(true);
   await setWindow(true);
   if (!mouseOut() && !MOUSE.fly) mouseFly();
+  else if (typeof TPM !== "undefined" && TPM.on && TPM.mode !== "ls") mouseTurnLeft();     // already out: turn to its left side
 }
 document.getElementById("mouseBtn").addEventListener("click", () => mouseShow(!mouseVis()));
 document.getElementById("mouseFly").addEventListener("click", () => mouseFly());
@@ -15512,7 +15524,7 @@ function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci
    reaches the brain or the block only during ▶ Live, a z-stack or a parked beam; otherwise the shutter is closed and
    the beam ends in the dump. "Laser ON/off" is the laser itself (and its key, which stays on all session). */
 function tpmShutter(){ return !!(TPM.laserOn && (TPM.rig || TPM.epi) && (TPM.live || TPM.stack.run || TPM.park)); }
-function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(TPM_TOP, MPM.base - MPM.etl); return TPM.mode === "ls" ? 0 : TPM_TOP; }
+function tpmMinDepth(){ if (TPM.inst === "mini") return Math.max(TPM_TOP, MPM.base - MPM.etl); return TPM.mode === "ls" ? Math.round(lsBox().z0) : TPM_TOP; }
 function tpmMaxDepth(){ if (TPM.mode === "ls") return Math.round(lsBox().z1); if (TPM.inst === "mini") return MPM.base + MPM.etl; return Math.max(0, TPM.obj.wd * 1000 - WIN_GAP - 200); }              // the objective's tip must stay over the glass (150 µm + WIN_GAP + water)
 function tpmPsf(z){
   const M = tpmM(), NA = tpmNA(), n = 1.33, ab = TPM.ao || TPM.sample === "beads" ? 1 : 1 + Math.max(0, z) / 700;
@@ -18070,7 +18082,7 @@ function tpmAutoLS(pm){
   TPM.repaint = true;
 }
 function lsTabStage(P, g, X, Y, W){
-  tpmSlider(P, g, X, Y, W - 260, "Sheet and focus: " + TPM.depth.toFixed(0) + " µm into the block", TPM.depth, 0, tpmMaxDepth(), v => { TPM.depth = v; TPM.built = ""; }, { step: 1, key: "depth" });
+  tpmSlider(P, g, X, Y, W - 260, "Sheet and focus: " + (TPM.depth < 0 ? (-TPM.depth).toFixed(0) + " µm above" : TPM.depth.toFixed(0) + " µm under") + " the glia limitans (" + tpmLayer(TPM.depth) + ")", TPM.depth, tpmMinDepth(), tpmMaxDepth(), v => { TPM.depth = v; TPM.built = ""; }, { step: 1, key: "depth" });
   vrpBtn(P, g, X + W - 240, Y + 10, 110, 56, "−10", () => { TPM.depth = Math.max(tpmMinDepth(), TPM.depth - 10); TPM.built = ""; }, { key: "zm" });
   vrpBtn(P, g, X + W - 120, Y + 10, 110, 56, "+10", () => { TPM.depth = Math.min(tpmMaxDepth(), TPM.depth + 10); }, { key: "zp" });
   tpmTxt(g, "Pixels per line (camera binned)", X, Y + 115, 28);
@@ -18178,20 +18190,22 @@ function lsActCh(){ return lsPhase().ch; }
    µm from the cells' centre along e1, e2 and depth along n. Until the borders file has loaded, a 1 mm cube. */
 function lsBox(){
   if (TPM._lsBox) return TPM._lsBox;
-  const fb = { x0: -500, x1: 500, y0: -500, y1: 500, z1: 1000, real: false };
+  /* the block starts 50 µm over the leptomeninges, as the in-vivo focus does (2026-12-14, Søren: "Lightsheet also still
+     stops at the pial vessels") -- the meninges and pial vessels are kept on the fixed block */
+  const fb = { x0: -500, x1: 500, y0: -500, y1: 500, z0: TPM_TOP, z1: 1000, real: false };
   try {
     if (!MEN.data){ if (!TPM._lsBoxLoading){ TPM._lsBoxLoading = true; loadMeninges().then(() => { TPM._lsBox = null; TPM.built = ""; }).catch(() => {}); } return fb; }
     const l = MEN.data.layers.find(q => q.key === "bbox"); if (!l) return (TPM._lsBox = fb);
     const G = UJ.meninges.rings(l, UJ.traceloft && UJ.traceloft.loft), P = G.positions, B = tpmBasis();
     const c0 = tpmCentre().addScaledVector(B.e1, -TPM.cx).addScaledVector(B.e2, -TPM.cy), v = new THREE.Vector3();
-    const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z1: 0, real: true };
+    const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: TPM_TOP, z1: 0, real: true };
     for (let i = 0; i < P.length; i += 3){ v.set(P[i], P[i + 1], P[i + 2]).sub(c0); const a = v.dot(B.e1), c = v.dot(B.e2), d = v.dot(B.n);
       b.x0 = Math.min(b.x0, a); b.x1 = Math.max(b.x1, a); b.y0 = Math.min(b.y0, c); b.y1 = Math.max(b.y1, c); b.z1 = Math.max(b.z1, d); }
     if (!isFinite(b.x0)) return (TPM._lsBox = fb);
     return (TPM._lsBox = b);
   } catch (e){ return fb; }
 }
-function lsBoxC(){ const b = lsBox(); return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, sx: b.x1 - b.x0, sy: b.y1 - b.y0, sz: b.z1 }; }
+function lsBoxC(){ const b = lsBox(); return { cx: (b.x0 + b.x1) / 2, cy: (b.y0 + b.y1) / 2, sx: b.x1 - b.x0, sy: b.y1 - b.y0, sz: b.z1 - b.z0, zc: (b.z0 + b.z1) / 2 }; }   // sz: its height; zc: its middle (depth)
 /* the medium: an expanded gel is water; otherwise the clearing */
 function lsMedium(){ return TPM.ls.E > 1 ? { name: "expanded gel (water)", n: 1.33, ls: 10000, fp: 0.9 } : TPM_CLEAR[TPM.ls.clear]; }
 function lsObjN(){ const o = TPM.obj; return o.nd === 0 ? lsMedium().n : o.nd; }        // a multi-immersion objective takes any index
@@ -18312,7 +18326,7 @@ function lsBuild(){
   if (TPM.ls.ctr && lsBox().real){ const c = lsBoxC(); TPM.cx = c.cx; TPM.cy = c.cy; TPM.ls.ctr = false; TPM.cur = TPM.prev = null; }
   const grp = new THREE.Group(), L = TPM.ls, med = lsMedium(), B = tpmBasis();
   const BX = lsBoxC(), c0 = tpmCentre().addScaledVector(B.e1, -TPM.cx).addScaledVector(B.e2, -TPM.cy);
-  const bc = c0.addScaledVector(B.e1, BX.cx).addScaledVector(B.e2, BX.cy).addScaledVector(B.n, BX.sz / 2), Bk = BX.sx, By = BX.sy, Bz = BX.sz;
+  const bc = c0.addScaledVector(B.e1, BX.cx).addScaledVector(B.e2, BX.cy).addScaledVector(B.n, BX.zc), Bk = BX.sx, By = BX.sy, Bz = BX.sz;
   const m4 = new THREE.Matrix4().makeBasis(B.e1, B.e2, B.n); grp.quaternion.setFromRotationMatrix(m4); grp.position.copy(bc);
   /* BEADS IN AGAROSE (2026-11-19, Søren: "When changing to beads in agarose, the sample should also change"): a clear
      agarose block of the same size with 0.2 µm fluorescent beads scattered through it (drawn ~30 µm so they show);
@@ -18497,9 +18511,9 @@ function lsRigParts(grp, Bk, By, Bz, BX){
   /* everything that makes the sheet -- the illumination objectives, their fans, the arms and the lasers -- rides at the
      sheet's height (2026-11-19, Søren: "The light sheets from the objectives also do not seem to follow the imaging
      plane": they sat at the block's middle whatever the depth) */
-  { const arms = new THREE.Group(); for (const o of grp.children.slice(grp.userData.n0)) arms.add(o); grp.add(arms); arms.position.z = TPM.depth - BX.sz / 2; grp.userData.arms = arms; }
+  { const arms = new THREE.Group(); for (const o of grp.children.slice(grp.userData.n0)) arms.add(o); grp.add(arms); arms.position.z = TPM.depth - BX.zc; grp.userData.arms = arms; }
   /* detection, up the axis (−z here) from the detection objective */
-  const zTop = (TPM.depth - BX.sz / 2) - TPM.obj.wd * 1000 - (TPM.objTop || 40000);
+  const zTop = (TPM.depth - BX.zc) - TPM.obj.wd * 1000 - (TPM.objTop || 40000);
   const zT = zTop - 40000, zF = zTop - 90000, zC = zTop - 140000;
   lensZ(14000, 0, 0, zT); lab("Tube lens", 22000, 0, zT);
   /* the wheel: six slots round its centre; it turns so the active channel's filter sits in the beam (at x = 0) */
@@ -18516,7 +18530,7 @@ function lsRigParts(grp, Bk, By, Bz, BX){
     /* the rest of what the PC drives (2026-12-13, Søren: "Should none of the other components be connected with the
        computer?"): the galvo(s) take its DAQ's waveforms (sheet height/pivot, and the ASLM's remote focus); the
        combiner (lines, powers, AOTF, shutter), the filter wheel and the stage's controller take commands over USB */
-    { const V = (x, y, z) => new THREE.Vector3(x, y, z), aZ = TPM.depth - BX.sz / 2, b = PC.back, bi = PC.backIn;
+    { const V = (x, y, z) => new THREE.Vector3(x, y, z), aZ = TPM.depth - BX.zc, b = PC.back, bi = PC.backIn;
       const run = (p0, k, c) => rigCable(grp, [p0, V(p0.x, p0.y, p0.z - 40000), V((p0.x + bi.x) / 2, bi.y + 30000 + k * 6000, Math.min(p0.z, bi.z) - 60000), V(bi.x, bi.y + k * 3000, bi.z), V(b.x, b.y + k * 3000, b.z)], 1300, c || 0x2b2b2b);
       run(V(-(back + 230000) - 60000, 0, aZ + 60000 - 25000), -2, 0x2b2b2b);
       const sz = (BX.sz / 2 + 2000) + 12000; box(16000, 10000, 12000, "#30363d", 40000, 30000, sz); lab("Stage controller · z " + Math.round(TPM.depth) + " µm", 40000, 30000, sz + 12000);
@@ -18530,7 +18544,7 @@ function lsRigParts(grp, Bk, By, Bz, BX){
      objective makes it parallel (infinity space, ~the back aperture wide) through the tube lens; the tube lens brings
      it together as an image as big as the chip (13.3 mm) on the camera. Pale: it is a volume of light. */
   if (tpmShutter()){
-    const zf = TPM.depth - BX.sz / 2, tip = zf - TPM.obj.wd * 1000, ox = TPM.cx - BX.cx, oy = TPM.cy - BX.cy, Fh = lsFov() / 2;
+    const zf = TPM.depth - BX.zc, tip = zf - TPM.obj.wd * 1000, ox = TPM.cx - BX.cx, oy = TPM.cy - BX.cy, Fh = lsFov() / 2;
     const x0 = Math.max(-Bk / 2, ox - Fh), x1 = Math.min(Bk / 2, ox + Fh), y0 = Math.max(-By / 2, oy - Fh), y1 = Math.min(By / 2, oy + Fh);
     const rB = Math.min(10000, (TPM.objR || 12000) * 0.6), chip = 6650;
     const frus = (a, za, b, zb, into) => {            // a, b: [x0, x1, y0, y1] rectangles at za and zb
@@ -18576,7 +18590,7 @@ function lsFrame3d(){
   try { rigScreenTick(TPM.lsMesh.userData, null); } catch (e){}
   const B = tpmBasis(), u = TPM.lsMesh.userData, z = TPM.depth;
   /* the sheet and the detection focus move together through the block (the block is the frame: x = e1, y = e2, z = n) */
-  u.sheet.position.z = z - u.BX.sz / 2;
+  u.sheet.position.z = z - u.BX.zc;
   if (u.arms) u.arms.position.z = u.sheet.position.z;
   /* the active channel: its laser colours the sheet and the illumination beams, the wheel turns its filter in */
   if (u.parts){ const ph = lsPhase(), ch = ph.ch, F = LS_WHEEL[ch.f], lc = lsLasCol(ch.las), k = lsChanK(ch), lit = tpmShutter() && ph.lit;
@@ -18592,7 +18606,7 @@ function lsFrame3d(){
   if (fr && fr.cv && fr.ls){
     if (!u.tex || u.tex.image !== fr.cv){ if (u.tex) u.tex.dispose(); u.tex = new THREE.CanvasTexture(fr.cv); u.tex.colorSpace = THREE.SRGBColorSpace; u.pic.material.map = u.tex; u.pic.material.needsUpdate = true; }
     else u.tex.needsUpdate = true;
-    u.pic.visible = true; u.pic.scale.set(fr.F, fr.F, 1); u.pic.position.set(TPM.cx - u.BX.cx, TPM.cy - u.BX.cy, fr.z - u.BX.sz / 2); u.pic.rotation.x = Math.PI;
+    u.pic.visible = true; u.pic.scale.set(fr.F, fr.F, 1); u.pic.position.set(TPM.cx - u.BX.cx, TPM.cy - u.BX.cy, fr.z - u.BX.zc); u.pic.rotation.x = Math.PI;
   } else u.pic.visible = false;
 }
 /* the light path, for the Rig tab */
