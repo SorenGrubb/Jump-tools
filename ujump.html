@@ -5375,9 +5375,16 @@ function getCommunityConsensus(){
     try{
       if(REPORT_ENDPOINT){
         var r=await fetch(REPORT_ENDPOINT+"?allIds=1");var d=await r.json();var byN=(d&&d.byNucleus)||{};
+        /* Ranked exactly as core/panel.js and Code.gs's tallyIdentitiesForNucleus() rank it
+           (unified 2026-12-15): most reports, then higher summed certainty, then whoever proposed
+           that name first. This used to stop at certainty and then take whichever key the object
+           happened to yield, so a doubly-tied cell could get a different name here than in the
+           panel -- and this is what the cell map, the bulk filter and the Excel export read. */
         for(var nid in byN){var reps=byN[nid]||[],g={};
-          for(var ri=0;ri<reps.length;ri++){var rp=reps[ri];if(!rp||rp.merged)continue;var nm=rp.identified;if(!nm)continue;var k=String(nm).toLowerCase();if(!g[k])g[k]={name:nm,n:0,cert:0};g[k].n++;g[k].cert+=(Number(rp.certainty)||0);}
-          var best=null;for(var k2 in g){var gg=g[k2];if(!best||gg.n>best.n||(gg.n===best.n&&gg.cert>best.cert))best=gg;}if(best)out[String(nid)]=best.name;}
+          for(var ri=0;ri<reps.length;ri++){var rp=reps[ri];if(!rp||rp.merged)continue;var nm=rp.identified;if(!nm)continue;var k=String(nm).toLowerCase();var ts=String(rp.timestamp||"");if(!g[k])g[k]={name:nm,n:0,cert:0,first:ts};g[k].n++;g[k].cert+=(Number(rp.certainty)||0);if(ts&&(!g[k].first||ts<g[k].first))g[k].first=ts;}
+          var best=null;for(var k2 in g){var gg=g[k2];
+            if(!best||gg.n>best.n||(gg.n===best.n&&gg.cert>best.cert)||(gg.n===best.n&&gg.cert===best.cert&&String(gg.first||"")<String(best.first||"")))best=gg;}
+          if(best)out[String(nid)]=best.name;}
       }
     }catch(_gc){}
     return out;
