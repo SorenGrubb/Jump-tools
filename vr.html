@@ -13128,7 +13128,7 @@ const IOS_PARTS = [
 ];
 function iosSig(){ return [IOS.fov, IOS.led, TPM.laserOn, TPM.live, IOS.u, IOS.stim].join("|"); }
 function iosFov(){ return IOS.fov; }
-function iosActive(){ return !!(TPM.on && (TPM.inst === "ios" || (TPM.inst === "oct" && OCT.stim)) && IOS.dil); }
+function iosActive(){ return !!(TPM.on && (TPM.inst === "ios" || TPM.inst === "fus" || (TPM.inst === "oct" && OCT.stim)) && IOS.dil); }
 /* oxygen use above rest from a visual stimulus (IOS, and the scanners' stimulus of section 45): a factor on the blood's
    oxygen extraction and on the tissue's consumption (section 30) */
 function stimO2(){
@@ -13614,14 +13614,15 @@ const TPM_TECH = [
   { grp: "Blood flow and vessels, no dye", items: [
     ["lsci", "Laser speckle", "Flow from how fast a laser's speckle flickers: the whole window, every frame (Postnov)."],
     ["ios", "Intrinsic signals", "Haemoglobin's own absorption of green and red light: blood volume and oxygenation."],
-    ["oct", "OCT", "Optical coherence tomography: 3D vessel maps, Doppler flow, velocimetry, red-cell flux (Boas)."]] }
+    ["oct", "OCT", "Optical coherence tomography: 3D vessel maps, Doppler flow, velocimetry, red-cell flux (Boas)."],
+    ["fus", "Functional ultrasound", "Plane waves and power Doppler: blood volume through the whole depth of the brain, 100 µm voxels -- and the focused ultrasound that opens the blood-brain barrier (Macé, Tanter; Aubert)."]] }
 ];
-function tpmTechKey(){ if (TPM.epi && TPM.inst === "bench" && TPM.mode === "1p") return "epi"; return TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "mini" ? TPM.inst : TPM.mode; }
+function tpmTechKey(){ if (TPM.epi && TPM.inst === "bench" && TPM.mode === "1p") return "epi"; return TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "fus" || TPM.inst === "mini" ? TPM.inst : TPM.mode; }
 function tpmTechName(k){ for (const G of TPM_TECH) for (const it of G.items) if (it[0] === (k || tpmTechKey())) return it[1]; return "?"; }
 function tpmTech(k){
   TPM.chooser = false;
   if (k !== "epi") epiLeave();
-  if (k === "lsci" || k === "ios" || k === "oct" || k === "mini") tpmSetInst(k);
+  if (k === "lsci" || k === "ios" || k === "oct" || k === "fus" || k === "mini") tpmSetInst(k);
   else if (k === "epi"){ tpmSetInst("bench"); tpmSetMode("1p"); epiEnter(); }
   else { tpmSetInst("bench"); tpmSetMode(k); }
   TPM.built = "";
@@ -13639,7 +13640,7 @@ function tpmChooserDraw(P, g){
   for (const G of TPM_TECH){
     tpmTxt(g, G.grp, 40, y + 26, 28, "#ffd84a");
     y += 44;
-    const n = G.items.length, bw = Math.min(330, Math.floor((W - 80 - (n - 1) * 14) / n));
+    const n = G.items.length, bw = Math.min(330, Math.floor((W - 80 - (n - 1) * 14) / Math.max(n, 4)));
     G.items.forEach(([k, name, why], i) => {
       const x = 40 + i * (bw + 14), on = tpmTechKey() === k;
       vrpBtn(P, g, x, y, bw, 70, name, () => tpmTech(k), { on, key: "tech" + k, size: 28 });
@@ -13648,6 +13649,588 @@ function tpmChooserDraw(P, g){
     y += 210;
   }
   tpmLines(g, "Fluorescence needs a label (a dye or a protein such as GCaMP) and shows cells; the blood-flow techniques use the light the blood itself scatters or absorbs. All of them look through the same glass cranial window.", 40, y + 10, W - 80, 22, "#8b949e", 3);
+}
+
+/* ── FUNCTIONAL ULTRASOUND (fUS) AND FOCUSED-ULTRASOUND BBB OPENING (2026-12-14) ──────────────────────────────────────
+   Søren: "I think Functional ultrasound could be cool... It would also be cool if we could use it to disturb the BBB
+   like Isabelle Aubert does it."
+
+   THE IMAGING SIDE (Macé et al. 2011 Nat Methods 8:662; Demené et al. 2015 IEEE Trans Med Imaging 34:2271; Errico et al.
+   2015 Nature 527:499; Tournissac et al. 2022 Neurophotonics 9:031921, who image through a PMP/TPX cranial window):
+   a linear array fires PLANE waves at many angles instead of focused lines, so a whole plane is imaged in one shot. The
+   angled shots are summed ("coherent compounding") into one image, here 11 angles at a 5500 Hz pulse repetition rate →
+   500 compound images a second. A block of those (here 200 frames, 0.4 s) is filtered to throw away the slowly moving
+   tissue and keep the blood, and the remaining power, summed over the block, is the POWER DOPPLER image: it is
+   proportional to the blood volume in each voxel. The filter is an SVD of the block (Demené 2015): the first components
+   are the tissue, and removing more of them raises the velocity a scatterer must have to be kept.
+
+   What it does and does not resolve: the wavelength at 15 MHz is c/f = 1540/15e6 = 103 µm, so a voxel is ~100 × 100 µm
+   in the plane and ~400 µm thick (Tournissac 2022). One voxel therefore holds a whole capillary bed -- fUS measures
+   cerebral blood VOLUME in a voxel, never single capillaries. It is the one method here that reaches the whole depth of
+   the brain, so only the top ~1 mm of its image is covered by this dataset; the rest is drawn from a model and marked.
+
+   THE THERAPY SIDE -- the Aubert/Hynynen protocol (Jordão et al. 2010 PLoS ONE 5:e10549; Burgess & Aubert; the feedback
+   controller of O'Reilly & Hynynen 2012 Radiology 263:96; what it looks like under a two-photon microscope: Cho et al.
+   2011 J Cereb Blood Flow Metab 31:1852): a separate, LOW-frequency focused transducer (0.558 MHz) and circulating
+   microbubbles (Definity). The bubbles oscillate in the focus and pull the endothelial junctions apart, and the barrier
+   opens for a few hours, letting an antibody or another drug cross. In Jordão 2010 four spots 1.5 mm apart were
+   sonicated with 10 ms bursts at 1 Hz for 120 s at 0.3 MPa, with 160 µl/kg Definity and the antibody BAM-10 given at
+   the same time; four days later the amyloid plaque load on the treated side was ~12-23 % lower. */
+const FUS = {
+  /* the probe (Iconeus/Vermon-like 15 MHz linear array, as in Tournissac 2022) */
+  f0: 15, nEl: 128, pitch: 100, angles: 11, prf: 5500, nFr: 200, rep: 1.0, wd: 20,
+  plane: "cor", slice: 400, fov: 4000, zTop: -100, zMax: 2000, px: 100,
+  svd: 40, power: 1, view: "pd", gain: 1,
+  /* the state */
+  t: 0, due: 0, geo: null, pd: null, cd: null, base: null, cv: null, info: "", msg: "", roi: null,
+  hist: [], blk: null, rest: null, starting: false, probe3d: true,
+  /* ULM: microbubbles localised over many frames (Errico 2015) */
+  ulm: { on: false, n: 0, t: 0, dens: null, vel: null, tracks: [] },
+  /* the therapy transducer */
+  bbb: { f: 0.558, burst: 10, prf: 1, dur: 120, mpa: 0.30, mb: 160, spots: 4, gap: 1500, ctrl: false, tgt: 50,
+         run: null, t: 0, uh: 0, pk: 0, opened: [], dose: 0, hist: [], drug: "bam10", note: "" }
+};
+const FUS_C = 1540;                                           // speed of sound in brain, m/s
+const FUS_PARTS = [
+  ["probe", "Linear array", "128 piezo elements, 100 µm apart, at 15 MHz. Every element both sends and listens, so the whole array makes one image at a time -- no scanning. Its wavelength, 103 µm, sets the resolution."],
+  ["plane", "Plane-wave shots", "Instead of focusing line by line, the array sends one flat wavefront over the whole plane and listens to all of it at once. Tilting the wavefront (here 11 angles from -10° to +10°) and summing the images restores the focus everywhere: 5500 shots a second → 500 images a second."],
+  ["gel", "Coupling", "Ultrasound does not cross air. The probe sits in degassed saline or gel over a plastic (PMP/TPX) window, which passes sound where glass would reflect it (Tournissac et al. 2022)."],
+  ["svd", "Clutter filter", "In a block of 500 Hz images the brain's own motion is far stronger than the blood. An SVD of the block puts that slow, spatially wide motion in the first components; throwing them away leaves the blood (Demené et al. 2015)."],
+  ["pd", "Power Doppler", "The power left after the filter, summed over the block: how much moving blood is in each voxel -- cerebral blood volume, not velocity. This is the fUS image."],
+  ["fus", "Therapy transducer", "A second, much lower frequency (0.558 MHz) transducer that focuses INTO the brain. With microbubbles in the blood it opens the blood-brain barrier at its focus (Jordão et al. 2010)."],
+  ["mb", "Microbubbles", "Definity: 1-3 µm lipid-shelled perfluoropropane bubbles. They expand and contract in the sound field and push on the vessel wall. They are also what makes ULM possible."],
+  ["pcd", "Cavitation detector", "A hydrophone listening to the bubbles. Harmonics at 1.5× and 2.5× the drive frequency mean the bubbles are oscillating stably -- the signal the controller uses to hold the pressure safe (O'Reilly & Hynynen 2012)."]
+];
+/* ── GEOMETRY: the imaging plane and what is in each of its voxels ─────────────────────────────────────────────────── */
+function fusLam(){ return FUS_C / (FUS.f0 * 1e6) * 1e6; }                      // wavelength in µm
+function fusFrameRate(){ return FUS.prf / FUS.angles; }                        // compound images per second
+function fusNyq(){ return FUS_C * fusFrameRate() / (4 * FUS.f0 * 1e6) * 1000; }   // mm/s, where the Doppler shift wraps
+/* the velocity a scatterer needs for the clutter filter to keep it: the SVD cut-off as a Doppler frequency (MODEL --
+   the real cut-off depends on the tissue motion in the block; the number of components is the knob the user has) */
+function fusVcut(){ const fc = FUS.svd / FUS.nFr * fusFrameRate() * 0.5; return fc * FUS_C / (2 * FUS.f0 * 1e6) * 1000; }   // mm/s
+function fusNx(){ return Math.max(8, Math.round(FUS.fov / FUS.px)); }
+function fusNz(){ return Math.max(8, Math.round((FUS.zMax - FUS.zTop) / FUS.px)); }
+function fusSig(){ return [FUS.fov, FUS.zMax, FUS.px, FUS.plane, FUS.slice, TPM.cx, TPM.cy, TPM.laserOn, TPM.live].join("|"); }
+/* every vessel piece that crosses the slab, as (voxel, chain, volume, axial direction) */
+function fusGeo(){
+  const N = STK.net; if (!N) return null;
+  const B = tpmBasis(), c0 = tpmFocus(0), nX = fusNx(), nZ = fusNz(), px = FUS.px, half = FUS.slice / 2;
+  const key = [N.nc, fusSig()].join("|");
+  if (FUS.geo && FUS.geo.key === key) return FUS.geo;
+  /* in-plane axes: across (lat) and down (B.n). "cor" uses e1 across, "sag" uses e2 */
+  const lat = (FUS.plane === "cor" ? B.e1 : B.e2).clone(), ele = (FUS.plane === "cor" ? B.e2 : B.e1).clone();
+  const vox = [], ch = [], vol = [], uz = [], rad = [], a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), q = new THREE.Vector3();
+  const dat = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+  const loc = (P, o) => { q.copy(P).sub(c0); o[0] = q.dot(lat); o[1] = q.dot(ele); o[2] = q.dot(B.n); return o; };
+  const A = [0, 0, 0], Bb = [0, 0, 0];
+  for (let c = 0; c < N.nc; c++){
+    if (N.ghost && N.ghost[c]) continue;
+    for (let k = N.off[c]; k < N.off[c+1] - 1; k++){
+      const ia = N.cp[k], ib = N.cp[k+1];
+      a3.set(N.pos[ia*3], N.pos[ia*3+1], N.pos[ia*3+2]); b3.set(N.pos[ib*3], N.pos[ib*3+1], N.pos[ib*3+2]);
+      loc(a3, A); loc(b3, Bb);
+      dat.x0 = Math.min(dat.x0, A[0], Bb[0]); dat.x1 = Math.max(dat.x1, A[0], Bb[0]);
+      dat.z0 = Math.min(dat.z0, A[2], Bb[2]); dat.z1 = Math.max(dat.z1, A[2], Bb[2]);
+      const my = 0.5 * (A[1] + Bb[1]); if (Math.abs(my) > half) continue;          // outside the slice's thickness
+      const L = Math.hypot(Bb[0] - A[0], Bb[1] - A[1], Bb[2] - A[2]); if (L < 1e-6) continue;
+      const r = 0.5 * (N.rad[ia] + N.rad[ib]), dz = (Bb[2] - A[2]) / L;
+      const st = Math.max(1, Math.ceil(L / (px * 0.5))), ds = L / st;
+      for (let s = 0; s < st; s++){
+        const f = (s + 0.5) / st, x = A[0] + (Bb[0] - A[0]) * f, z = A[2] + (Bb[2] - A[2]) * f;
+        const ix = Math.floor((x + FUS.fov / 2) / px), iz = Math.floor((z - FUS.zTop) / px);
+        if (ix < 0 || iz < 0 || ix >= nX || iz >= nZ) continue;
+        vox.push(iz * nX + ix); ch.push(c); vol.push(Math.PI * r * r * ds); uz.push(dz); rad.push(r);
+      }
+    }
+  }
+  FUS.geo = { key, nX, nZ, px, lat, ele, c0, dat,
+    vox: Int32Array.from(vox), ch: Int32Array.from(ch), vol: Float32Array.from(vol), uz: Float32Array.from(uz), rad: Float32Array.from(rad),
+    vvox: px * px * FUS.slice, n: vox.length };
+  FUS.pd = null; FUS.base = null; FUS.hist = []; FUS.blk = null; FUS.rest = null;
+  FUS.ulm = { on: FUS.ulm.on, n: 0, t: 0, dens: null, vel: null, tracks: [] };
+  return FUS.geo;
+}
+/* is a voxel inside the dataset? (beyond it the picture is a model and is marked) */
+function fusInside(G, ix, iz){
+  const x = (ix + 0.5) * G.px - FUS.fov / 2, z = FUS.zTop + (iz + 0.5) * G.px;
+  return x >= G.dat.x0 && x <= G.dat.x1 && z >= G.dat.z0 && z <= G.dat.z1;
+}
+/* the modelled cortex beyond the data: grey matter ~2-4 % blood volume, falling into the white matter (MODEL) */
+function fusBg(z){ return z < 0 ? 0.004 : z < 1200 ? 0.030 : z < 1800 ? 0.030 - 0.016 * (z - 1200) / 600 : 0.012; }
+/* ── ONE POWER-DOPPLER BLOCK ─────────────────────────────────────────────────────────────────────────────────────── */
+function fusGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+function fusBlock(){
+  const G = fusGeo(); if (!G || !STK.Q) return null;
+  const nX = G.nX, nZ = G.nZ, N = nX * nZ, pd = new Float32Array(N), cd = new Float32Array(N), wsum = new Float32Array(N), cbv = new Float32Array(N);
+  const vcut = fusVcut(), nyq = fusNyq(), dil = IOS.dil;
+  for (let i = 0; i < G.n; i++){
+    const c = G.ch[i], Q = STK.Q[c] || 0, vI = G.vox[i], V = G.vol[i];
+    /* the piece's own mean speed, mm/s: flow / area; the stimulus dilates it, which raises the volume too */
+    const d = dil ? dil[c] : 0, sw = 1 + 2 * d, r = G.rad[i];
+    const sp = Math.abs(Q) / (Math.PI * Math.max(0.25, r * r)) / 1000;              // µm/s ÷ µm² → mm/s
+    const vz = sp * G.uz[i] * (Q >= 0 ? 1 : -1);
+    cbv[vI] += V * sw;
+    /* the clutter filter: a soft high-pass on the axial speed (MODEL of the SVD cut-off -- a real SVD is not a brick
+       wall, and a steep edge here would make the stimulus response far larger than the 10-30 % that is measured) */
+    const keep = 1 / (1 + Math.pow(Math.max(1e-6, vcut) / Math.max(1e-6, Math.abs(vz)), 2));
+    pd[vI] += V * sw * keep;
+    /* the measured axial velocity wraps above the Nyquist limit */
+    let vm = vz; if (nyq > 0){ vm = ((vz + nyq) % (2 * nyq) + 2 * nyq) % (2 * nyq) - nyq; }
+    cd[vI] += V * sw * keep * vm; wsum[vI] += V * sw * keep;
+  }
+  /* the units: blood volume as a fraction of the voxel, and the velocity as a power-weighted mean */
+  const mdl = new Uint8Array(N);
+  let dSum = 0, dN = 0, dz0 = 0;
+  for (let iz = 0; iz < nZ; iz++) for (let ix = 0; ix < nX; ix++){
+    const i = iz * nX + ix; cbv[i] /= G.vvox; pd[i] /= G.vvox; cd[i] = wsum[i] > 0 ? cd[i] / wsum[i] : 0;
+    if (fusInside(G, ix, iz)){ const z = FUS.zTop + (iz + 0.5) * G.px; if (z > 0){ dSum += pd[i]; dN++; dz0 += fusBg(z); } }
+  }
+  /* BEYOND THE DATASET the picture is a MODEL, and it must not outshine the data: the dataset's own mean power, shaped
+     by a depth profile of cortical blood volume (grey matter ~3 %, white matter lower) and some texture. No velocity is
+     modelled there, so colour Doppler leaves it grey. */
+  const dMean = dN ? dSum / dN : 0.01, bRef = dN ? dz0 / dN : 0.03;
+  const noise = 0.25 / Math.sqrt(FUS.nFr) / Math.max(0.2, FUS.power);           // the speckle noise of a power estimate from nFr samples
+  for (let iz = 0; iz < nZ; iz++) for (let ix = 0; ix < nX; ix++){
+    const i = iz * nX + ix, z = FUS.zTop + (iz + 0.5) * G.px;
+    if (!fusInside(G, ix, iz)){
+      const b = fusBg(z) / Math.max(1e-6, bRef) * (1 + 0.35 * Math.sin(ix * 0.7 + iz * 0.4) * Math.sin(ix * 0.23 - iz * 0.61));
+      pd[i] = dMean * Math.max(0, b); cbv[i] = fusBg(z); cd[i] = 0; mdl[i] = 1;
+    }
+    /* attenuation with depth (0.5 dB/cm/MHz in brain) and the electronic floor */
+    const att = Math.pow(10, -2 * 0.05 * FUS.f0 * Math.max(0, z) / 10000 / 10);
+    pd[i] = Math.max(0, pd[i] * att * FUS.power * (1 + noise * fusGauss()) + 1e-5 * Math.abs(fusGauss()));
+  }
+  return { pd, cd, cbv, mdl, nX, nZ, t: FUS.t };
+}
+/* the running history: the field's (or the ROI's) mean power Doppler, for the time course */
+function fusRoiMean(a, G){
+  const nX = G.nX, nZ = G.nZ; let s = 0, n = 0;
+  for (let iz = 0; iz < nZ; iz++) for (let ix = 0; ix < nX; ix++){
+    if (FUS.roi){ const u = (ix + 0.5) / nX, v = (iz + 0.5) / nZ; if (Math.hypot(u - FUS.roi.u, v - FUS.roi.v) > FUS.roi.r) continue; }
+    else if (!fusInside(G, ix, iz)) continue;
+    s += a[iz * nX + ix]; n++;
+  }
+  return n ? s / n : 0;
+}
+function fusTake(fr){
+  const G = FUS.geo; if (!G) return;
+  FUS.pd = fr;
+  if (!FUS.base) FUS.base = { pd: Float32Array.from(fr.pd), n: 1 };
+  const m = fusRoiMean(fr.pd, G), b = FUS.rest != null ? FUS.rest : m;
+  if (FUS.t < IOS.warm) FUS.rest = FUS.rest == null ? m : FUS.rest + (m - FUS.rest) * 0.15;
+  FUS.hist.push({ t: FUS.t, pd: m, d: b > 0 ? m / b - 1 : 0, u: IOS.u, tb: iosTb() });
+  if (FUS.hist.length > 4000) FUS.hist.shift();
+  /* block average: stimulus vs rest, for the ΔPD/PD map */
+  const N = G.nX * G.nZ;
+  if (!FUS.blk) FUS.blk = { on: new Float32Array(N), off: new Float32Array(N), nOn: 0, nOff: 0 };
+  const tb = iosTb();
+  if (FUS.t > IOS.warm && tb != null){
+    const into = tb < IOS.onS ? "on" : "off", a = FUS.blk[into];
+    for (let i = 0; i < N; i++) a[i] += fr.pd[i];
+    FUS.blk[into === "on" ? "nOn" : "nOff"]++;
+  }
+}
+function fusDelta(){
+  const G = FUS.geo, B = FUS.blk; if (!G || !B || B.nOn < 3 || B.nOff < 3) return null;
+  const N = G.nX * G.nZ, o = new Float32Array(N);
+  for (let i = 0; i < N; i++){ const on = B.on[i] / B.nOn, off = B.off[i] / B.nOff; o[i] = off > 1e-6 ? on / off - 1 : 0; }
+  return o;
+}
+/* ── ULM: bubbles localised frame by frame, built up over minutes (Errico et al. 2015) ─────────────────────────────── */
+function fusUlmStep(sdt){
+  const G = fusGeo(), U = FUS.ulm; if (!G || !U.on || !STK.Q) return;
+  const nX = G.nX, nZ = G.nZ, sub = 8, W = nX * sub, H = nZ * sub, NU = W * H;
+  if (!U.dens || U.dens.length !== NU){ U.dens = new Float32Array(NU); U.vel = new Float32Array(NU); U.n = 0; U.t = 0; }
+  /* each model second, a few thousand bubbles pass; each is put at the centre of the piece it is in, to λ/10 */
+  const nb = Math.min(20000, Math.round(3000 * sdt));
+  const prec = fusLam() / 10;
+  for (let b = 0; b < nb; b++){
+    const i = (Math.random() * G.n) | 0, c = G.ch[i], Q = STK.Q[c] || 0;
+    if (Math.abs(Q) < 1) continue;                                      // no flow: no bubble passes
+    const ix = G.vox[i] % nX, iz = (G.vox[i] / nX) | 0;
+    const jx = Math.floor((ix + Math.random()) * sub + fusGauss() * prec / G.px * sub);
+    const jz = Math.floor((iz + Math.random()) * sub + fusGauss() * prec / G.px * sub);
+    if (jx < 0 || jz < 0 || jx >= W || jz >= H) continue;
+    const u = jz * W + jx, r = G.rad[i];
+    U.dens[u] += 1; U.vel[u] += Math.abs(Q) / (Math.PI * Math.max(0.25, r * r)) / 1000 * (G.uz[i] >= 0 ? 1 : -1);
+  }
+  U.n += nb; U.t += sdt;
+}
+/* ── FOCUSED-ULTRASOUND BBB OPENING (the Aubert/Hynynen protocol) ──────────────────────────────────────────────────── */
+function fusBbbZ(){ return FUS.bbb.z != null ? FUS.bbb.z : 600; }
+function fusBbbFocus(){ return tpmFocus(fusBbbZ()); }
+/* the −6 dB focal spot of the 0.558 MHz transducer used in Jordão et al. 2010: about 1.5 mm across and 10 mm long --
+   wider than this whole dataset is deep, which is why one spot opens the barrier through the full cortical thickness */
+function fusBbbSpot(){ return { w: 750, l: 5000 }; }
+function fusBbbStart(){
+  const b = FUS.bbb;
+  b.run = { t: 0, spot: 0, nb: 0, mpa: b.ctrl ? 0.09 : b.mpa, det: null, stop: false };
+  b.t = 0; b.uh = 0; b.pk = 0; b.dose = 0; b.hist = []; b.note = "";
+  if (!STK.on) b.note = "The blood-flow model is off: the bubbles have nothing to circulate in.";
+}
+function fusBbbStop(){ FUS.bbb.run = null; }
+function fusBbbStep(sdt){
+  const b = FUS.bbb, R = b.run; if (!R) return;
+  R.t += sdt; b.t = R.t;
+  /* one burst a second (b.prf), each b.burst ms long */
+  const nB = Math.floor(R.t * b.prf) - R.nb;
+  if (nB > 0){
+    R.nb += nB;
+    for (let i = 0; i < nB; i++){
+      /* THE FEEDBACK CONTROLLER (O'Reilly & Hynynen 2012): the pressure is raised 3 kPa a burst until the bubbles'
+         ultraharmonics (1.5 f0, 2.5 f0) rise above three times the baseline; then it is dropped to b.tgt % of that
+         pressure and held there. 50 % opened 47 of 48 spots with no damage; 75 % caused oedema in most. */
+      if (b.ctrl && !R.det) R.mpa += 0.003;
+      const p = R.mpa;
+      /* the bubbles' answer: stable oscillation above ~0.15 MPa, inertial collapse (broadband, damage) above ~0.45 */
+      const uh = Math.max(0, (p - 0.15) / 0.2) * (0.8 + 0.4 * Math.random());
+      b.uh = uh; b.pk = Math.max(b.pk, p);
+      if (b.ctrl && !R.det && uh > 1){ R.det = p; R.mpa = p * b.tgt / 100; }
+      /* the opening itself: an exposure measure, roughly (p − threshold) × burst length × bursts (MODEL of the
+         pressure-dependence in Jordão 2010 and O'Reilly 2012; the real threshold in mouse is ~0.3 MPa at 0.5 MHz) */
+      const eff = Math.max(0, p - 0.12), cur = R.det ? R.mpa : p;
+      b.dose += eff * (b.burst / 1000) * (1 + 0.5 * Math.random());
+      if (cur > 0.45) b.note = "⚠ Inertial cavitation: the bubbles collapse instead of oscillating — this is where red cells leak out and the tissue is damaged.";
+    }
+  }
+  if (R.t >= b.dur){ fusBbbApply(); R.stop = true; FUS.bbb.run = null; }
+}
+/* when the sonication ends: the vessels in the focus are made leaky, in the three patterns Cho et al. 2011 saw under a
+   two-photon microscope -- fast (most), sustained, and slow (5-15 min later), mostly in vessels under 25 µm */
+function fusBbbApply(){
+  const b = FUS.bbb, N = STK.net; if (!N) return;
+  const F = fusBbbFocus(), S = fusBbbSpot(), opened = [], B0 = tpmBasis(), ctr = tpmCentre();
+  const p = b.run ? b.run.mpa : b.mpa;
+  /* the standard protocol (0.3 MPa, 10 ms bursts at 1 Hz for 120 s) gives a dose of ~0.22, taken here as a full
+     exposure; small vessels open far more readily (35 of the 52 leaky vessels in Cho et al. 2011 were under 25 µm).
+     MODEL: the real dependence on pressure and dose is steeper and differs between animals, which is why the feedback
+     controller exists at all. */
+  const str = 0.55 * Math.max(0, Math.min(1, (p - 0.12) / 0.25)) * Math.min(1, b.dose / 0.22) * Math.min(1, b.mb / 160);
+  for (let s = 0; s < b.spots; s++){
+    const B = tpmBasis(), off = (s - (b.spots - 1) / 2) * b.gap;
+    const c = F.clone().addScaledVector(B.e1, off);
+    for (let ci = 0; ci < N.nc; ci++){
+      if (N.ghost && N.ghost[ci]) continue;
+      const k = (N.off[ci] + N.off[ci+1] - 1) >> 1, i0 = N.cp[k], r = N.rad[i0];
+      const d = Math.hypot(N.pos[i0*3] - c.x, N.pos[i0*3+1] - c.y, N.pos[i0*3+2] - c.z);
+      if (d > S.w) continue;
+      const pr = str * Math.exp(-((d / S.w) ** 2)) * (r < 12.5 ? 1 : r < 25 ? 0.6 : 0.3);
+      if (Math.random() > pr) continue;
+      /* the three patterns Cho et al. 2011 saw under a two-photon microscope: fast (34/52), sustained (7/52) and
+         slow, starting 5-15 min later (11/52); 35 of the 52 leaky vessels were under 25 µm across */
+      const u = Math.random(), kind = u < 0.67 ? "fast" : u < 0.80 ? "sust" : "slow";
+      const q = new THREE.Vector3(N.pos[i0*3], N.pos[i0*3+1], N.pos[i0*3+2]);
+      opened.push({ c: ci, p: q, r, kind, z: q.clone().sub(ctr).dot(B0.n), t0: tpmNow() + (kind === "slow" ? 300 + Math.random() * 600 : 0), str: pr });
+    }
+  }
+  opened.sort((a, c) => c.str - a.str); if (opened.length > 3000) opened.length = 3000;
+  b.opened = b.opened.concat(opened);
+  b.hist.push({ t: tpmNow(), n: opened.length, p, dose: b.dose, ctrl: b.ctrl, det: b.run && b.run.det });
+  /* the dye in the plasma now leaks out where the barrier opened -- visible with the two-photon microscope */
+  /* only a sample is drawn: each leak point costs the two-photon picture a blur over tens of µm */
+  const step = Math.max(1, Math.ceil(opened.length / 60));
+  for (let i = 0; i < opened.length; i += step){ const o = opened[i]; TPM.vfx.push({ kind: "leak", p: o.p.clone(), z: o.z, t0: o.t0, bbb: true, str: o.str }); }
+  const nf = opened.filter(o => o.kind === "fast").length, ns = opened.filter(o => o.kind === "sust").length, nl = opened.length - nf - ns;
+  b.note = opened.length ? "Barrier opened in " + opened.length + " vessel segments (" + nf + " fast, " + ns + " sustained, " + nl + " slow, starting 5-15 min later — the three patterns of Cho et al. 2011). Switch to the 2P microscope with a plasma dye to see it leak out."
+    : "No opening: too little pressure, too few bubbles, or too short a sonication.";
+  try { flashWarn((opened.length ? "✓ BBB opened · " : "— No opening · ") + opened.length + " segments · " + p.toFixed(2) + " MPa", 3000, opened.length ? "#3fb950" : "#f0a742"); } catch (e){}
+}
+function fusBbbClear(){ const b = FUS.bbb; b.opened = []; b.dose = 0; b.note = ""; TPM.vfx = TPM.vfx.filter(v => !v.bbb); TPM.dirty = true; }
+/* ── THE FRAME LOOP ─────────────────────────────────────────────────────────────────────────────────────────────── */
+async function fusStart(){
+  if (FUS.starting) return; FUS.starting = true;
+  try {
+    if (!DSX.flowNet){ FUS.msg = "fUS needs the blood-flow network (MICrONS only)."; return; }
+    if (!STK.on){ FUS.msg = "Starting the blood-flow model…"; await setStroke(true, { quiet: true, rbc: false }); }
+    if (!STK.on){ FUS.msg = "The blood-flow model did not start."; return; }
+    FUS.msg = ""; FUS.t = 0; FUS.hist = []; FUS.blk = null; FUS.rest = null; FUS.base = null;
+    IOS.t = 0; IOS.env = [0, 0, 0]; IOS.u = 0; IOS.w = null; IOS._ld = -1; IOS.uHist = [];
+    iosDilation(); STK.dirty = true; simRecommend("img");
+  } finally { FUS.starting = false; }
+}
+function fusFrame(dt, k){
+  if (TPM.scanLine) TPM.scanLine.visible = false; if (TPM.beamMesh) TPM.beamMesh.visible = false;
+  try { if (TPM.rigAnim && TPM.rigAnim.fus) fusRigAnim(dt * (k || 0), TPM.rigAnim); } catch (e){}
+  const sdt = dt * (k || 0);
+  if (FUS.bbb.run && sdt > 0) fusBbbStep(sdt);
+  if (!(TPM.laserOn && TPM.live) || !k) return;
+  if (!STK.on || !STK.net || !IOS.dil){ fusStart(); return; }
+  IOS.t = FUS.t; iosStim(sdt);
+  if (!STK.Q){ FUS.msg = "Solving the blood flow…"; return; }
+  if (!fusGeo()){ FUS.msg = "Waiting for the flow model."; return; }
+  FUS.msg = "";
+  if (FUS.ulm.on) fusUlmStep(sdt);
+  FUS.due = (FUS.due || 0) + sdt / Math.max(0.1, FUS.rep); const t0 = performance.now(); let made = 0;
+  while (FUS.due >= 1 && performance.now() - t0 < 12){ FUS.due -= 1; FUS.t += FUS.rep; const fr = fusBlock(); if (!fr) break; fusTake(fr); made++; }
+  if (FUS.due > 3) FUS.due = 3;
+  if (made){ fusPaint(); TPM.dirty = true; TPM.newFrame = true;
+    try { const A = TPM.rigAnim; if (A && A.sensor && FUS.cv){ A.sensor.material.map.image = FUS.cv; A.sensor.material.map.needsUpdate = true; } } catch (e){} }
+}
+/* ── PAINT ─────────────────────────────────────────────────────────────────────────────────────────────────────── */
+const FUS_CM = [[0, [0, 0, 8]], [0.2, [40, 0, 70]], [0.45, [150, 20, 60]], [0.7, [240, 110, 20]], [1, [255, 250, 190]]];   // hot, as power Doppler is usually shown
+function fusCol(u){ u = Math.max(0, Math.min(1, u)); for (let k = 1; k < FUS_CM.length; k++) if (u <= FUS_CM[k][0]){ const [a, A] = FUS_CM[k-1], [b, Bc] = FUS_CM[k], f = (u - a) / (b - a);
+  return [A[0] + (Bc[0] - A[0]) * f, A[1] + (Bc[1] - A[1]) * f, A[2] + (Bc[2] - A[2]) * f]; } return FUS_CM[FUS_CM.length-1][1]; }
+function fusPaint(){
+  const G = FUS.geo, fr = FUS.pd; if (!G) return;
+  const U = FUS.ulm, ulm = FUS.view === "ulm" && U.dens;
+  const nX = ulm ? G.nX * 8 : G.nX, nZ = ulm ? G.nZ * 8 : G.nZ;
+  const cv = FUS.cv || (FUS.cv = document.createElement("canvas")); cv.width = nX; cv.height = nZ;
+  const g = cv.getContext("2d"), im = g.createImageData(nX, nZ), D = im.data;
+  const put = (i, c) => { D[i*4] = c[0]; D[i*4+1] = c[1]; D[i*4+2] = c[2]; D[i*4+3] = 255; };
+  const div = (x, s) => { const t = Math.max(-1, Math.min(1, x / s)); return t >= 0 ? [255, 255 - 200 * t, 255 - 230 * t] : [255 + 230 * t, 255 + 170 * t, 255]; };
+  if (ulm){
+    const d = U.dens, hi = Math.max(1e-6, lspPct(d, 0.999));
+    for (let i = 0; i < nX * nZ; i++){
+      if (FUS.view === "ulm" && FUS.ulmV && d[i] > 0){ const v = U.vel[i] / d[i]; put(i, div(v, 10)); }
+      else put(i, fusCol(Math.pow(Math.min(1, d[i] / hi), 0.5)));
+    }
+  } else if (!fr){ g.fillStyle = "#000"; g.fillRect(0, 0, nX, nZ); return; }
+  else if (FUS.view === "cd"){
+    const nyq = fusNyq(), hi = Math.max(1e-6, lspPct(fr.pd, 0.99));
+    for (let i = 0; i < nX * nZ; i++){ const w = Math.min(1, fr.pd[i] / hi);
+      if (fr.mdl && fr.mdl[i]){ const u = 40 * w; put(i, [u, u, u]); continue; }        // modelled: no velocity to show
+      const c = div(fr.cd[i], nyq); put(i, [c[0] * w, c[1] * w, c[2] * w]); }
+  } else if (FUS.view === "dpd"){
+    const o = fusDelta(); if (!o){ g.fillStyle = "#000"; g.fillRect(0, 0, nX, nZ); g.putImageData(g.getImageData(0,0,nX,nZ), 0, 0); FUS.scale = null; }
+    else { const s = Math.max(0.01, lspPct(Float32Array.from(o, Math.abs), 0.98)); FUS.scale = s;
+      for (let i = 0; i < nX * nZ; i++) put(i, fr.mdl && fr.mdl[i] ? [45, 45, 45] : div(o[i], s)); }
+  } else {
+    const hi = Math.max(1e-6, lspPct(fr.pd, 0.995)) / Math.max(0.1, FUS.gain);
+    for (let i = 0; i < nX * nZ; i++) put(i, fusCol(Math.pow(Math.min(1, fr.pd[i] / hi), 0.6)));
+  }
+  g.putImageData(im, 0, 0);
+}
+/* ── THE 3D RIG: the array over the window, the therapy transducer beside it ─────────────────────────────────────
+   The rig's own frame (as the other rigs here): +y is up out of the brain, the group's origin is the probe's face
+   FUS.wd mm over the glia limitans, so the glia limitans is at y = -FUS.wd and a depth of z µm is at y = -FUS.wd - z/1000. */
+function fusRigBuild(){
+  const grp = new THREE.Group(), mm = 1000, A = { fus: true };
+  const mat = (c, op, e, mt) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5, metalness: mt != null ? mt : 0.3, transparent: op < 1, opacity: op, emissive: e || 0x000000, side: THREE.DoubleSide, depthWrite: op >= 1 });
+  const add = (m, x, y, z) => { m.position.set(x * mm, y * mm, z * mm); m.traverse(o => { o.userData.cut = true; }); grp.add(m); return m; };
+  const leadM = new THREE.LineBasicMaterial({ color: 0xc9d1d9, transparent: true, opacity: 0.7 });
+  const tag = (t, part, side, h) => { if (!TPM.rigLabels) return; try { const H = h || 5000, [px, py, pz] = [part[0], part[1], part[2] || 0], qx = px + side * 30;
+    const sp = textSprite([t], { fit: true, border: "#8b949e" }); sp.scale.set(H * sp.userData.aspect, H, 1); sp.center.set(side < 0 ? 1 : 0, 0.5); sp.position.set(qx * mm, py * mm, pz * mm); grp.add(sp);
+    grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(px * mm, py * mm, pz * mm), new THREE.Vector3(qx * mm, py * mm, pz * mm)]), leadM)); } catch (e){} };
+  const live = TPM.laserOn && TPM.live, K = rigKit(grp, mm);
+  const WD = FUS.wd, yW = -WD, yG = yW + (WIN_GAP + 150) / mm;              // the glia limitans, and the glass's top
+  const B = tpmBasis(), qi = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.n.clone().negate()).invert();
+  const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm;
+  const cor = FUS.plane === "cor", AW = FUS.nEl * FUS.pitch / 1000;         // the array's length, mm
+  const yd = z => yW - z / 1000;                                            // a depth in µm → y in the rig
+  /* the probe: housing, nose, acoustic lens and the row of elements; it looks straight down at the window */
+  { const pg = new THREE.Group();
+    pg.add(new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 26 * mm, 12 * mm), mat(0x30363d, 1, 0, 0.5)));
+    const nose = new THREE.Mesh(new THREE.BoxGeometry((AW + 1) * mm, 5 * mm, 14 * mm), mat(0x21262d, 1, 0, 0.4)); nose.position.y = -15.5 * mm; pg.add(nose);
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 1.2 * mm, 3 * mm), mat(0x9fb4c8, 0.6, 0, 0.1)); lens.position.y = -18.3 * mm; pg.add(lens);
+    const el = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06 * mm, 1.2 * mm, 2.4 * mm), mat(0xd4af37, 1, 0, 0.8), FUS.nEl), m4 = new THREE.Matrix4();
+    for (let i = 0; i < FUS.nEl; i++){ m4.makeTranslation(((i - (FUS.nEl - 1) / 2) * FUS.pitch / 1000) * mm, -17.2 * mm, 0); el.setMatrixAt(i, m4); }
+    pg.add(el);
+    pg.position.set(wx * mm, (yG + 20.5) * mm, wz * mm); if (!cor) pg.rotation.y = Math.PI / 2;
+    pg.traverse(o => { o.userData.cut = true; }); grp.add(pg); A.probe = pg;
+    tag(FUS.nEl + " elements, " + FUS.pitch + " µm apart · " + FUS.f0 + " MHz · λ " + Math.round(fusLam()) + " µm", [wx + AW / 2, yG + 20.5, wz], 1, 5200);
+    const gel = new THREE.Mesh(new THREE.CylinderGeometry(7 * mm, 7 * mm, 18 * mm, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
+    add(gel, wx, yG + 9, wz);
+    tag("Degassed saline over a PMP (TPX) window: plastic passes sound where glass reflects it", [wx - 7, yG + 9, wz], -1, 4200); }
+  /* the imaging plane, where it cuts the brain */
+  { const h = (FUS.zMax - FUS.zTop) / 1000, pl = new THREE.Mesh(new THREE.PlaneGeometry(FUS.fov / 1000 * mm, h * mm),
+      new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: live ? 0.16 : 0.06, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    if (!cor) pl.rotation.y = Math.PI / 2;
+    add(pl, wx, yd((FUS.zTop + FUS.zMax) / 2), wz); A.plane = pl;
+    const fr = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(FUS.fov / 1000 * mm, h * mm)), new THREE.LineBasicMaterial({ color: 0xff7a45, transparent: true, opacity: 0.5 }));
+    if (!cor) fr.rotation.y = Math.PI / 2; add(fr, wx, yd((FUS.zTop + FUS.zMax) / 2), wz);
+    tag((cor ? "Coronal" : "Sagittal") + " imaging plane · " + (FUS.fov / 1000).toFixed(1) + " mm wide, " + FUS.slice + " µm thick, to " + (FUS.zMax / 1000).toFixed(1) + " mm deep", [wx + FUS.fov / 2000, yd(FUS.zTop) + 0.4, wz], 1, 4200); }
+  /* the therapy transducer, aimed at the same place from one side */
+  { const b = FUS.bbb, run = !!b.run, tg = new THREE.Group();
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(16 * mm, 28, 16, 0, Math.PI * 2, 0, 0.95), mat(run ? 0x8a3b2a : 0x484f58, 1, run ? 0x3a1008 : 0, 0.6));
+    bowl.rotation.x = Math.PI; tg.add(bowl);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(16.5 * mm, 16.5 * mm, 8 * mm, 32, 1, true), mat(0x30363d, 1, 0, 0.5)); rim.position.y = 4 * mm; tg.add(rim);
+    tg.position.set((wx + 30) * mm, (yG + 26) * mm, wz * mm); tg.rotation.z = 0.5;
+    tg.traverse(o => { o.userData.cut = true; }); grp.add(tg); A.tx = tg; A.txBowl = bowl;
+    tag("Therapy transducer · " + b.f + " MHz, focused" + (run ? " · SONICATING " + b.t.toFixed(0) + " / " + b.dur + " s" : ""), [wx + 46, yG + 26, wz], 1, 5200);
+    if (run || b.opened.length){
+      const S = fusBbbSpot();
+      for (let s = 0; s < b.spots; s++){
+        const off = (s - (b.spots - 1) / 2) * b.gap / 1000;
+        const sp = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: run ? 0xff5a3c : 0x3fb950, transparent: true, opacity: run ? 0.28 : 0.14, depthWrite: false, blending: THREE.AdditiveBlending }));
+        sp.scale.set(S.w / 1000 * mm, S.l / 1000 * mm, S.w / 1000 * mm);
+        add(sp, cor ? wx + off : wx, yd(fusBbbZ()), cor ? wz : wz + off);
+      }
+      tag(b.spots + (b.spots > 1 ? " focal spots, " + (b.gap / 1000).toFixed(1) + " mm apart, at " : " focal spot at ") + fusBbbZ() + " µm" + (b.opened.length ? " · " + b.opened.length + " segments leaking" : ""), [wx - 1, yd(fusBbbZ()), wz], -1, 4200);
+    } }
+  tag("Cranial window", [wx - 6, yG, wz], -1);
+  /* the scanner and its PC */
+  K.pc(195, 100, 0, () => FUS.cv, "fUS · power Doppler", A); tag("Ultrafast scanner: " + FUS.angles + " angles → " + fusFrameRate().toFixed(0) + " images/s → SVD filter → power Doppler", [215, 160], 1, 6000);
+  { const D = K.driver(70, -46, -100, 56, 24, 44, ["fUS scanner", FUS.prf + " Hz PRF, " + FUS.angles + " angles", "block " + FUS.nFr + " fr = " + (FUS.nFr / fusFrameRate() * 1000).toFixed(0) + " ms"], !!TPM.laserOn);
+    K.cable([[wx, yG + 33, wz], [wx + 14, yG + 44, -30], [40, 0, -120], D.backIn, D.back], 1.2, 0x161b22);
+    K.cable([[82, -34, -122.4], [120, -50, -130], [150, 60, -80], [150, 140, -26], [160, 150, -26], [174.5, 150, -26]], 1, 0x161b22);
+    tag("Scanner: pulses, receives, compounds and filters", [98, -34, -100], 1, 4000); }
+  TPM.rigAnim = A; return grp;
+}
+function fusRigAnim(sdt, A){
+  const b = FUS.bbb, run = !!b.run;
+  if (A.plane) A.plane.material.opacity = TPM.laserOn && TPM.live ? 0.11 + 0.07 * Math.abs(Math.sin(performance.now() / 300)) : 0.06;
+  if (A.txBowl){ const on = run && (b.t * b.prf % 1) < Math.min(0.9, b.burst / 1000 * b.prf + 0.08);
+    A.txBowl.material.emissive.setHex(on ? 0xff4010 : run ? 0x3a1008 : 0x000000); }
+}
+/* ── THE PANEL ─────────────────────────────────────────────────────────────────────────────────────────────────── */
+function fusDraw(P, g){
+  const W = P.W;
+  g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🔊 Functional ultrasound", 40, 74);
+  tpmTechBtn(P, g, 450, 30, 548);
+  vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Probe ON" : "Probe off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
+  vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
+  const tabs = [["rig", "Rig"], ["probe", "Probe"], ["dop", "Doppler"], ["stim", "Stimulus"], ["ulm", "ULM"], ["bbb", "BBB opening"]];
+  const tw = Math.floor(1040 / tabs.length);
+  tabs.forEach(([k, l], i) => vrpBtn(P, g, 40 + i * tw, 112, tw - 6, 62, l, () => { TPM.tab = k; }, { on: TPM.tab === k, key: "tab" + k, size: 21 }));
+  if (!tabs.some(t => t[0] === TPM.tab)) TPM.tab = "rig";
+  ({ rig: fusTabRig, probe: fusTabProbe, dop: fusTabDop, stim: fusTabStim, ulm: fusTabUlm, bbb: fusTabBbb })[TPM.tab](P, g, 40, 200, 1040);
+  fusMonitor(P, g, 1110, 112, 650);
+}
+function fusMonitor(P, g, x, y, s){
+  const top = 52, S = s - top, aspect = (FUS.zMax - FUS.zTop) / FUS.fov;
+  let w = s, h = w * aspect; if (h > S){ h = S; w = h / Math.max(0.05, aspect); }
+  const ix = x + (s - w) / 2, iy = y + top + (S - h) / 2;
+  const G = FUS.geo;
+  g.fillStyle = "#000"; g.fillRect(x, y, s, s);
+  if (FUS.cv && (FUS.pd || FUS.view === "ulm")){ g.imageSmoothingEnabled = FUS.smooth !== false; g.drawImage(FUS.cv, ix, iy, w, h); g.imageSmoothingEnabled = true; }
+  else tpmLines(g, FUS.msg || (TPM.laserOn ? "Press ▶ Live: the array sends plane waves and builds a power-Doppler image of this plane." : "The probe is off."), x + 30, y + s / 2 - 20, s - 60, 26, "#aaa", 4);
+  /* where the data end */
+  if (G && FUS.pd){ const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+    const bx = cl(ix + (G.dat.x0 + FUS.fov / 2) / FUS.fov * w, ix, ix + w), bx1 = cl(ix + (G.dat.x1 + FUS.fov / 2) / FUS.fov * w, ix, ix + w);
+    const by = cl(iy + (G.dat.z0 - FUS.zTop) / (FUS.zMax - FUS.zTop) * h, iy, iy + h), by1 = cl(iy + (G.dat.z1 - FUS.zTop) / (FUS.zMax - FUS.zTop) * h, iy, iy + h);
+    g.strokeStyle = "rgba(255,216,74,0.8)"; g.setLineDash([4, 4]); g.lineWidth = 2; g.strokeRect(bx, by, bx1 - bx, by1 - by); g.setLineDash([]); }
+  if (FUS.roi){ g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(ix + FUS.roi.u * w, iy + FUS.roi.v * h, Math.max(5, FUS.roi.r * w), 0, 7); g.stroke(); }
+  const sb = FUS.fov > 3000 ? 1000 : 500, L = sb / FUS.fov * w;
+  g.fillStyle = "#fff"; g.fillRect(x + s - L - 24, y + s - 34, Math.max(10, L), 8); tpmTxt(g, sb >= 1000 ? (sb / 1000) + " mm" : sb + " µm", x + s - L - 24, y + s - 44, 24, "#fff");
+  const vn = { pd: "Power Doppler: blood volume", cd: "Colour Doppler: axial velocity (red towards the probe)", dpd: "ΔPD/PD: stimulus vs rest", ulm: FUS.ulmV ? "ULM: bubble velocity" : "ULM: bubble density" }[FUS.view];
+  tpmTxt(g, vn + (FUS.view === "dpd" && FUS.scale ? " · ±" + (FUS.scale * 100).toFixed(0) + " %" : FUS.view === "cd" ? " · ±" + fusNyq().toFixed(1) + " mm/s" : "") + " · t " + FUS.t.toFixed(0) + " s" + (IOS.u ? " · STIMULUS" : ""), x + 16, y + 36, 23, IOS.u ? "#7dffa0" : "#fff", s - 40);
+  const V = [["pd", "Power"], ["cd", "Colour"], ["dpd", "ΔPD/PD"], ["ulm", "ULM"]];
+  V.forEach(([k, l], i) => vrpBtn(P, g, x + i * 120, y + s + 14, 114, 52, l, () => { FUS.view = k; fusPaint(); }, { on: FUS.view === k, key: "fv" + k, size: 21 }));
+  const yy = y + s + 100;
+  tpmTxt(g, fusNx() + " × " + fusNz() + " voxels of " + FUS.px + " µm, " + FUS.slice + " µm thick · one image per " + FUS.rep.toFixed(1) + " s (" + FUS.nFr + " frames at " + fusFrameRate().toFixed(0) + " Hz)", x, yy, 22, "#d1fae5", s + 40);
+  tpmTxt(g, "Clutter filter keeps blood faster than " + fusVcut().toFixed(2) + " mm/s · wraps above ±" + fusNyq().toFixed(1) + " mm/s", x, yy + 32, 22, "#d1fae5", s + 40);
+  tpmTxt(g, "Dashed yellow: where this dataset ends. Beyond it the image is a MODEL of an average cortex.", x, yy + 66, 19, "#8b949e", s + 40);
+  P.btns.push({ x, y, w: s, h: s, key: P.id + ":fusmon", hold: null, act: () => {
+    const p = TPM.ptr; if (!p) return; const u = (p.x - ix) / w, v = (p.y - iy) / h; if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    FUS.roi = FUS.roi && Math.hypot(FUS.roi.u - u, FUS.roi.v - v) < 0.06 ? null : { u, v, r: 0.08 }; FUS.hist = []; FUS.rest = null; } });
+}
+function fusTabRig(P, g, X, Y, W){
+  let y = tpmLines(g, "Functional ultrasound: no dye and no light. The array sends flat sound waves through the whole plane 500 times a second, and what moves fastest in the returning echoes is the blood. The power left after the filter is the blood volume in each voxel -- a voxel is ~100 µm across and holds a whole capillary bed, so fUS never shows one capillary, but it reaches the whole depth of the brain, which no microscope here does.", X, Y, W, 23, "#c9d1d9", 5) + 8;
+  FUS_PARTS.forEach(([id, name], i) => vrpBtn(P, g, X + (i % 4) * 260, y + Math.floor(i / 4) * 62, 252, 54, name, () => { FUS.info = FUS.info === id ? "" : id; }, { on: FUS.info === id, key: "fus" + id, size: 20 }));
+  y += 2 * 62 + 10;
+  const part = FUS_PARTS.find(q => q[0] === FUS.info);
+  y = tpmLines(g, part ? part[1] + ": " + part[2] : "Press a part to see what it does.", X, y + 20, W, 23, part ? "#ffe9a0" : "#8b949e", 5) + 10;
+  [["cor", "Coronal plane"], ["sag", "Sagittal plane"]].forEach(([k, l], i) => vrpBtn(P, g, X + i * 260, y, 250, 56, l, () => { FUS.plane = k; FUS.geo = null; TPM.built = ""; }, { on: FUS.plane === k, key: "fpl" + k, size: 22 }));
+  y += 76;
+  vrpBtn(P, g, X, y, 220, 58, WIN.on ? "Window on" : "Show window", () => winShow(!WIN.on), { on: WIN.on, key: "win", size: 24 });
+  vrpBtn(P, g, X + 230, y, 220, 58, mouseVis() ? "Mouse on" : "Show mouse", () => mouseShow(!mouseVis()), { on: mouseVis(), key: "mouse", size: 24 });
+  vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the probe in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
+  vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
+  vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
+  tpmLines(g, "Sources: Macé et al. 2011 Nat Methods 8:662 (fUS); Demené et al. 2015 IEEE TMI 34:2271 (SVD clutter filter); Errico et al. 2015 Nature 527:499 (ULM); Tournissac et al. 2022 Neurophotonics 9:031921 (a PMP window and the probe's numbers). Every voxel here is computed from this dataset's vessels and the blood-flow model; outside the dataset it is a MODEL.", X, y + 76, W, 21, "#8b949e", 4);
+}
+function fusTabProbe(P, g, X, Y, W){
+  let y = Y + 10;
+  tpmSlider(P, g, X, y, 500, "Centre frequency " + FUS.f0 + " MHz (λ " + Math.round(fusLam()) + " µm)", FUS.f0, 5, 20, v => { FUS.f0 = Math.round(v); FUS.geo = null; TPM.built = ""; }, { step: 1, key: "ff0" });
+  tpmSlider(P, g, X + 540, y, 500, "Angles " + FUS.angles + " → " + fusFrameRate().toFixed(0) + " images/s", FUS.angles, 1, 21, v => { FUS.angles = Math.round(v); }, { step: 2, key: "fang" });
+  y += 90;
+  tpmSlider(P, g, X, y, 500, "Field " + (FUS.fov / 1000).toFixed(1) + " mm", FUS.fov, 1000, 12800, v => { FUS.fov = Math.round(v / 200) * 200; FUS.geo = null; TPM.built = ""; }, { step: 200, key: "ffov" });
+  tpmSlider(P, g, X + 540, y, 500, "Depth to " + (FUS.zMax / 1000).toFixed(1) + " mm", FUS.zMax, 500, 8000, v => { FUS.zMax = Math.round(v / 100) * 100; FUS.geo = null; TPM.built = ""; }, { step: 100, key: "fzm" });
+  y += 90;
+  tpmSlider(P, g, X, y, 500, "Voxel " + FUS.px + " µm in the plane", FUS.px, 50, 300, v => { FUS.px = Math.round(v / 10) * 10; FUS.geo = null; }, { step: 10, key: "fpx" });
+  tpmSlider(P, g, X + 540, y, 500, "Slice thickness " + FUS.slice + " µm", FUS.slice, 100, 1000, v => { FUS.slice = Math.round(v / 50) * 50; FUS.geo = null; }, { step: 50, key: "fsl" });
+  y += 90;
+  const res = fusLam();
+  y = tpmLines(g, "At " + FUS.f0 + " MHz the wavelength is " + Math.round(res) + " µm, so nothing smaller than about that is resolved however fine the voxels are set. A lower frequency reaches deeper (less absorption) but resolves less; a higher one is sharper but dies away within a few millimetres. A voxel of " + FUS.px + " × " + FUS.px + " × " + FUS.slice + " µm holds roughly " + Math.round(FUS.px * FUS.px * FUS.slice / 1e6 * 400) + " mm of capillary at a normal cortical density.", X, y, W, 23, res > FUS.px * 1.4 ? "#ffb070" : "#c9d1d9", 5) + 6;
+  tpmSlider(P, g, X, y + 10, 500, "Transmit power ×" + FUS.power.toFixed(2), FUS.power, 0.1, 3, v => { FUS.power = v; }, { step: 0.05, key: "fpow", log: true });
+  tpmSlider(P, g, X + 540, y + 10, 500, "Display gain ×" + FUS.gain.toFixed(2), FUS.gain, 0.2, 5, v => { FUS.gain = v; fusPaint(); }, { step: 0.05, key: "fgain", log: true });
+}
+function fusTabDop(P, g, X, Y, W){
+  let y = Y + 10;
+  tpmSlider(P, g, X, y, 500, "SVD: throw away the first " + FUS.svd + " of " + FUS.nFr + " components", FUS.svd, 1, Math.min(150, FUS.nFr - 10), v => { FUS.svd = Math.round(v); }, { step: 1, key: "fsvd" });
+  tpmSlider(P, g, X + 540, y, 500, "Block " + FUS.nFr + " frames (" + (FUS.nFr / fusFrameRate() * 1000).toFixed(0) + " ms)", FUS.nFr, 50, 600, v => { FUS.nFr = Math.round(v / 10) * 10; }, { step: 10, key: "fnfr" });
+  y += 90;
+  y = tpmLines(g, "The brain pulses and breathes, and that motion returns far more echo than the blood does. In the SVD of a block the first components are exactly that -- slow and spread over the whole image -- so throwing them away leaves the blood. Throw away too few and the tissue stays in (the picture goes bright everywhere); too many and the slowest blood goes with it: here that is everything below " + fusVcut().toFixed(2) + " mm/s, which is the capillary range (~0.3-1 mm/s).", X, y, W, 23, fusVcut() > 0.8 ? "#ffb070" : "#c9d1d9", 5) + 8;
+  const nyq = fusNyq();
+  y = tpmLines(g, "Velocity is measured from how far the echo's phase turns between images, so it wraps above ±" + nyq.toFixed(1) + " mm/s at " + fusFrameRate().toFixed(0) + " images a second: a pial artery faster than that shows up in the wrong colour. Power Doppler does not care -- it only counts how much blood is moving, which is why it is the one used for function.", X, y, W, 23, "#c9d1d9", 4) + 8;
+  tpmSlider(P, g, X, y + 10, 500, "One image per " + FUS.rep.toFixed(1) + " s", FUS.rep, 0.2, 5, v => { FUS.rep = Math.round(v * 10) / 10; }, { step: 0.1, key: "frep" });
+  const fr = FUS.pd;
+  if (fr && FUS.geo){ const G = FUS.geo; let mx = 0, s = 0, n = 0;
+    for (let iz = 0; iz < G.nZ; iz++) for (let ix = 0; ix < G.nX; ix++) if (fusInside(G, ix, iz)){ const v = fr.cbv[iz * G.nX + ix]; s += v; n++; mx = Math.max(mx, v); }
+    tpmLines(g, "In the dataset: mean blood volume " + (n ? (s / n * 100).toFixed(2) : "–") + " % of the voxel, highest " + (mx * 100).toFixed(1) + " % (a voxel on a pial vessel). A real cortex is 2-4 %.", X, y + 90, W, 23, "#d1fae5", 3); }
+}
+function fusTabStim(P, g, X, Y, W){
+  let y = Y + 6;
+  vrpBtn(P, g, X, y, 300, 56, (IOS.stim ? "☑" : "☐") + " Visual stimulus", () => { IOS.stim = !IOS.stim; }, { on: IOS.stim, key: "fstim", size: 22 });
+  [["all", "Whole screen"], ["spot", "A spot in the field"]].forEach(([k, l], i) => vrpBtn(P, g, X + 320 + i * 250, y, 240, 56, l, () => { IOS.area = k; IOS.w = null; }, { on: IOS.area === k, key: "far" + k, size: 21 }));
+  y += 74;
+  tpmSlider(P, g, X, y, 500, "Stimulus " + IOS.onS + " s on", IOS.onS, 2, 30, v => { IOS.onS = Math.round(v); FUS.blk = null; }, { step: 1, key: "fon" });
+  tpmSlider(P, g, X + 540, y, 500, "Rest " + IOS.offS + " s between", IOS.offS, 5, 60, v => { IOS.offS = Math.round(v); FUS.blk = null; }, { step: 1, key: "foff" });
+  y += 90;
+  fusPlot(g, X, y, W, 250, 90, "Power Doppler" + (FUS.roi ? " in your ROI" : " over the data"));
+  y += 262;
+  const h = FUS.hist.filter(e => e.tb != null && e.tb < IOS.onS), pk = h.length ? Math.max.apply(null, h.map(e => e.d)) : NaN;
+  const B = FUS.blk;
+  y = tpmLines(g, (isFinite(pk) ? "Peak ΔPD/PD " + (pk * 100).toFixed(1) + " % during the stimulus. " : "") + "Power Doppler follows blood VOLUME, so the response is large (10-30 % in Macé et al. 2011) and slow -- seconds, not milliseconds. It is the same dilation the intrinsic-signal and two-photon techniques see, measured a different way. The number here usually runs above that range, because two things rise together: more blood in the voxel, and blood that was too slow for the clutter filter now moving fast enough to be counted. Take out fewer SVD components and the second part shrinks." + (B && B.nOn > 2 ? " Blocks averaged: " + B.nOn + " stimulus images, " + B.nOff + " rest." : ""), X, y, W, 23, "#c9d1d9", 4);
+  vrpBtn(P, g, X, y + 10, 260, 54, "Clear the blocks", () => { FUS.blk = null; FUS.hist = []; FUS.rest = null; }, { key: "fclr", size: 22 });
+  vrpBtn(P, g, X + 280, y + 10, 300, 54, FUS.view === "dpd" ? "Showing ΔPD/PD" : "Show the ΔPD/PD map", () => { FUS.view = "dpd"; fusPaint(); }, { on: FUS.view === "dpd", key: "fdpd", size: 22 });
+}
+function fusPlot(g, X, y, W, H, win, title){
+  g.fillStyle = "rgba(0,0,0,0.45)"; g.fillRect(X, y, W, H);
+  const h = FUS.hist, tE = FUS.t, L = X + 76, R = X + W - 12, T = y + 30, Bt = y + H - 24;
+  tpmTxt(g, title + " · last " + win + " s", X + 8, y + 22, 21, "#8b949e");
+  if (h.length < 2){ tpmTxt(g, "waiting for images…", L, (T + Bt) / 2, 22, "#666"); return; }
+  const seg = h.filter(e => e.t > tE - win); if (seg.length < 2) return;
+  let lo = Infinity, hi = -Infinity; for (const e of seg){ lo = Math.min(lo, e.d); hi = Math.max(hi, e.d); }
+  const sp = Math.max(0.02, (hi - lo) * 1.2), mid = (hi + lo) / 2; lo = mid - sp / 2; hi = mid + sp / 2;
+  const xx = t => L + (t - (tE - win)) / win * (R - L), yy = v => Bt - (v - lo) / (hi - lo) * (Bt - T);
+  for (const u of IOS.uHist){ if (u.t1 < tE - win) continue; g.fillStyle = "rgba(125,255,160,0.12)"; g.fillRect(xx(Math.max(u.t0, tE - win)), T, Math.max(2, xx(Math.min(u.t1, tE)) - xx(Math.max(u.t0, tE - win))), Bt - T); }
+  g.strokeStyle = "#444"; g.lineWidth = 1; g.beginPath(); g.moveTo(L, yy(0)); g.lineTo(R, yy(0)); g.stroke();
+  g.strokeStyle = "#ff8a3c"; g.lineWidth = 2.5; g.beginPath();
+  seg.forEach((e, i) => { const px = xx(e.t), py = yy(e.d); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke();
+  tpmTxt(g, (hi * 100).toFixed(1) + " %", X + 8, T + 8, 20, "#8b949e"); tpmTxt(g, (lo * 100).toFixed(1) + " %", X + 8, Bt, 20, "#8b949e");
+}
+function fusTabUlm(P, g, X, Y, W){
+  const U = FUS.ulm;
+  let y = tpmLines(g, "Ultrasound localisation microscopy (Errico et al. 2015 Nature 527:499): with only a few microbubbles in the field at a time, each one's echo is a blob whose CENTRE can be found far more precisely than the blob is wide -- about λ/10, here " + Math.round(fusLam() / 10) + " µm. Collect those centres over minutes and the capillaries appear, well below the diffraction limit. The cost is time: a map needs thousands of frames, and the mouse must stay still.", X, Y, W, 23, "#c9d1d9", 5) + 10;
+  vrpBtn(P, g, X, y, 300, 58, (U.on ? "■ Stop collecting" : "● Collect bubbles"), () => { U.on = !U.on; if (U.on){ FUS.view = "ulm"; U.dens = null; } fusPaint(); }, { on: U.on, key: "fulm", size: 23 });
+  vrpBtn(P, g, X + 320, y, 260, 58, FUS.ulmV ? "Showing velocity" : "Showing density", () => { FUS.ulmV = !FUS.ulmV; fusPaint(); }, { on: !!FUS.ulmV, key: "fulmv", size: 23 });
+  vrpBtn(P, g, X + 600, y, 220, 58, "Clear", () => { U.dens = null; U.vel = null; U.n = 0; U.t = 0; fusPaint(); }, { key: "fulmc", size: 23 });
+  y += 80;
+  y = tpmLines(g, U.n ? Math.round(U.n).toLocaleString() + " bubble positions over " + U.t.toFixed(0) + " model seconds, on a grid of " + Math.round(FUS.px / 8) + " µm. " + (U.t < 60 ? "A real map takes minutes — keep going." : "That is about what a real map needs.") : "Nothing collected yet.", X, y, W, 23, "#d1fae5", 3) + 6;
+  tpmLines(g, "Here each bubble is placed on the vessel it is in, blurred by λ/10, and only vessels that carry flow are filled -- a vessel with no flow carries no bubbles and stays invisible, exactly as in a real ULM map.", X, y + 8, W, 22, "#8b949e", 3);
+}
+function fusTabBbb(P, g, X, Y, W){
+  const b = FUS.bbb, run = !!b.run;
+  let y = tpmLines(g, "Opening the blood-brain barrier with focused ultrasound (Jordão et al. 2010 PLoS ONE 5:e10549, from Isabelle Aubert's and Kullervo Hynynen's labs): a second, much lower frequency transducer focuses into the brain while Definity microbubbles circulate. The bubbles oscillate in the focus and pull the endothelial junctions apart; the barrier opens for a few hours and an antibody given at the same time crosses. In that paper four spots 1.5 mm apart, 10 ms bursts at 1 Hz for 120 s at 0.3 MPa, with the anti-amyloid antibody BAM-10, left ~12-23 % less plaque four days later.", X, Y, W, 23, "#c9d1d9", 6) + 8;
+  tpmSlider(P, g, X, y, 500, "Peak negative pressure " + b.mpa.toFixed(2) + " MPa", b.mpa, 0.05, 0.6, v => { b.mpa = Math.round(v * 100) / 100; }, { step: 0.01, key: "bmpa", mark: 0.3 });
+  tpmSlider(P, g, X + 540, y, 500, "Definity " + b.mb + " µl/kg", b.mb, 0, 400, v => { b.mb = Math.round(v / 10) * 10; }, { step: 10, key: "bmb", mark: 160 });
+  y += 90;
+  tpmSlider(P, g, X, y, 500, "Burst " + b.burst + " ms at " + b.prf + " Hz", b.burst, 1, 50, v => { b.burst = Math.round(v); }, { step: 1, key: "bbur", mark: 10 });
+  tpmSlider(P, g, X + 540, y, 500, "Sonication " + b.dur + " s", b.dur, 10, 300, v => { b.dur = Math.round(v / 10) * 10; }, { step: 10, key: "bdur", mark: 120 });
+  y += 90;
+  tpmSlider(P, g, X, y, 500, b.spots + " spots, " + (b.gap / 1000).toFixed(1) + " mm apart", b.spots, 1, 6, v => { b.spots = Math.round(v); TPM.built = ""; }, { step: 1, key: "bsp" });
+  tpmSlider(P, g, X + 540, y, 500, "Focus " + (b.z != null ? b.z : 600) + " µm deep", b.z != null ? b.z : 600, 0, 1500, v => { b.z = Math.round(v / 50) * 50; TPM.built = ""; }, { step: 50, key: "bz" });
+  y += 86;
+  vrpBtn(P, g, X, y, 380, 58, (b.ctrl ? "☑" : "☐") + " Cavitation-feedback controller", () => { b.ctrl = !b.ctrl; }, { on: b.ctrl, key: "bctrl", size: 22 });
+  if (b.ctrl) tpmSlider(P, g, X + 410, y - 24, 400, "Hold at " + b.tgt + " % of the detection pressure", b.tgt, 25, 100, v => { b.tgt = Math.round(v / 25) * 25; }, { step: 25, key: "btgt", mark: 50 });
+  y += 70;
+  y = tpmLines(g, b.ctrl ? "O'Reilly & Hynynen 2012 Radiology 263:96: the pressure is raised 3 kPa a burst until the bubbles' ultraharmonics (1.5× and 2.5× the drive frequency) rise, then dropped to a set fraction of that pressure and held. At 50 % they opened 47 of 48 spots with no damage; at 75 % most sonications caused oedema. The controller finds each animal's own threshold, which a fixed pressure cannot."
+    : "A fixed pressure. The skull and the bubble dose differ between animals, so the same number opens the barrier in one mouse and damages another — which is why the feedback controller above exists.", X, y, W, 22, b.ctrl ? "#b9ffc8" : "#ffb070", 5) + 8;
+  if (run){
+    const R = b.run;
+    tpmTxt(g, "SONICATING  " + b.t.toFixed(1) + " / " + b.dur + " s · spot pressure " + (R.det ? R.mpa.toFixed(3) + " MPa (held at " + b.tgt + " % of " + R.det.toFixed(3) + ")" : R.mpa.toFixed(3) + " MPa") + " · bursts " + R.nb, X, y + 26, 25, "#ff9a6a", W);
+    const bw = W - 20, u = Math.min(1, b.t / b.dur);
+    g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(X, y + 44, bw, 14); g.fillStyle = "#ff7a45"; g.fillRect(X, y + 44, bw * u, 14);
+    tpmTxt(g, "Ultraharmonic emission " + b.uh.toFixed(2) + " × baseline" + (b.uh > 1 ? " — stable cavitation" : ""), X, y + 92, 23, b.uh > 3 ? "#ff6a6a" : b.uh > 1 ? "#7dffa0" : "#8b949e", W);
+    vrpBtn(P, g, X, y + 106, 260, 56, "■ Stop", () => fusBbbStop(), { key: "bstop", size: 23 });
+  } else {
+    vrpBtn(P, g, X, y + 20, 360, 58, "▶ Sonicate (" + b.dur + " s)", () => fusBbbStart(), { key: "bgo", size: 24 });
+    if (b.opened.length) vrpBtn(P, g, X + 380, y + 20, 300, 58, "Close the barrier again", () => fusBbbClear(), { key: "bclr", size: 23 });
+  }
+  if (b.note) tpmLines(g, b.note, X, y + (run ? 176 : 92), W, 23, b.note[0] === "⚠" ? "#ff8a6a" : b.opened.length ? "#b9ffc8" : "#ffd27a", 3);
 }
 
 /* ── OPTICAL COHERENCE TOMOGRAPHY (OCT) OF THE CORTICAL VESSELS (2026-12-12) ───────────────────────────────────────────
@@ -14136,7 +14719,7 @@ function rigScreenTick(A, dt){
 const DYEB = { t: 0, inj: null, arr: null, arrQ: null, colT: 0, prev: null, vm: null, vmFor: "", building: false };
 const DYEB_DELAY = 2.0;            // s, tail vein → heart → lungs → heart → the cortical arteries in a mouse (schematic)
 function dyebMode(){                // is the red channel showing a bolus?
-  if (!TPM.on || TPM.mode === "ls" || ["lsci", "ios", "oct"].includes(TPM.inst)) return false;
+  if (!TPM.on || TPM.mode === "ls" || ["lsci", "ios", "oct", "fus"].includes(TPM.inst)) return false;
   return TPM.inst === "mini" ? TPM.miniRed === "bolus" : TPM.plasma === "bolus";
 }
 function dyebInject(){ DYEB.inj = DYEB.t; DYEB.arr = null; TPM.built = ""; TPM.cur = TPM.prev = null; }
@@ -14917,7 +15500,7 @@ function octTabFlux(P, g, X, Y, W){
    brightest 1 % at 35–90 % of the range; frame-rate bands per goal. */
 const TOPT = { goal: "bal" };
 const TOPT_GOALS = [["fast", "⚡ High temporal", "Fast frames: activity, pulsatility, single events."], ["bal", "⚖ In between", "Good detail at a frame rate that follows the signal."], ["fine", "🔍 High spatial", "The finest detail: structure, processes, capillaries."]];
-function toptTech(){ return TPM.inst === "lsci" ? "lsci" : TPM.inst === "ios" ? "ios" : TPM.inst === "oct" ? "oct" : TPM.inst === "mini" ? "mini" : TPM.mode; }
+function toptTech(){ return TPM.inst === "lsci" ? "lsci" : TPM.inst === "ios" ? "ios" : TPM.inst === "oct" ? "oct" : TPM.inst === "fus" ? "fus" : TPM.inst === "mini" ? "mini" : TPM.mode; }
 const toptClamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const toptNear = (v, arr) => arr.reduce((a, b) => Math.abs(Math.log(b / v)) < Math.abs(Math.log(a / v)) ? b : a, arr[0]);
 /* ── THE BENCH (1P / 2P / 3P) AND THE MINISCOPE ── */
@@ -15103,15 +15686,41 @@ function toptOctChecks(goal){
   const cp = OCT.caps && OCT.caps[OCT.cap]; if (cp) add(OCT.fluxDt <= s.fluxDt ? 2 : 0, "Flux sampling", OCT.fluxDt + " ms between B-scans; this capillary needs ≤ " + s.fluxDt + " ms (a cell passes in " + ((6.5 + OCT_OBJ[OCT.obj].w0) / 1000 / Math.max(0.05, cp.v) * 1000).toFixed(0) + " ms).");
   return out;
 }
+/* ── FUNCTIONAL ULTRASOUND (2026-12-14) ── */
+function toptFusPlan(goal){
+  const s = goal === "fast" ? { f0: 15, angles: 5, nFr: 100, rep: 0.3, svd: 25, px: 120, slice: 400 }
+          : goal === "fine" ? { f0: 18, angles: 17, nFr: 400, rep: 2.0, svd: 60, px: 60, slice: 200 }
+          : { f0: 15, angles: 11, nFr: 200, rep: 1.0, svd: 40, px: 100, slice: 400 };
+  const fr = FUS.prf / s.angles, vc = s.svd / s.nFr * fr * 0.5 * FUS_C / (2 * s.f0 * 1e6) * 1000;
+  const lines = [s.f0 + " MHz, " + s.angles + " angles → " + fr.toFixed(0) + " images/s", "Block " + s.nFr + " frames (" + (s.nFr / fr * 1000).toFixed(0) + " ms), one image per " + s.rep + " s",
+    "SVD: first " + s.svd + " components out → blood faster than " + vc.toFixed(2) + " mm/s"];
+  const why = goal === "fast" ? "Few angles and short blocks: a power-Doppler image three times a second, so a single stimulus can be followed -- at the cost of signal."
+    : goal === "fine" ? "Long blocks, many angles and a thin slice: the quietest image and the smallest vessels, but one image every two seconds."
+    : "Tournissac et al. 2022 through a PMP window: 15 MHz, 11 angles, 500 images a second, one power-Doppler image a second.";
+  return { s, lines, why };
+}
+function toptFusApply(goal){ const { s } = toptFusPlan(goal); Object.assign(FUS, s); FUS.geo = null; TPM.built = ""; }
+function toptFusChecks(goal){
+  const { s } = toptFusPlan(goal), out = [], add = (st, name, txt) => out.push({ st, name, txt });
+  const lam = fusLam(), vc = fusVcut(), nyq = fusNyq();
+  add(FUS.px >= lam * 0.45 ? 2 : 1, "Voxel vs wavelength", FUS.px + " µm voxels at λ " + Math.round(lam) + " µm" + (FUS.px < lam * 0.45 ? ": finer than the sound can resolve — the extra voxels are empty detail." : "."));
+  add(vc < 0.6 ? 2 : vc < 1.2 ? 1 : 0, "Clutter filter", "Blood below " + vc.toFixed(2) + " mm/s is filtered away" + (vc > 0.6 ? " — that is the capillary range (~0.3-1 mm/s): take out fewer components or lengthen the block." : "."));
+  add(nyq > 8 ? 2 : 1, "Velocity range", "±" + nyq.toFixed(1) + " mm/s before the colour wraps" + (nyq < 8 ? " — pial arteries are faster than that." : " (power Doppler is unaffected)."));
+  add(FUS.rep <= IOS.onS / 4 ? 2 : 1, "Sampling the response", "One image per " + FUS.rep.toFixed(1) + " s against a " + IOS.onS + " s stimulus" + (FUS.rep > IOS.onS / 4 ? ": too few points on the rise." : "."));
+  add(FUS.slice <= 500 ? 2 : 1, "Slice thickness", FUS.slice + " µm" + (FUS.slice > 500 ? ": a thick slice averages vessels that are not in the plane." : "."));
+  const G = FUS.geo; if (G) add(G.n > 500 ? 2 : 0, "Vessels in the slice", G.n > 500 ? Math.round(G.n) + " vessel samples cross the slice." : "Almost nothing crosses this plane — move the field or thicken the slice.");
+  return out;
+}
 /* ── DISPATCH AND THE PANEL ── */
 function toptFns(){ const t = toptTech();
-  return t === "lsci" ? [toptLspPlan, toptLspApply, toptLspChecks] : t === "ios" ? [toptIosPlan, toptIosApply, toptIosChecks] : t === "oct" ? [toptOctPlan, toptOctApply, toptOctChecks]
+  return t === "lsci" ? [toptLspPlan, toptLspApply, toptLspChecks] : t === "ios" ? [toptIosPlan, toptIosApply, toptIosChecks] : t === "oct" ? [toptOctPlan, toptOctApply, toptOctChecks] : t === "fus" ? [toptFusPlan, toptFusApply, toptFusChecks]
        : t === "ls" ? [toptLsPlan, toptLsApply, toptLsChecks] : [toptBenchPlan, toptBenchApply, toptBenchChecks]; }
 function toptCtxLine(){
   const t = toptTech();
   if (t === "lsci") return "Laser speckle · field " + (lspFov() / 1000).toFixed(2) + " mm · heart rate " + LSP.hr + " Hz · target: flow in the pial vessels and parenchyma";
   if (t === "ios") return "Intrinsic signals · field " + (IOS.fov / 1000).toFixed(1) + " mm · target: blood volume and oxygenation, responses over seconds";
   if (t === "oct") return "OCT · en-face depth " + OCT.zD + " µm · " + (OCT.flows ? OCT.flows.length : 0) + " large vessels cross it" + (OCT.caps && OCT.caps[OCT.cap] ? " · capillary picked: " + OCT.caps[OCT.cap].v.toFixed(2) + " mm/s, " + Math.round(OCT.caps[OCT.cap].flux) + " cells/s" : "");
+  if (t === "fus") return "Functional ultrasound · " + (FUS.fov / 1000).toFixed(1) + " mm × " + (FUS.zMax / 1000).toFixed(1) + " mm " + (FUS.plane === "cor" ? "coronal" : "sagittal") + " plane · " + FUS.px + " µm voxels · target: blood volume through the whole depth";
   if (t === "ls") return "Light sheet · " + TPM_CLEAR[TPM.ls.clear].name + " (RI " + lsMedium().n + ") · field " + Math.round(lsFov()) + " µm";
   const C = toptBenchCtx(); return tpmTechName() + " · focus " + Math.round(C.z) + " µm (" + tpmLayer(C.z) + ") · resolution " + C.psf.xy.toFixed(2) + " µm · target: " + C.tgt;
 }
@@ -15164,7 +15773,7 @@ function tpmSetInst(k){
   /* three instruments (2026-12-12): the bench 2P, the MINI2P miniscope, the laser speckle imager. Leaving the bench saves
      its settings; coming back restores them. */
   const cur = TPM.inst || "bench"; if (cur === k) return;
-  if (cur === "ios" || cur === "oct") iosStop();                     // the visual stimulus ends with it (2026-12-12)
+  if (cur === "ios" || cur === "oct" || cur === "fus") iosStop();                     // the visual stimulus ends with it (2026-12-12)
   if (cur === "oct") octClear3d();
   if (cur !== "bench"){
     const b = MPM.bench || {};
@@ -15185,6 +15794,7 @@ function tpmSetInst(k){
     } else if (k === "lsci"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; LSP.fr = null; LSP.trace = []; }
     else if (k === "ios"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; IOS.cur = { g: null, r: null }; IOS.geo = null; IOS.map = null; }
     else if (k === "oct"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; OCT.prod = null; OCT.cv = null; }
+    else if (k === "fus"){ TPM.depth = 0; TPM.tab = "rig"; TPM.live = false; FUS.geo = null; FUS.pd = null; FUS.cv = null; }
   }
   TPM.inst = k; TPM.built = ""; TPM.cur = TPM.prev = null; TPM._opt = null; TPM.park = null; TPM.job = null;
   TPM.stack.planes = []; TPM.stack.run = null; try { tpmStack3d(); } catch (e){}
@@ -15512,7 +16122,7 @@ function tpmOpt(){
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
 function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
-function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "oct") return octFov(); if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
+function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "oct") return octFov(); if (TPM.inst === "fus") return FUS.fov; if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
    seems it is limited to around the glia limitans and below"): in vivo the focus can be anywhere between the glass and
    the depth limit -- the pia, the subarachnoid space with its pial vessels and macrophages, the arachnoid lie between the
@@ -16447,6 +17057,7 @@ function tpmRigBuild(){
   if (TPM.inst === "mini") return mpmRigBuild();
   if (TPM.inst === "lsci") return lspRigBuild();
   if (TPM.inst === "ios") return iosRigBuild();
+  if (TPM.inst === "fus") return fusRigBuild();
   if (TPM.inst === "oct") return octRigBuild();
   if (TPM.epi && TPM.mode === "1p") return epiRigBuild();
   const grp = new THREE.Group(), T = TPM.objTop || 40000, M = tpmM();
@@ -16789,14 +17400,14 @@ function tpm3dBuild(){
   if (sig !== TPM.built){
     TPM.built = sig;
     for (const k of ["objMesh", "beamMesh"]) if (TPM[k]){ TPM.grp.remove(TPM[k]); TPM[k].traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM[k] = null; }
-    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
+    TPM.objMesh = TPM.inst === "mini" || TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "fus" ? new THREE.Group() : tpmObjective(); TPM.objMesh.quaternion.copy(q); TPM.grp.add(TPM.objMesh);
     if (TPM.rigMesh){ TPM.grp.remove(TPM.rigMesh); TPM.rigMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     TPM.rigMesh = tpmRigBuild(); TPM.rigMesh.quaternion.copy(q); TPM.grp.add(TPM.rigMesh);
     if (cutActive()) tpmClipObj();
     if (TPM.lsMesh){ TPM.grp.remove(TPM.lsMesh); TPM.lsMesh.traverse(o => { if (o.geometry) o.geometry.dispose(); }); TPM.lsMesh = null; }
     if (TPM.mode === "ls"){ TPM.lsMesh = lsBuild(); TPM.grp.add(TPM.lsMesh); lsPial(); }
     else if (TPM.lsPial && TPM.lsPial.parent) TPM.lsPial.parent.remove(TPM.lsPial);
-    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci" && TPM.inst !== "ios" && TPM.inst !== "oct"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
+    else if (TPM.light && tpmShutter() && TPM.inst !== "lsci" && TPM.inst !== "ios" && TPM.inst !== "oct" && TPM.inst !== "fus"){ TPM.beamMesh = tpmBeam(); TPM.beamMesh.quaternion.copy(q); TPM.grp.add(TPM.beamMesh); }
     if (!TPM.fovLine){
       TPM.fovLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([0, 1, 2, 3].map(() => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: "#5ff2ff", transparent: true, opacity: 0.85 }));
       TPM.scanLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.8 }));
@@ -16804,7 +17415,7 @@ function tpm3dBuild(){
     }
   }
   const f = tpmFocus(TPM.depth), F = tpmFov(), e1 = B.e1, e2 = B.e2.clone().negate();
-  if (TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -(TPM.inst === "oct" ? OCT_OBJ[OCT.obj].wd : TPM.inst === "ios" ? 34 : LSP.wd) * 1000);      // the speckle imager's objective, 34 mm over the window
+  if (TPM.inst === "lsci" || TPM.inst === "ios" || TPM.inst === "oct" || TPM.inst === "fus") TPM.objMesh.position.copy(tpmFocus(0)).addScaledVector(B.n, -(TPM.inst === "oct" ? OCT_OBJ[OCT.obj].wd : TPM.inst === "ios" ? 34 : TPM.inst === "fus" ? FUS.wd : LSP.wd) * 1000);      // the speckle imager's objective, 34 mm over the window
   else TPM.objMesh.position.copy(TPM.inst === "mini" ? tpmFocus(MPM.base) : f).addScaledVector(B.n, -TPM.obj.wd * 1000);   // the miniscope stays on its baseplate; the liquid lens moves the focus
   if (TPM.rigMesh){ TPM.rigMesh.position.copy(TPM.objMesh.position); TPM.rigMesh.visible = TPM.showRig && TPM.mode !== "ls"; }
   if (TPM.mode === "ls") lsFrame3d();
@@ -16941,6 +17552,7 @@ function tpmFrame(dt){
   if (TPM.inst === "lsci") lspFrame(dt, k);                            // the laser speckle camera (2026-12-12)
   else if (TPM.inst === "ios") iosFrame(dt, k);                        // the intrinsic-signal camera (2026-12-12)
   else if (TPM.inst === "oct") octFrame(dt, k);                        // optical coherence tomography (2026-12-12)
+  else if (TPM.inst === "fus") fusFrame(dt, k);                        // functional ultrasound (2026-12-14)
   else {
   const running = (TPM.rig || TPM.epi) && (TPM.live || TPM.stack.run) && !TPM.park;
   if (running){
@@ -16985,7 +17597,7 @@ function tpmFrame(dt){
     if (TPM.dirty && (TPM.newFrame || performance.now() - (TPM.vrDraw || 0) > 150)){ TPP.dirty = true; TPM.dirty = false; TPM.newFrame = false; TPM.vrDraw = performance.now(); }
     if (TPM.ov) TPM.ov.style.display = "none"; }
   else { const ov = tpmOverlay(); if (ov.style.display === "none"){ ov.style.display = ""; TPM.ovLayout && TPM.ovLayout(); }
-    { const t = ov.querySelector("span"), want = TPM.inst === "oct" ? "🟣 Optical coherence tomography" : TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 " + tpmTechName(); if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
+    { const t = ov.querySelector("span"), want = TPM.inst === "fus" ? "🔊 Functional ultrasound" : TPM.inst === "oct" ? "🟣 Optical coherence tomography" : TPM.inst === "ios" ? "🟢 Intrinsic optical signals" : TPM.inst === "lsci" ? "🩸 Laser speckle imaging" : TPM.mode === "ls" ? "🔬 Light-sheet microscope" : TPM.inst === "mini" ? "🐭 MINI2P miniscope" : "🔬 " + tpmTechName(); if (t && t.textContent !== want) t.textContent = want; } if ((TPM.dirty || TPP.dirty) && performance.now() - TPP.lastDraw > 80){ vrpRender(TPP); TPM.dirty = false; } }
 }
 /* resonant scanner at 8 kHz: one line per sweep one way (8,000 lines/s), or one each way (~15,000 lines/s, bidirectional) */
 function tpmNow(){ return typeof SIM !== "undefined" ? SIM.t : performance.now() / 1000; }   // brain seconds
@@ -17068,6 +17680,7 @@ function tpmDraw(P, g){
   TPM.sl = {};
   if (TPM.optOpen && !TPM.chooser) return toptDraw(P, g);             // best settings and a check of yours (2026-12-12)
   if (TPM.chooser) return tpmChooserDraw(P, g);                       // the grouped technique chooser (2026-12-12)
+  if (TPM.inst === "fus") return fusDraw(P, g);
   if (TPM.inst === "oct") return octDraw(P, g);
   if (TPM.inst === "lsci") return lspDraw(P, g);                       // the laser speckle imager has its own panel (2026-12-12)
   if (TPM.inst === "ios") return iosDraw(P, g);                         // and the intrinsic-signal imager (2026-12-12)
