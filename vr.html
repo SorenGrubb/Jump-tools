@@ -13679,7 +13679,10 @@ function tpmChooserDraw(P, g){
 const FUS = {
   /* the probe (Iconeus/Vermon-like 15 MHz linear array, as in Tournissac 2022) */
   f0: 15, nEl: 128, pitch: 100, angles: 11, prf: 5500, nFr: 200, rep: 1.0, wd: 20,
-  plane: "cor", slice: 400, fov: 4000, zTop: -100, zMax: 2000, px: 100,
+  /* 2026-12-15, Søren: "why is the imaged section so small?" -- the field opened at 4 mm wide and 2 mm deep, and this
+     dataset is only about 1.3 mm across, so the real data sat in a small box in the middle of a modelled surround. It
+     now opens close to the data; "Fit the data" and "Whole slice" in the Probe tab go the other way. */
+  plane: "cor", slice: 400, fov: 2000, zTop: -100, zMax: 1200, px: 100,
   svd: 40, power: 1, view: "pd", gain: 1,
   /* the state */
   t: 0, due: 0, geo: null, pd: null, cd: null, base: null, cv: null, info: "", msg: "", roi: null,
@@ -13691,6 +13694,12 @@ const FUS = {
          run: null, t: 0, uh: 0, pk: 0, opened: [], dose: 0, hist: [], drug: "bam10", note: "" }
 };
 const FUS_C = 1540;                                           // speed of sound in brain, m/s
+/* the therapy dish: focal length, half-angle of the aperture, and the direction it looks from (rig mm, +y is up out of
+   the brain). A dish that focuses this tightly is necessarily wide -- 55 mm across, against a mouse head of about 20 --
+   so the focal length carries it far enough back that its rim clears the skull by nearly 20 mm. It is tilted 40° OUT OF
+   THE IMAGING PLANE, which is where it belongs: in the plane it would stand in front of the array and block the view of
+   the one instrument the panel is about. */
+const FUS_TX_F = 55, FUS_TX_HALF = 30 * Math.PI / 180, FUS_TX_TILT = 0.70;
 const FUS_PARTS = [
   ["probe", "Linear array", "128 piezo elements, 100 µm apart, at 15 MHz. Every element both sends and listens, so the whole array makes one image at a time -- no scanning. Its wavelength, 103 µm, sets the resolution."],
   ["plane", "Plane-wave shots", "Instead of focusing line by line, the array sends one flat wavefront over the whole plane and listens to all of it at once. Tilting the wavefront (here 11 angles from -10° to +10°) and summing the images restores the focus everywhere: 5500 shots a second → 500 images a second."],
@@ -13758,6 +13767,16 @@ function fusInside(G, ix, iz){
 /* the modelled cortex beyond the data: grey matter ~2-4 % blood volume, falling into the white matter (MODEL) */
 function fusBg(z){ return z < 0 ? 0.004 : z < 1200 ? 0.030 : z < 1800 ? 0.030 - 0.016 * (z - 1200) / 600 : 0.012; }
 /* ── ONE POWER-DOPPLER BLOCK ─────────────────────────────────────────────────────────────────────────────────────── */
+/* value noise for the modelled surround (2026-12-15): the two sines it replaces repeated on a visible grid, which read
+   as a pattern in the tissue rather than as speckle. */
+function fusHash(x, y){ const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
+function fusNoise(x, y){
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = fusHash(xi, yi), b = fusHash(xi + 1, yi), c = fusHash(xi, yi + 1), d = fusHash(xi + 1, yi + 1);
+  const t = a + (b - a) * u;
+  return t + ((c + (d - c) * u) - t) * v;
+}
 function fusGauss(){ let u = 0, v = 0; while (u === 0) u = Math.random(); v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 function fusBlock(){
   const G = fusGeo(); if (!G || !STK.Q) return null;
@@ -13793,7 +13812,8 @@ function fusBlock(){
   for (let iz = 0; iz < nZ; iz++) for (let ix = 0; ix < nX; ix++){
     const i = iz * nX + ix, z = FUS.zTop + (iz + 0.5) * G.px;
     if (!fusInside(G, ix, iz)){
-      const b = fusBg(z) / Math.max(1e-6, bRef) * (1 + 0.35 * Math.sin(ix * 0.7 + iz * 0.4) * Math.sin(ix * 0.23 - iz * 0.61));
+      const tex = 0.55 + 0.9 * (0.65 * fusNoise(ix / 3.3, iz / 3.3) + 0.35 * fusNoise(ix / 1.2 + 11, iz / 1.2 + 7));
+      const b = fusBg(z) / Math.max(1e-6, bRef) * tex;
       pd[i] = dMean * Math.max(0, b); cbv[i] = fusBg(z); cd[i] = 0; mdl[i] = 1;
     }
     /* attenuation with depth (0.5 dB/cm/MHz in brain) and the electronic floor */
@@ -14039,14 +14059,46 @@ function fusRigBuild(){
     const fr = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(FUS.fov / 1000 * mm, h * mm)), new THREE.LineBasicMaterial({ color: 0xff7a45, transparent: true, opacity: 0.5 }));
     if (!cor) fr.rotation.y = Math.PI / 2; add(fr, wx, yd((FUS.zTop + FUS.zMax) / 2), wz);
     tag((cor ? "Coronal" : "Sagittal") + " imaging plane · " + (FUS.fov / 1000).toFixed(1) + " mm wide, " + FUS.slice + " µm thick, to " + (FUS.zMax / 1000).toFixed(1) + " mm deep", [wx + FUS.fov / 2000, yd(FUS.zTop) + 0.4, wz], 1, 4200); }
-  /* the therapy transducer, aimed at the same place from one side */
+  /* THE THERAPY TRANSDUCER (rebuilt 2026-12-15, Søren: "What is this thing flying next to the fUS?").
+     It was a shallow cap with an open ring round it, floating in the air at a fixed tilt that pointed nowhere.
+     A focused transducer is a spherically curved dish whose centre of curvature IS its focus, so it is built here from
+     the focus outwards: the group sits ON the focal point with its +y along the axis, and the dish is a spherical cap of
+     radius FUS_TX_F about that origin -- it therefore aims itself, at whatever depth the BBB tab is set to, and cannot
+     drift out of alignment. It hangs off an arm clamped to a post on the table, like everything else here.
+     The dish is drawn strongly focused (half-angle 50°, f/0.65) to match the narrow focal spot in fusBbbSpot(); a real
+     head set-up puts the dish in a water bath over the skull, and the cone drawn below stands for that coupling path. */
   { const b = FUS.bbb, run = !!b.run, tg = new THREE.Group();
-    const bowl = new THREE.Mesh(new THREE.SphereGeometry(16 * mm, 28, 16, 0, Math.PI * 2, 0, 0.95), mat(run ? 0x8a3b2a : 0x484f58, 1, run ? 0x3a1008 : 0, 0.6));
-    bowl.rotation.x = Math.PI; tg.add(bowl);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(16.5 * mm, 16.5 * mm, 8 * mm, 32, 1, true), mat(0x30363d, 1, 0, 0.5)); rim.position.y = 4 * mm; tg.add(rim);
-    tg.position.set((wx + 30) * mm, (yG + 26) * mm, wz * mm); tg.rotation.z = 0.5;
+    const F = FUS_TX_F, HALF = FUS_TX_HALF, aR = F * Math.sin(HALF), aY = F * Math.cos(HALF);   // rim radius, rim height over the focus
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(F * mm, 40, 22, 0, Math.PI * 2, 0, HALF), mat(run ? 0x8a3b2a : 0x484f58, 1, run ? 0x3a1008 : 0, 0.55));
+    bowl.material.side = THREE.DoubleSide; tg.add(bowl);
+    const shell = new THREE.Mesh(new THREE.CylinderGeometry(aR * mm, aR * mm, 9 * mm, 40, 1, true), mat(0x30363d, 1, 0, 0.5));
+    shell.position.y = (aY + 4.5) * mm; tg.add(shell);
+    const back = new THREE.Mesh(new THREE.CylinderGeometry(aR * mm, (aR * 0.72) * mm, 7 * mm, 40), mat(0x21262d, 1, 0, 0.5));
+    back.position.y = (aY + 12.5) * mm; tg.add(back);
+    /* the converging beam, which is also the water path: rim down to the focus */
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(aR * mm, 0.4 * mm, aY * mm, 40, 1, true),
+      new THREE.MeshBasicMaterial({ color: run ? 0xff5a3c : 0x58a6ff, transparent: true, opacity: run ? 0.2 : 0.07, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    beam.position.y = (aY / 2) * mm; beam.renderOrder = 9; tg.add(beam); A.txBeam = beam;
+    const stub = new THREE.Mesh(new THREE.CylinderGeometry(3.4 * mm, 3.4 * mm, 10 * mm, 16), mat(0x484f58, 1, 0, 0.6));
+    stub.position.y = (aY + 20) * mm; tg.add(stub);
+    /* out of the imaging plane: across it in z for a coronal plane, in x for a sagittal one */
+    const t = FUS_TX_TILT, hx = cor ? 0 : Math.sin(t), hz = cor ? Math.sin(t) : 0;
+    tg.position.set(wx * mm, yd(fusBbbZ()) * mm, wz * mm);
+    tg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(hx, Math.cos(t), hz));
     tg.traverse(o => { o.userData.cut = true; }); grp.add(tg); A.tx = tg; A.txBowl = bowl;
-    tag("Therapy transducer · " + b.f + " MHz, focused" + (run ? " · SONICATING " + b.t.toFixed(0) + " / " + b.dur + " s" : ""), [wx + 46, yG + 26, wz], 1, 5200);
+    /* the arm, drawn between two points so it follows wherever the dish was tilted */
+    const clamp = new THREE.Vector3(0, (aY + 25) * mm, 0).applyQuaternion(tg.quaternion).add(tg.position);
+    const cx = clamp.x / mm, cy = clamp.y / mm, cz = clamp.z / mm;
+    const PX = wx + hx * 86, PZ = wz + hz * 86, TBL = -46;
+    { const a3 = new THREE.Vector3(cx, cy, cz), b3 = new THREE.Vector3(PX, cy, PZ), d3 = b3.clone().sub(a3);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(3 * mm, 3 * mm, (d3.length() + 2) * mm, 16), mat(0x30363d, 1, 0, 0.6));
+      arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d3.clone().normalize());
+      add(arm, (cx + PX) / 2, cy, (cz + PZ) / 2);
+      add(new THREE.Mesh(new THREE.BoxGeometry(10 * mm, 11 * mm, 10 * mm), mat(0x484f58, 1, 0, 0.6)), cx + hx * 5, cy, cz + hz * 5);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(5 * mm, 5 * mm, (cy - TBL) * mm, 20), mat(0x30363d, 1, 0, 0.6)), PX, (cy + TBL) / 2, PZ);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(13 * mm, 13 * mm, 3 * mm, 24), mat(0x21262d, 1, 0, 0.5)), PX, TBL + 1.5, PZ);
+      add(new THREE.Mesh(new THREE.BoxGeometry(12 * mm, 13 * mm, 12 * mm), mat(0x484f58, 1, 0, 0.6)), PX, cy, PZ); }
+    tag("Therapy transducer · " + b.f + " MHz · focal length " + F + " mm, aimed at " + fusBbbZ() + " µm" + (run ? " · SONICATING " + b.t.toFixed(0) + " / " + b.dur + " s" : ""), [cx, cy + 8, cz], 1, 5600);
     if (run || b.opened.length){
       const S = fusBbbSpot();
       for (let s = 0; s < b.spots; s++){
@@ -14070,7 +14122,8 @@ function fusRigAnim(sdt, A){
   const b = FUS.bbb, run = !!b.run;
   if (A.plane) A.plane.material.opacity = TPM.laserOn && TPM.live ? 0.11 + 0.07 * Math.abs(Math.sin(performance.now() / 300)) : 0.06;
   if (A.txBowl){ const on = run && (b.t * b.prf % 1) < Math.min(0.9, b.burst / 1000 * b.prf + 0.08);
-    A.txBowl.material.emissive.setHex(on ? 0xff4010 : run ? 0x3a1008 : 0x000000); }
+    A.txBowl.material.emissive.setHex(on ? 0xff4010 : run ? 0x3a1008 : 0x000000);
+    if (A.txBeam) A.txBeam.material.opacity = on ? 0.32 : run ? 0.14 : 0.07; }
 }
 /* ── THE PANEL ─────────────────────────────────────────────────────────────────────────────────────────────────── */
 function fusDraw(P, g){
@@ -14141,7 +14194,17 @@ function fusTabProbe(P, g, X, Y, W){
   y += 90;
   tpmSlider(P, g, X, y, 500, "Voxel " + FUS.px + " µm in the plane", FUS.px, 50, 300, v => { FUS.px = Math.round(v / 10) * 10; FUS.geo = null; }, { step: 10, key: "fpx" });
   tpmSlider(P, g, X + 540, y, 500, "Slice thickness " + FUS.slice + " µm", FUS.slice, 100, 1000, v => { FUS.slice = Math.round(v / 50) * 50; FUS.geo = null; }, { step: 50, key: "fsl" });
-  y += 90;
+  y += 86;
+  vrpBtn(P, g, X, y, 250, 56, "⤢ Fit the data", () => {
+    const G = FUS.geo; if (!G) return;
+    FUS.fov = Math.min(12800, Math.max(600, Math.round(Math.max(Math.abs(G.dat.x0), Math.abs(G.dat.x1)) * 2.3 / 100) * 100));
+    FUS.zMax = Math.min(8000, Math.max(400, Math.round((G.dat.z1 + 150) / 100) * 100));
+    FUS.geo = null; TPM.built = ""; }, { key: "ffit", size: 22 });
+  vrpBtn(P, g, X + 270, y, 290, 56, "Whole slice (10 mm)", () => { FUS.fov = 10000; FUS.zMax = 8000; FUS.geo = null; TPM.built = ""; }, { key: "fwide", size: 22 });
+  { const G = FUS.geo;
+    tpmTxt(g, G ? "This dataset spans " + ((G.dat.x1 - G.dat.x0) / 1000).toFixed(2) + " mm across and reaches " + (G.dat.z1 / 1000).toFixed(2) + " mm deep — beyond that the picture is a model."
+              : "The dataset's extent is measured once the flow model is running.", X + 580, y + 20, 21, "#8b949e", 460); }
+  y += 76;
   const res = fusLam();
   y = tpmLines(g, "At " + FUS.f0 + " MHz the wavelength is " + Math.round(res) + " µm, so nothing smaller than about that is resolved however fine the voxels are set. A lower frequency reaches deeper (less absorption) but resolves less; a higher one is sharper but dies away within a few millimetres. A voxel of " + FUS.px + " × " + FUS.px + " × " + FUS.slice + " µm holds roughly " + Math.round(FUS.px * FUS.px * FUS.slice / 1e6 * 400) + " mm of capillary at a normal cortical density.", X, y, W, 23, res > FUS.px * 1.4 ? "#ffb070" : "#c9d1d9", 5) + 6;
   tpmSlider(P, g, X, y + 10, 500, "Transmit power ×" + FUS.power.toFixed(2), FUS.power, 0.1, 3, v => { FUS.power = v; }, { step: 0.05, key: "fpow", log: true });
