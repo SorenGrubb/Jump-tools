@@ -7858,6 +7858,17 @@ function padAiApplyKinds(){
   return "";
 }
 var PAD_AI_FOLLOWING = false;
+/* Your own ⚠ "imaging artifact" answers on a section: one inside the structure, or within 100 nm
+   of its edge.  Used by BOTH the follow and the gap fill (2026-12-15 -- the fill did not have it). */
+function padArtifactAt(z, pts){
+  if (!(UJ.organelleml && UJ.organelleml.corrections)) return false;
+  var c = UJ.organelleseg.centroid(pts), tr = UJ.emtiles.config().res;
+  var r = Math.sqrt(UJ.organelleseg._area(pts) / Math.PI) * tr[0] + 100;
+  return UJ.organelleml.corrections().some(function(a){
+    return a.k === UJ.organelleml.ARTIFACT && a.t[2] === z
+      && (UJ.organelleseg.inside([a.t[0], a.t[1]], pts) || Math.hypot((a.t[0] - c[0]) * tr[0], (a.t[1] - c[1]) * tr[1]) <= r);
+  });
+}
 async function padAiFollow(dir){
   if (!PAD) return;
   /* ONE FOLLOW AT A TIME: a second press while one runs used to start a second chain over the same
@@ -7892,16 +7903,18 @@ async function padAiFollow(dir){
         var chainKind0 = (mineAll.filter(function(r){ return r.aiKind; })[0] || {}).aiKind;
         var filled = await UJ.organelleseg.fill(mineAll, {
           model: PAD_AI_MODEL[String(PAD.inst || 0)] || padAiModel(), avoid: padAiOthers,
+          artifactAt: padArtifactAt,
           onEach: function(k, z){ padAiOutSay("Filling\u2026 " + k + " outline" + (k > 1 ? "s" : "") + " (z " + z + ")"); } });
         filled.forEach(function(g){
           PAD.rings.push({ z: g.z, inst: PAD.inst || 0, points: g.points, aiKind: chainKind0 || undefined,
                            filled: g.filled ? { w: g.w, skill: g.skill, agree: g.agree } : undefined,
-                           interpolated: g.interpolated || undefined });
+                           interpolated: g.interpolated || undefined, why: g.why || undefined });
         });
         padPaint(); padRings();
         var nAi = filled.filter(function(g){ return g.filled; }).length;
         var sk = filled.map(function(g){ return g.skill; }).filter(function(v){ return v != null; });
         var skAvg = sk.length ? sk.reduce(function(a, b){ return a + b; }, 0) / sk.length : null;
+        var nArt = filled.filter(function(g){ return g.why; }).map(function(g){ return g.z; });
         var nJoin = filled.filter(function(g){ return g.joined; }).length, nPair = {};
         filled.forEach(function(g){ if (g.pair != null) nPair[g.pair] = 1; });
         padAiOutSay("Filled " + filled.length + " outline" + (filled.length > 1 ? "s" : "") + " between your outlines"
@@ -7909,6 +7922,8 @@ async function padAiFollow(dir){
               + (nJoin ? "; joined into one where they meet on " + nJoin + " section" + (nJoin > 1 ? "s" : "") : "") + ")" : "")
           + ": "
           + nAi + " shaped by the AI as well, " + (filled.length - nAi) + " by your outlines alone"
+          + (nArt.length ? " (" + nArt.length + " of those because of an imaging artifact on the section \u2014 z "
+              + nArt.join(", ") + " \u2014 where the AI was left out)" : "")
           + (skAvg != null ? " (the AI matched your own outlines at " + Math.round(skAvg * 100) + "% overlap"
               + (skAvg < 0.5 ? ", too little to be given a say" : "") + ")" : "")
           + ". Your own outlines were not changed. Step through with , and . to check; press follow again to go on past the end.");
@@ -7942,15 +7957,7 @@ async function padAiFollow(dir){
         model: PAD_AI_MODEL[String(PAD.inst || 0)] || padAiModel(),
         /* Your own "imaging artifact" answers count: one on this section inside the organelle, or
            within 100 nm of its edge, makes the section a missing one. */
-        artifactAt: function(z, pts){
-          if (!(UJ.organelleml && UJ.organelleml.corrections)) return false;
-          var c = UJ.organelleseg.centroid(pts), tr = UJ.emtiles.config().res;
-          var r = Math.sqrt(UJ.organelleseg._area(pts) / Math.PI) * tr[0] + 100;
-          return UJ.organelleml.corrections().some(function(a){
-            return a.k === UJ.organelleml.ARTIFACT && a.t[2] === z
-              && (UJ.organelleseg.inside([a.t[0], a.t[1]], pts) || Math.hypot((a.t[0] - c[0]) * tr[0], (a.t[1] - c[1]) * tr[1]) <= r);
-          });
-        } });
+        artifactAt: padArtifactAt });
     /* The chain is one organelle: what the first outline was, they all are. */
     var chainKind = (from.ring && from.ring.aiKind) || from.kind
       || (padAiMine(from.z).filter(function(r){ return r.aiKind; })[0] || {}).aiKind;

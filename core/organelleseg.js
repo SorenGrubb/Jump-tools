@@ -307,6 +307,89 @@ UJ.organelleseg = (function(){
         + "). Reload the page \u2014 your tracing is kept as a draft \u2014 and carry on."); }
     }
   }
+  /* ── IMAGING ARTIFACTS ON A SECTION ──────────────────────────────  2026-11-01, 2026-12-15
+     Søren: "The knife cutting is often much longer, often relatively straight and often
+     consistently dark compared to organelles, could this be used to distinguish it from e.g.
+     myelin or lysosome inclusions?", and later: "The interpolation AI is very affected by white or
+     dark artifacts like this. Can we make sure that those artifacts don't interfere?"
+
+     artScan reads one plane once and says what is wrong with it: which voxels were read at all, and
+     every near-black (below seg.json artifactDark, 15) or near-white (above artifactBright, 240)
+     STREAK in the crop that is long (artifactLineNm, 600 nm), straight and thin (length/width >=
+     artifactElong, 6).  Length and width come from the run's spread along and across its main axis
+     (a uniform bar of length L has variance L^2/12).  A lysosome inclusion is short; myelin curves
+     round its axon, so its spread across is large -- neither passes.
+     artBox then asks what of that lies over one structure's box.  BOTH the AI outline below and the
+     gap fill use it, so a knife mark or a bright fold crossing an organelle takes the AI out of the
+     blend on that section instead of dragging the outline along the streak. */
+  function artScan(pl, m){
+    var C = m.crop, dark = m.artifactDark == null ? 15 : m.artifactDark,
+        bright = m.artifactBright == null ? 240 : m.artifactBright,
+        lineNm = m.artifactLineNm == null ? 600 : m.artifactLineNm,
+        elong = m.artifactElong == null ? 6 : m.artifactElong,
+        MAXS = 8, W = Math.min(C, pl.w), H = Math.min(C, pl.h);
+    var seen = new Uint8Array(C * C), odd = new Uint8Array(C * C), lab = new Uint8Array(C * C), streaks = [];
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++){
+      var o0 = y * pl.w + x;
+      if (!pl.seen[o0]) continue;
+      seen[y * C + x] = 1;
+      if (pl.raw[o0] < dark || pl.raw[o0] > bright) odd[y * C + x] = 1;
+    }
+    for (var s0 = 0; s0 < C * C && streaks.length < MAXS; s0++){
+      if (!odd[s0] || lab[s0]) continue;
+      var st = [s0], pts = []; lab[s0] = 1;
+      while (st.length){
+        var q3 = st.pop(), y3 = (q3 / C) | 0, x3 = q3 - y3 * C; pts.push(x3, y3);
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++){
+          var y4 = y3 + dy, x4 = x3 + dx;
+          if (x4 < 0 || y4 < 0 || x4 >= C || y4 >= C) continue;
+          var q4 = y4 * C + x4;
+          if (odd[q4] && !lab[q4]){ lab[q4] = 1; st.push(q4); }
+        }
+      }
+      var n3 = pts.length / 2;
+      if (n3 * pl.res[0] < lineNm) continue;        // even a 1-voxel-wide line that long has this many
+      var mx = 0, my = 0; for (var i3 = 0; i3 < pts.length; i3 += 2){ mx += pts[i3]; my += pts[i3 + 1]; }
+      mx /= n3; my /= n3;
+      var sxx = 0, syy = 0, sxy = 0;
+      for (var i4 = 0; i4 < pts.length; i4 += 2){ var ux = pts[i4] - mx, uy = pts[i4 + 1] - my; sxx += ux * ux; syy += uy * uy; sxy += ux * uy; }
+      sxx /= n3; syy /= n3; sxy /= n3;
+      var tr2 = sxx + syy, dt = Math.sqrt(Math.max(0, (sxx - syy) * (sxx - syy) / 4 + sxy * sxy));
+      var len = Math.sqrt(12 * (tr2 / 2 + dt)), wid = Math.sqrt(12 * Math.max(0, tr2 / 2 - dt)) || 1;
+      if (len * pl.res[0] >= lineNm && len / Math.max(1, wid) >= elong)
+        streaks.push({ pts: pts, lengthNm: Math.round(len * pl.res[0]), widthNm: Math.round(Math.max(1, wid) * pl.res[0]) });
+    }
+    return { crop: C, seen: seen, streaks: streaks };
+  }
+  /* what of that lies over one box of crop pixels: the share of it never read, and the first streak
+     that actually runs through it (a streak whose box merely overlaps does not count) */
+  function artBox(scan, X0, X1, Y0, Y1){
+    var C = scan.crop, unseen = 0, all = 0;
+    for (var y = Y0; y <= Y1; y++) for (var x = X0; x <= X1; x++){ all++; if (!scan.seen[y * C + x]) unseen++; }
+    var hit = null;
+    for (var i = 0; i < scan.streaks.length && !hit; i++){
+      var p = scan.streaks[i].pts;
+      for (var k = 0; k < p.length; k += 2)
+        if (p[k] >= X0 && p[k] <= X1 && p[k + 1] >= Y0 && p[k + 1] <= Y1){ hit = scan.streaks[i]; break; }
+    }
+    return { artifact: all ? unseen / all : 0, artifactLine: !!hit,
+             streak: hit ? { lengthNm: hit.lengthNm, widthNm: hit.widthNm } : null };
+  }
+  /* Is an artifact lying over this mask (plus 100 nm round it)?  A reason, or null. */
+  function artAround(g, mask, fracLim){
+    if (!g || !g.art) return null;
+    var C = g.art.crop, bx0 = C, by0 = C, bx1 = -1, by1 = -1;
+    for (var q = 0; q < mask.length; q++) if (mask[q]){
+      var qx = q % C, qy = (q / C) | 0;
+      if (qx < bx0) bx0 = qx; if (qx > bx1) bx1 = qx; if (qy < by0) by0 = qy; if (qy > by1) by1 = qy;
+    }
+    if (bx1 < 0) return null;
+    var mg = Math.round(100 / g.res[0]);
+    var r = artBox(g.art, Math.max(0, bx0 - mg), Math.min(C - 1, bx1 + mg),
+                          Math.max(0, by0 - mg), Math.min(C - 1, by1 + mg));
+    if (r.artifact > (fracLim == null ? 0.03 : fracLim)) return "missing imagery";
+    return r.artifactLine ? "artifact" : null;
+  }
   /* ── ONE OUTLINE ──────────────────────────────────────────────────────────────────────────── */
   function outline(xy, z, opts){
     var want = (opts && opts.model) || "seg";
@@ -327,8 +410,11 @@ UJ.organelleseg = (function(){
       var out = (await runSafe(feeds, function(){ return load(); }))[SESSION.outputNames[0]].data;
       var prob = new Float32Array(out.length);
       for (var k = 0; k < out.length; k++) prob[k] = 1 / (1 + Math.exp(-out[k]));
-      /* the whole probability picture, for fill() below, which weighs it against your own outlines */
-      if (opts && opts.probOnly) return { prob: prob, crop: m.crop, x0: pl.x0, y0: pl.y0, res: pl.res, thr: m.threshold || 0.5 };
+      /* the whole probability picture, for fill() below, which weighs it against your own outlines,
+         and -- 2026-12-15 -- what is wrong with this section, so that fill() can leave a damaged one
+         to plain interpolation rather than let the AI chase a knife mark */
+      var scan = artScan(pl, m);
+      if (opts && opts.probOnly) return { prob: prob, crop: m.crop, x0: pl.x0, y0: pl.y0, res: pl.res, thr: m.threshold || 0.5, art: scan };
       var comp = clicked(prob, m.crop, m.crop, m.threshold || 0.5);
       if (!comp || comp.n * pl.res[0] * pl.res[1] < (m.minAreaNm2 || 1e4)) return null;   // under (100 nm)^2 (a nucleus: its own floor): noise
       var px = simplifyRing(trace(comp.mask, m.crop, m.crop), pl.res[0]);
@@ -338,67 +424,21 @@ UJ.organelleseg = (function(){
       for (var q = 0; q < prob.length; q++) if (comp.mask[q]) sc += prob[q];
       /* ── IS AN IMAGING ARTIFACT ACROSS IT ───────────────────────────────  2026-11-01
          Søren: "the same system as a missing slice should apply if there is an imaging artefact
-         that overlaps with the organelle", and then: "The knife cutting is often much longer,
-         often relatively straight and often consistently dark compared to organelles, could this
-         be used to distinguish it from e.g. myelin or lysosome inclusions?"
-         Two tests, over the outline's box and 100 nm round it:
-           - unread voxels (a missing chunk) passing 3% of the box: always an artifact;
-           - a STREAK through the box: a connected run of near-black (below seg.json artifactDark,
-             15) or near-white (above artifactBright, 240) voxels anywhere in the crop that is long
-             (artifactLineNm, 600 nm), straight and thin (length/width >= artifactElong, 6).
-             Length and width come from the run's spread along and across its main axis (a uniform
-             bar of length L has variance L^2/12). A lysosome inclusion is short; myelin curves
-             round its axon, so its spread across is large -- neither passes. */
+         that overlaps with the organelle".  The scan above, asked about this outline's box and
+         100 nm round it. */
       var bx0 = m.crop, by0 = m.crop, bx1 = -1, by1 = -1;
       for (var q2 = 0; q2 < comp.mask.length; q2++) if (comp.mask[q2]){
         var qx = q2 % m.crop, qy = (q2 / m.crop) | 0;
         if (qx < bx0) bx0 = qx; if (qx > bx1) bx1 = qx; if (qy < by0) by0 = qy; if (qy > by1) by1 = qy;
       }
-      var mg = Math.round(100 / pl.res[0]), dark = m.artifactDark == null ? 15 : m.artifactDark,
-          bright = m.artifactBright == null ? 240 : m.artifactBright,
-          lineNm = m.artifactLineNm == null ? 600 : m.artifactLineNm,
-          elong = m.artifactElong == null ? 6 : m.artifactElong;
-      var X0 = Math.max(0, bx0 - mg), X1 = Math.min(m.crop - 1, bx1 + mg), Y0 = Math.max(0, by0 - mg), Y1 = Math.min(m.crop - 1, by1 + mg);
-      var unseen = 0, all = 0;
-      for (var yy = Y0; yy <= Y1; yy++) for (var xx = X0; xx <= X1; xx++){
-        all++;
-        if (yy >= pl.h || xx >= pl.w || !pl.seen[yy * pl.w + xx]) unseen++;
-      }
-      var C = m.crop, odd = new Uint8Array(C * C), lab = new Uint8Array(C * C), streak = null;
-      for (var yq = 0; yq < Math.min(C, pl.h); yq++) for (var xq = 0; xq < Math.min(C, pl.w); xq++){
-        var o3 = yq * pl.w + xq;
-        if (pl.seen[o3] && (pl.raw[o3] < dark || pl.raw[o3] > bright)) odd[yq * C + xq] = 1;
-      }
-      for (var s0 = 0; s0 < C * C && !streak; s0++){
-        if (!odd[s0] || lab[s0]) continue;
-        var st = [s0], pts = [], hits = false; lab[s0] = 1;
-        while (st.length){
-          var q3 = st.pop(), y3 = (q3 / C) | 0, x3 = q3 - y3 * C; pts.push(x3, y3);
-          if (x3 >= X0 && x3 <= X1 && y3 >= Y0 && y3 <= Y1) hits = true;
-          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++){
-            var y4 = y3 + dy, x4 = x3 + dx;
-            if (x4 < 0 || y4 < 0 || x4 >= C || y4 >= C) continue;
-            var q4 = y4 * C + x4;
-            if (odd[q4] && !lab[q4]){ lab[q4] = 1; st.push(q4); }
-          }
-        }
-        var n3 = pts.length / 2;
-        if (!hits || n3 * pl.res[0] < lineNm) continue;       // even a 1-voxel-wide line that long has this many
-        var mx = 0, my = 0; for (var i3 = 0; i3 < pts.length; i3 += 2){ mx += pts[i3]; my += pts[i3 + 1]; }
-        mx /= n3; my /= n3;
-        var sxx = 0, syy = 0, sxy = 0;
-        for (var i4 = 0; i4 < pts.length; i4 += 2){ var ux = pts[i4] - mx, uy = pts[i4 + 1] - my; sxx += ux * ux; syy += uy * uy; sxy += ux * uy; }
-        sxx /= n3; syy /= n3; sxy /= n3;
-        var tr2 = sxx + syy, dt = Math.sqrt(Math.max(0, (sxx - syy) * (sxx - syy) / 4 + sxy * sxy));
-        var len = Math.sqrt(12 * (tr2 / 2 + dt)), wid = Math.sqrt(12 * Math.max(0, tr2 / 2 - dt)) || 1;
-        if (len * pl.res[0] >= lineNm && len / Math.max(1, wid) >= elong)
-          streak = { lengthNm: Math.round(len * pl.res[0]), widthNm: Math.round(Math.max(1, wid) * pl.res[0]) };
-      }
+      var mg = Math.round(100 / pl.res[0]);
+      var ab = artBox(scan, Math.max(0, bx0 - mg), Math.min(m.crop - 1, bx1 + mg),
+                            Math.max(0, by0 - mg), Math.min(m.crop - 1, by1 + mg));
       return {
         points: px.map(function(a){ return [(pl.x0 + a[0] + 0.5) * pl.res[0] / tr[0], (pl.y0 + a[1] + 0.5) * pl.res[1] / tr[1]]; }),
         areaNm2: comp.n * pl.res[0] * pl.res[1], score: sc / comp.n, ep: EP,
-        artifact: all ? unseen / all : 0,
-        artifactLine: !!streak, streak: streak
+        artifact: ab.artifact,
+        artifactLine: ab.artifactLine, streak: ab.streak
       };
     });
     QUEUE = p.catch(function(){});
@@ -588,7 +628,8 @@ UJ.organelleseg = (function(){
      something to add (a bulge, a narrowing the straight blend cannot know about) moves the edge; an
      AI that missed on your sections, or disagrees, leaves the interpolation as it is. Your own
      outlines are never touched. Every filled ring says how it was made: { filled: true, w, skill,
-     agree }, or { interpolated: true } where the AI could not be read there. */
+     agree }, or { interpolated: true } where the AI could not be read there -- with why set to
+     "artifact" or "missing imagery" when it was a damaged section that took the AI out. */
   function rasterOn(P, g){
     /* polygon (tool voxels) -> mask on a model grid g {crop, x0, y0, res} */
     var tr = toolRes(), C = g.crop, m = new Uint8Array(C * C), Q = P.map(function(p){
@@ -653,12 +694,18 @@ UJ.organelleseg = (function(){
     var i = 0, u = 0; for (var o = 0; o < a.length; o++){ if (a[o] || b[o]){ u++; if (a[o] && b[o]) i++; } }
     return u ? i / u : 0;
   }
-  async function skillOn(points, z, model, probAt){
+  async function skillOn(points, z, model, probAt, artAt){
     /* the AI's outline on one of YOUR sections, marked against yours (IoU) */
     var g = probAt ? await probAt(centroid(points), z) : await outline(centroid(points), z, { model: model, probOnly: true });
     if (!g) return null;
     var you = rasterOn(points, g);
     if (!you.inGrid) return null;
+    /* A knife mark or a missing chunk over YOUR outline makes this section a bad test of the AI
+       (2026-12-15): the AI is not marked here at all, rather than marked down for a streak that
+       is not its fault.  Its skill is then the other drawn section's alone; with neither usable
+       there is no skill, so every section of the gap is interpolated. */
+    if (artAround(g, you.mask)) return null;
+    if (artAt && artAt(z, points)) return null;
     var ai = biggestOverlap(g.prob, g.thr, g.crop, you.mask);
     return ai ? iou(ai, you.mask) : 0;
   }
@@ -670,6 +717,16 @@ UJ.organelleseg = (function(){
     if (!g || !(ctx.skill > 0)) return plain();
     var C = g.crop, pr = rasterOn(prior, g);
     if (!pr.inGrid) return plain();                       // bigger than the AI's window: the blend alone
+    /* ── AN ARTIFACT OVER THIS SECTION: PLAIN INTERPOLATION ───────────────────────  2026-12-15
+       Søren: "The interpolation AI is very affected by white or dark artifacts like this ... can we
+       switch to normal interpolation for those images where artifacts interfere with the tracing?"
+       The two tests the AI outline already used -- a missing chunk, and a long straight near-black
+       or near-white streak -- now run over the blend's own footprint here too, together with your
+       own ⚠ imaging-artifact answers on this section.  Where one is found the section is filled by
+       your outlines alone and says so (why). */
+    var bad = artAround(g, pr.mask, ctx.artifactFrac);
+    if (!bad && ctx.artAt && ctx.artAt(z, prior)) bad = "artifact";
+    if (bad){ var oB = plain(); oB.why = bad; return oB; }
     var aiPiece = biggestOverlap(g.prob, g.thr, C, pr.mask);
     var agree = aiPiece ? iou(aiPiece, pr.mask) : 0;
     var ss = function(x, a, b){ var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -700,7 +757,8 @@ UJ.organelleseg = (function(){
   }
   /* rings: [{ z, points }] of ONE structure. Fills every section between two of them that are more
      than one section apart and at most opts.maxGap (default 25) apart. opts: { model, avoid(z) ->
-     polygons, onEach(k, z), probAt(xy, z) -> a probability picture as outline(..., {probOnly:true})
+     polygons, artifactAt(z, points) -> your own imaging-artifact answers, artifactFrac (0.03),
+     onEach(k, z), probAt(xy, z) -> a probability picture as outline(..., {probOnly:true})
      gives (for testing: a stand-in AI) }.
 
      ── EVERY OUTLINE ON A SECTION, EACH WITH ITS OWN CONTINUATION ─────────────────  2026-11-26
@@ -755,7 +813,7 @@ UJ.organelleseg = (function(){
     var maxGap = opts.maxGap || 25, got = [], skills = {};
     var skillAt = async function(z, k){
       var key = z + "#" + k;
-      if (!(key in skills)){ try { skills[key] = await skillOn(byZ[z][k], z, opts.model, opts.probAt); } catch (_e){ skills[key] = null; } }
+      if (!(key in skills)){ try { skills[key] = await skillOn(byZ[z][k], z, opts.model, opts.probAt, opts.artifactAt); } catch (_e){ skills[key] = null; } }
       return skills[key];
     };
     for (var i = 0; i + 1 < zs.length; i++){
@@ -774,7 +832,7 @@ UJ.organelleseg = (function(){
         if (partB.length > 1) RA = partNearest(RA, centroid(RB), partB.filter(function(k){ return k !== b; }).map(function(k){ return centroid(byZ[zB][k]); }));
         var sA = await skillAt(zA, a), sB = await skillAt(zB, b);
         var known = [sA, sB].filter(function(v){ return v != null; });
-        var ctx = { model: opts.model, probAt: opts.probAt, skill: known.length ? known.reduce(function(x, y){ return x + y; }, 0) / known.length : 0 };
+        var ctx = { model: opts.model, probAt: opts.probAt, artAt: opts.artifactAt, artifactFrac: opts.artifactFrac, skill: known.length ? known.reduce(function(x, y){ return x + y; }, 0) / known.length : 0 };
         for (var z = zA + 1; z < zB; z++){
           var r = await fillOne(RA, zA, RB, zB, z, ctx);
           if (pairs.length > 1) r.pair = pi;
@@ -1056,5 +1114,6 @@ UJ.organelleseg = (function(){
            outline: outline, follow: follow, kinds: kinds, fill: fill, union: union, clip: clip,
            subtract: function(polys, minus, cell){ return union(polys, cell, minus); }, inside: inside, between: between,
            centroid: centroid, meta: function(){ return META; },
-           _trace: trace, _rdp: rdp, _clicked: clicked, _area: area, _pairRings: pairRings };
+           _trace: trace, _rdp: rdp, _clicked: clicked, _area: area, _pairRings: pairRings,
+           _artScan: artScan, _artBox: artBox, _artAround: artAround };
 })();
