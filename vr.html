@@ -13703,7 +13703,8 @@ const FUS_TX_F = 55, FUS_TX_HALF = 30 * Math.PI / 180, FUS_TX_TILT = 0.70;
 const FUS_PARTS = [
   ["probe", "Linear array", "128 piezo elements, 100 µm apart, at 15 MHz. Every element both sends and listens, so the whole array makes one image at a time -- no scanning. Its wavelength, 103 µm, sets the resolution."],
   ["plane", "Plane-wave shots", "Instead of focusing line by line, the array sends one flat wavefront over the whole plane and listens to all of it at once. Tilting the wavefront (here 11 angles from -10° to +10°) and summing the images restores the focus everywhere: 5500 shots a second → 500 images a second."],
-  ["gel", "Coupling", "Ultrasound does not cross air. The probe sits in degassed saline or gel over a plastic (PMP/TPX) window, which passes sound where glass would reflect it (Tournissac et al. 2022)."],
+  ["gel", "Coupling", "Ultrasound does not cross air, so the gap is filled. Bertolo et al. 2021 put centrifuged ultrasound gel straight on the shaved head and image through the intact skull, with the probe about a millimetre above it; here the gel couples to the same cranial window the rest of this panel looks through, which is what Tournissac et al. 2022 do with a plastic (PMP/TPX) one -- plastic passes sound where glass reflects it."],
+  ["holder", "The motor module", "The probe is clamped in a holder on three motorised translations and one rotation. A linear array images ONE plane, so the whole brain is covered by stepping the probe along it, 400 µm a slice -- the thickness of the slice -- and stacking the planes (Bertolo et al. 2021). Nothing is scanned inside the probe; the probe itself is what moves."],
   ["svd", "Clutter filter", "In a block of 500 Hz images the brain's own motion is far stronger than the blood. An SVD of the block puts that slow, spatially wide motion in the first components; throwing them away leaves the blood (Demené et al. 2015)."],
   ["pd", "Power Doppler", "The power left after the filter, summed over the block: how much moving blood is in each voxel -- cerebral blood volume, not velocity. This is the fUS image."],
   ["fus", "Therapy transducer", "A second, much lower frequency (0.558 MHz) transducer that focuses INTO the brain. With microbubbles in the blood it opens the blood-brain barrier at its focus (Jordão et al. 2010)."],
@@ -13728,7 +13729,8 @@ function fusGeo(){
   if (FUS.geo && FUS.geo.key === key) return FUS.geo;
   /* in-plane axes: across (lat) and down (B.n). "cor" uses e1 across, "sag" uses e2 */
   const lat = (FUS.plane === "cor" ? B.e1 : B.e2).clone(), ele = (FUS.plane === "cor" ? B.e2 : B.e1).clone();
-  const vox = [], ch = [], vol = [], uz = [], rad = [], a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), q = new THREE.Vector3();
+  const vox = [], ch = [], vol = [], uz = [], rad = [], sx = [], sz = [], dx = [], dz = [];
+  const a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), q = new THREE.Vector3();
   const dat = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
   const loc = (P, o) => { q.copy(P).sub(c0); o[0] = q.dot(lat); o[1] = q.dot(ele); o[2] = q.dot(B.n); return o; };
   const A = [0, 0, 0], Bb = [0, 0, 0];
@@ -13742,18 +13744,22 @@ function fusGeo(){
       dat.z0 = Math.min(dat.z0, A[2], Bb[2]); dat.z1 = Math.max(dat.z1, A[2], Bb[2]);
       const my = 0.5 * (A[1] + Bb[1]); if (Math.abs(my) > half) continue;          // outside the slice's thickness
       const L = Math.hypot(Bb[0] - A[0], Bb[1] - A[1], Bb[2] - A[2]); if (L < 1e-6) continue;
-      const r = 0.5 * (N.rad[ia] + N.rad[ib]), dz = (Bb[2] - A[2]) / L;
+      const r = 0.5 * (N.rad[ia] + N.rad[ib]), dzc = (Bb[2] - A[2]) / L;
       const st = Math.max(1, Math.ceil(L / (px * 0.5))), ds = L / st;
+      const ex = (Bb[0] - A[0]) / st, ez = (Bb[2] - A[2]) / st;      // the piece's own extent in the plane
       for (let s = 0; s < st; s++){
         const f = (s + 0.5) / st, x = A[0] + (Bb[0] - A[0]) * f, z = A[2] + (Bb[2] - A[2]) * f;
         const ix = Math.floor((x + FUS.fov / 2) / px), iz = Math.floor((z - FUS.zTop) / px);
         if (ix < 0 || iz < 0 || ix >= nX || iz >= nZ) continue;
-        vox.push(iz * nX + ix); ch.push(c); vol.push(Math.PI * r * r * ds); uz.push(dz); rad.push(r);
+        vox.push(iz * nX + ix); ch.push(c); vol.push(Math.PI * r * r * ds); uz.push(dzc); rad.push(r);
+        /* where the piece actually starts, and the step to its far end: ULM puts a bubble anywhere along that line */
+        sx.push(x - ex / 2); sz.push(z - ez / 2); dx.push(ex); dz.push(ez);
       }
     }
   }
   FUS.geo = { key, nX, nZ, px, lat, ele, c0, dat,
     vox: Int32Array.from(vox), ch: Int32Array.from(ch), vol: Float32Array.from(vol), uz: Float32Array.from(uz), rad: Float32Array.from(rad),
+    sx: Float32Array.from(sx), sz: Float32Array.from(sz), dx: Float32Array.from(dx), dz: Float32Array.from(dz),
     vvox: px * px * FUS.slice, n: vox.length };
   FUS.pd = null; FUS.base = null; FUS.hist = []; FUS.blk = null; FUS.rest = null;
   FUS.ulm = { on: FUS.ulm.on, n: 0, t: 0, dens: null, vel: null, tracks: [] };
@@ -13857,24 +13863,36 @@ function fusDelta(){
   return o;
 }
 /* ── ULM: bubbles localised frame by frame, built up over minutes (Errico et al. 2015) ─────────────────────────────── */
+function fusUlmSub(){ return Math.max(6, Math.min(24, Math.round(FUS.px / 8))); }   // an ULM pixel of about 8 µm
 function fusUlmStep(sdt){
   const G = fusGeo(), U = FUS.ulm; if (!G || !U.on || !STK.Q) return;
-  const nX = G.nX, nZ = G.nZ, sub = 8, W = nX * sub, H = nZ * sub, NU = W * H;
-  if (!U.dens || U.dens.length !== NU){ U.dens = new Float32Array(NU); U.vel = new Float32Array(NU); U.n = 0; U.t = 0; }
-  /* each model second, a few thousand bubbles pass; each is put at the centre of the piece it is in, to λ/10 */
-  const nb = Math.min(20000, Math.round(3000 * sdt));
-  const prec = fusLam() / 10;
+  const nX = G.nX, nZ = G.nZ, sub = fusUlmSub(), W = nX * sub, H = nZ * sub, NU = W * H;
+  if (!U.dens || U.dens.length !== NU || U.sub !== sub){
+    U.dens = new Float32Array(NU); U.vel = new Float32Array(NU); U.sub = sub; U.n = 0; U.t = 0; }
+  /* FLUX-WEIGHTED. The chance a bubble is in a given piece is that piece's share of the blood going past, so a piece is
+     drawn at random and then kept with probability |Q| / Qmax -- no root, no hedge: that ratio is the physical one.
+     It is what makes a penetrating arteriole fill in minutes while the capillary bed takes far longer, which is the
+     same reason a real ULM map shows the penetrating vessels first and the capillaries only after a long collection. */
+  if (U.qmax == null || U.qkey !== G.key){
+    let qm = 0; for (let i = 0; i < G.n; i += 7){ const q = Math.abs(STK.Q[G.ch[i]] || 0); if (q > qm) qm = q; }
+    U.qmax = Math.max(1e-6, qm); U.qkey = G.key; }
+  const nb = Math.min(60000, Math.round(9000 * sdt)), prec = fusLam() / 10, qmax = U.qmax;
+  let placed = 0;
   for (let b = 0; b < nb; b++){
-    const i = (Math.random() * G.n) | 0, c = G.ch[i], Q = STK.Q[c] || 0;
-    if (Math.abs(Q) < 1) continue;                                      // no flow: no bubble passes
-    const ix = G.vox[i] % nX, iz = (G.vox[i] / nX) | 0;
-    const jx = Math.floor((ix + Math.random()) * sub + fusGauss() * prec / G.px * sub);
-    const jz = Math.floor((iz + Math.random()) * sub + fusGauss() * prec / G.px * sub);
+    const i = (Math.random() * G.n) | 0, c = G.ch[i], Q = STK.Q[c] || 0, aq = Math.abs(Q);
+    if (aq < 1) continue;                                               // no flow: no bubble passes
+    if (Math.random() > aq / qmax) continue;                            // flux: how many bubbles really go past per second
+    /* ALONG the vessel, at its real position, then blurred by the localisation precision */
+    const t = Math.random();
+    const bx = G.sx[i] + G.dx[i] * t + fusGauss() * prec, bz = G.sz[i] + G.dz[i] * t + fusGauss() * prec;
+    const jx = Math.floor((bx + FUS.fov / 2) / G.px * sub), jz = Math.floor((bz - FUS.zTop) / G.px * sub);
     if (jx < 0 || jz < 0 || jx >= W || jz >= H) continue;
     const u = jz * W + jx, r = G.rad[i];
-    U.dens[u] += 1; U.vel[u] += Math.abs(Q) / (Math.PI * Math.max(0.25, r * r)) / 1000 * (G.uz[i] >= 0 ? 1 : -1);
+    /* signed, so the map can say which way the blood is going: + is deeper into the brain (away from the probe) */
+    U.dens[u] += 1; U.vel[u] += Q / (Math.PI * Math.max(0.25, r * r)) / 1000 * G.uz[i];
+    placed++;
   }
-  U.n += nb; U.t += sdt;
+  U.n += placed; U.t += sdt;
 }
 /* ── FOCUSED-ULTRASOUND BBB OPENING (the Aubert/Hynynen protocol) ──────────────────────────────────────────────────── */
 function fusBbbZ(){ return FUS.bbb.z != null ? FUS.bbb.z : 600; }
@@ -13993,16 +14011,29 @@ function fusCol(u){ u = Math.max(0, Math.min(1, u)); for (let k = 1; k < FUS_CM.
 function fusPaint(){
   const G = FUS.geo, fr = FUS.pd; if (!G) return;
   const U = FUS.ulm, ulm = FUS.view === "ulm" && U.dens;
-  const nX = ulm ? G.nX * 8 : G.nX, nZ = ulm ? G.nZ * 8 : G.nZ;
+  const sub = U.sub || fusUlmSub();
+  const nX = ulm ? G.nX * sub : G.nX, nZ = ulm ? G.nZ * sub : G.nZ;
   const cv = FUS.cv || (FUS.cv = document.createElement("canvas")); cv.width = nX; cv.height = nZ;
   const g = cv.getContext("2d"), im = g.createImageData(nX, nZ), D = im.data;
   const put = (i, c) => { D[i*4] = c[0]; D[i*4+1] = c[1]; D[i*4+2] = c[2]; D[i*4+3] = 255; };
   const div = (x, s) => { const t = Math.max(-1, Math.min(1, x / s)); return t >= 0 ? [255, 255 - 200 * t, 255 - 230 * t] : [255 + 230 * t, 255 + 170 * t, 255]; };
   if (ulm){
-    const d = U.dens, hi = Math.max(1e-6, lspPct(d, 0.999));
+    const d = U.dens, hi = Math.max(1e-6, lspPct(d, 0.997));
+    /* Two ramps rather than one diverging scale: a diverging scale is white in the middle, and the middle here is
+       "nothing passed", which would make empty tissue the brightest thing in the picture. Brightness is how many
+       bubbles were localised in that ULM pixel, so the vessels carrying the most blood come up brightest. */
+    const DN = [[0, [12, 0, 0]], [0.35, [150, 18, 6]], [0.7, [248, 120, 12]], [1, [255, 236, 160]]];      // deeper: red → orange → yellow
+    const UP = [[0, [0, 2, 16]], [0.35, [14, 46, 180]], [0.7, [40, 170, 250]], [1, [190, 242, 255]]];     // back towards the probe: blue → cyan
+    const ramp = (R, t) => { t = Math.max(0, Math.min(1, t));
+      for (let k = 1; k < R.length; k++) if (t <= R[k][0]){ const [a, A] = R[k-1], [b, B] = R[k], f = (t - a) / (b - a);
+        return [A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f, A[2] + (B[2] - A[2]) * f]; }
+      return R[R.length-1][1]; };
     for (let i = 0; i < nX * nZ; i++){
-      if (FUS.view === "ulm" && FUS.ulmV && d[i] > 0){ const v = U.vel[i] / d[i]; put(i, div(v, 10)); }
-      else put(i, fusCol(Math.pow(Math.min(1, d[i] / hi), 0.5)));
+      const n = d[i];
+      if (!n){ put(i, [4, 4, 6]); continue; }
+      const u = Math.pow(Math.min(1, n / hi), 0.6);
+      if (FUS.ulmV !== false) put(i, ramp(U.vel[i] >= 0 ? DN : UP, u));
+      else put(i, fusCol(u));
     }
   } else if (!fr){ g.fillStyle = "#000"; g.fillRect(0, 0, nX, nZ); return; }
   else if (FUS.view === "cd"){
@@ -14037,20 +14068,63 @@ function fusRigBuild(){
   const wc = B.c.clone().sub(tpmFocus(0)).applyQuaternion(qi), wx = wc.x / mm, wz = wc.z / mm;
   const cor = FUS.plane === "cor", AW = FUS.nEl * FUS.pitch / 1000;         // the array's length, mm
   const yd = z => yW - z / 1000;                                            // a depth in µm → y in the rig
-  /* the probe: housing, nose, acoustic lens and the row of elements; it looks straight down at the window */
-  { const pg = new THREE.Group();
-    pg.add(new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 26 * mm, 12 * mm), mat(0x30363d, 1, 0, 0.5)));
-    const nose = new THREE.Mesh(new THREE.BoxGeometry((AW + 1) * mm, 5 * mm, 14 * mm), mat(0x21262d, 1, 0, 0.4)); nose.position.y = -15.5 * mm; pg.add(nose);
-    const lens = new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 1.2 * mm, 3 * mm), mat(0x9fb4c8, 0.6, 0, 0.1)); lens.position.y = -18.3 * mm; pg.add(lens);
-    const el = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06 * mm, 1.2 * mm, 2.4 * mm), mat(0xd4af37, 1, 0, 0.8), FUS.nEl), m4 = new THREE.Matrix4();
-    for (let i = 0; i < FUS.nEl; i++){ m4.makeTranslation(((i - (FUS.nEl - 1) / 2) * FUS.pitch / 1000) * mm, -17.2 * mm, 0); el.setMatrixAt(i, m4); }
+  /* THE PROBE, after the two papers (2026-12-15, Søren: "These papers show more clearly what a fUS probe looks like").
+     A linear array for small animals is not a slab: the aperture is a narrow strip at the very bottom, the body tapers
+     up from it, and a slim neck takes the cable away (Deffieux et al. 2021 Neuroscience 474:110, Fig. 1B). Built from
+     the FACE upwards -- local y = 0 is the emitting surface -- so the standoff over the head is one number and the rest
+     follows it, rather than a body height that has to be counted backwards. It sits ~1.5 mm over the window, which is
+     where Bertolo et al. 2021 (JoVE 168:e62267, step 3.1) put it over the head. */
+  { const pg = new THREE.Group(), AD = 3.6;                            // the aperture's width across the slice
+    const tapered = (rT, rB, h, sx, sz, c, y0) => {                    // a rectangular tapered prism
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(rT * mm, rB * mm, h * mm, 4), mat(c, 1, 0, 0.5));
+      m.rotation.y = Math.PI / 4; m.scale.set(sx, 1, sz); m.position.y = (y0 + h / 2) * mm; return m; };
+    /* the acoustic lens and the aperture face */
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 1.1 * mm, AD * mm), mat(0x9fb4c8, 0.75, 0, 0.1));
+    lens.position.y = 0.55 * mm; pg.add(lens);
+    const el = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06 * mm, 1.0 * mm, (AD * 0.72) * mm), mat(0xd4af37, 1, 0, 0.8), FUS.nEl), m4 = new THREE.Matrix4();
+    for (let i = 0; i < FUS.nEl; i++){ m4.makeTranslation(((i - (FUS.nEl - 1) / 2) * FUS.pitch / 1000) * mm, 1.6 * mm, 0); el.setMatrixAt(i, m4); }
     pg.add(el);
-    pg.position.set(wx * mm, (yG + 20.5) * mm, wz * mm); if (!cor) pg.rotation.y = Math.PI / 2;
+    /* the nose that holds them, the shoulder tapering out of it, the body, the neck */
+    pg.add(tapered(0.707, 0.707, 2.4, (AW + 0.6), (AD + 0.8), 0x21262d, 1.1));
+    pg.add(tapered(0.707, 0.707, 13, (AW + 5) / 1.0, 11, 0x30363d, 3.5));              // the shoulder: narrow at the face, wide at the body
+    { const sh = pg.children[pg.children.length - 1]; sh.scale.set(AW + 5, 1, 11);
+      sh.geometry.dispose(); sh.geometry = new THREE.CylinderGeometry(0.707 * mm, 0.5 * mm, 13 * mm, 4); }
+    pg.add(tapered(0.707, 0.707, 20, (AW + 5), 11, 0x2b3139, 16.5));
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 4.4 * mm, 9 * mm, 20), mat(0x21262d, 1, 0, 0.5));
+    neck.position.y = 41 * mm; pg.add(neck);
+    const boot = new THREE.Mesh(new THREE.CylinderGeometry(1.9 * mm, 3.1 * mm, 7 * mm, 16), mat(0x161b22, 1, 0, 0.3));
+    boot.position.y = 49 * mm; pg.add(boot);
+    pg.position.set(wx * mm, (yG + 1.5) * mm, wz * mm); if (!cor) pg.rotation.y = Math.PI / 2;
     pg.traverse(o => { o.userData.cut = true; }); grp.add(pg); A.probe = pg;
-    tag(FUS.nEl + " elements, " + FUS.pitch + " µm apart · " + FUS.f0 + " MHz · λ " + Math.round(fusLam()) + " µm", [wx + AW / 2, yG + 20.5, wz], 1, 5200);
-    const gel = new THREE.Mesh(new THREE.CylinderGeometry(7 * mm, 7 * mm, 18 * mm, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide }));
-    add(gel, wx, yG + 9, wz);
-    tag("Degassed saline over a PMP (TPX) window: plastic passes sound where glass reflects it", [wx - 7, yG + 9, wz], -1, 4200); }
+    tag(FUS.nEl + " elements, " + FUS.pitch + " µm apart · " + FUS.f0 + " MHz · λ " + Math.round(fusLam()) + " µm · aperture " + AW.toFixed(1) + " mm", [wx + (AW + 5) / 2, yG + 24, wz], 1, 5600);
+    /* the coupling: a thin layer under the face, not a column. Bertolo et al. use centrifuged ultrasound gel straight
+       on the shaved head and image through the intact skull; here it couples to the same window every other technique
+       in this panel looks through, which is what Tournissac et al. 2022 do with a plastic (PMP) window. */
+    const gel = new THREE.Mesh(new THREE.BoxGeometry((AW + 3) * mm, 1.5 * mm, (AD + 5) * mm),
+      new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.2 }));
+    if (!cor) gel.rotation.y = Math.PI / 2; add(gel, wx, yG + 0.75, wz);
+    tag("Ultrasound gel, ~1 mm standoff, over a PMP (TPX) window: plastic passes sound where glass reflects it", [wx - (AW + 3) / 2, yG + 0.75, wz], -1, 4600); }
+  /* THE FOUR-AXIS MOTOR MODULE that carries it (Bertolo et al. 2021, Fig. 2B item 2): three translations and one
+     rotation on a vertical rail, with the probe holder reaching over the animal. This is what steps the probe along the
+     brain in 400 µm slices -- the elevation resolution -- to stack coronal planes into a volume. */
+  { const RX = wx + (cor ? 0 : 54), RZ = wz + (cor ? 54 : 0), TBL = -46, pTop = yG + 56;
+    const st = (w, h, d, c, x, y, z) => add(new THREE.Mesh(new THREE.BoxGeometry(w * mm, h * mm, d * mm), mat(c, 1, 0, 0.55)), x, y, z);
+    st(34, 3, 34, 0x21262d, RX, TBL + 1.5, RZ);                                        // the base on the breadboard
+    st(16, (pTop + 26 - TBL), 16, 0x30363d, RX, (TBL + pTop + 26) / 2, RZ);            // the rail
+    for (let i = 0; i < 9; i++) st(16.6, 0.8, 16.6, 0x484f58, RX, TBL + 10 + i * 12, RZ);
+    const sy = pTop + 12;
+    st(24, 16, 22, 0x3b434d, RX, sy, RZ);                                              // Z stage on the rail
+    st(22, 13, 26, 0x484f58, RX, sy + 15, RZ);                                         // Y stage
+    st(26, 12, 20, 0x3b434d, RX, sy + 28, RZ);                                         // X stage
+    add(new THREE.Mesh(new THREE.CylinderGeometry(9 * mm, 9 * mm, 6 * mm, 24), mat(0x8b949e, 1, 0, 0.75)), RX, sy + 37, RZ);   // the rotation collar
+    add(new THREE.Mesh(new THREE.CylinderGeometry(3 * mm, 3 * mm, 7 * mm, 14), mat(0xd4af37, 1, 0, 0.8)), RX + (cor ? 15 : 0), sy + 6, RZ + (cor ? 0 : 15));  // a motor spindle
+    /* the holder: down off the stage and across to the probe's neck */
+    const dx = (RX - wx), dz = (RZ - wz), span = Math.hypot(dx, dz);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry((cor ? 7 : span) * mm, 7 * mm, (cor ? span : 7) * mm), mat(0x484f58, 1, 0, 0.6));
+    add(arm, (wx + RX) / 2, pTop - 2, (wz + RZ) / 2);
+    st(7, 22, 7, 0x484f58, RX, pTop + 4, RZ);                                          // the drop from the stage to the arm
+    add(new THREE.Mesh(new THREE.CylinderGeometry(6 * mm, 6 * mm, 9 * mm, 20), mat(0x58626d, 1, 0, 0.6)), wx, yG + 50, wz);     // the clamp round the neck
+    tag("Probe holder on a four-axis motor module: three translations and one rotation — this is what steps the probe through the brain, 400 µm a slice, to stack a volume (Bertolo et al. 2021)", [RX + (cor ? 12 : 0), sy + 28, RZ + (cor ? 0 : 12)], 1, 6400); }
   /* the imaging plane, where it cuts the brain */
   { const h = (FUS.zMax - FUS.zTop) / 1000, pl = new THREE.Mesh(new THREE.PlaneGeometry(FUS.fov / 1000 * mm, h * mm),
       new THREE.MeshBasicMaterial({ color: 0xff7a45, transparent: true, opacity: live ? 0.16 : 0.06, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -14157,7 +14231,7 @@ function fusMonitor(P, g, x, y, s){
   if (FUS.roi){ g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.beginPath(); g.arc(ix + FUS.roi.u * w, iy + FUS.roi.v * h, Math.max(5, FUS.roi.r * w), 0, 7); g.stroke(); }
   const sb = FUS.fov > 3000 ? 1000 : 500, L = sb / FUS.fov * w;
   g.fillStyle = "#fff"; g.fillRect(x + s - L - 24, y + s - 34, Math.max(10, L), 8); tpmTxt(g, sb >= 1000 ? (sb / 1000) + " mm" : sb + " µm", x + s - L - 24, y + s - 44, 24, "#fff");
-  const vn = { pd: "Power Doppler: blood volume", cd: "Colour Doppler: axial velocity (red towards the probe)", dpd: "ΔPD/PD: stimulus vs rest", ulm: FUS.ulmV ? "ULM: bubble velocity" : "ULM: bubble density" }[FUS.view];
+  const vn = { pd: "Power Doppler: blood volume", cd: "Colour Doppler: axial velocity (red towards the probe)", dpd: "ΔPD/PD: stimulus vs rest", ulm: FUS.ulmV !== false ? "ULM: flow direction — red deeper, blue back towards the probe" : "ULM: bubble density" }[FUS.view];
   tpmTxt(g, vn + (FUS.view === "dpd" && FUS.scale ? " · ±" + (FUS.scale * 100).toFixed(0) + " %" : FUS.view === "cd" ? " · ±" + fusNyq().toFixed(1) + " mm/s" : "") + " · t " + FUS.t.toFixed(0) + " s" + (IOS.u ? " · STIMULUS" : ""), x + 16, y + 36, 23, IOS.u ? "#7dffa0" : "#fff", s - 40);
   const V = [["pd", "Power"], ["cd", "Colour"], ["dpd", "ΔPD/PD"], ["ulm", "ULM"]];
   V.forEach(([k, l], i) => vrpBtn(P, g, x + i * 120, y + s + 14, 114, 52, l, () => { FUS.view = k; fusPaint(); }, { on: FUS.view === k, key: "fv" + k, size: 21 }));
@@ -14182,7 +14256,7 @@ function fusTabRig(P, g, X, Y, W){
   vrpBtn(P, g, X + 460, y, 300, 58, TPM.rigView ? "⤓ Back to the cells" : "🔭 View the probe in 3D", () => tpmViewRig(!!TPM.rigView), { key: "rigview", size: 23 });
   vrpBtn(P, g, X + 770, y, 125, 58, (TPM.showRig ? "☑" : "☐") + " Rig", () => { TPM.showRig = !TPM.showRig; }, { on: TPM.showRig, key: "rigshow", size: 22 });
   vrpBtn(P, g, X + 905, y, 135, 58, (TPM.rigLabels ? "☑" : "☐") + " Labels", () => { TPM.rigLabels = !TPM.rigLabels; TPM.built = ""; }, { on: TPM.rigLabels, key: "riglab", size: 22 });
-  tpmLines(g, "Sources: Macé et al. 2011 Nat Methods 8:662 (fUS); Demené et al. 2015 IEEE TMI 34:2271 (SVD clutter filter); Errico et al. 2015 Nature 527:499 (ULM); Tournissac et al. 2022 Neurophotonics 9:031921 (a PMP window and the probe's numbers). Every voxel here is computed from this dataset's vessels and the blood-flow model; outside the dataset it is a MODEL.", X, y + 76, W, 21, "#8b949e", 4);
+  tpmLines(g, "Sources: Macé et al. 2011 Nat Methods 8:662 (fUS); Demené et al. 2015 IEEE TMI 34:2271 (SVD clutter filter); Errico et al. 2015 Nature 527:499 (ULM); Tournissac et al. 2022 Neurophotonics 9:031921 (a PMP window and the probe's numbers); Bertolo et al. 2021 JoVE 168:e62267 and Deffieux et al. 2021 Neuroscience 474:110 (the probe, its holder and the motor module drawn here). Every voxel is computed from this dataset's vessels and the blood-flow model; outside the dataset it is a MODEL.", X, y + 76, W, 21, "#8b949e", 5);
 }
 function fusTabProbe(P, g, X, Y, W){
   let y = Y + 10;
@@ -14259,11 +14333,12 @@ function fusTabUlm(P, g, X, Y, W){
   const U = FUS.ulm;
   let y = tpmLines(g, "Ultrasound localisation microscopy (Errico et al. 2015 Nature 527:499): with only a few microbubbles in the field at a time, each one's echo is a blob whose CENTRE can be found far more precisely than the blob is wide -- about λ/10, here " + Math.round(fusLam() / 10) + " µm. Collect those centres over minutes and the capillaries appear, well below the diffraction limit. The cost is time: a map needs thousands of frames, and the mouse must stay still.", X, Y, W, 23, "#c9d1d9", 5) + 10;
   vrpBtn(P, g, X, y, 300, 58, (U.on ? "■ Stop collecting" : "● Collect bubbles"), () => { U.on = !U.on; if (U.on){ FUS.view = "ulm"; U.dens = null; } fusPaint(); }, { on: U.on, key: "fulm", size: 23 });
-  vrpBtn(P, g, X + 320, y, 260, 58, FUS.ulmV ? "Showing velocity" : "Showing density", () => { FUS.ulmV = !FUS.ulmV; fusPaint(); }, { on: !!FUS.ulmV, key: "fulmv", size: 23 });
+  vrpBtn(P, g, X + 320, y, 260, 58, FUS.ulmV !== false ? "Showing direction" : "Showing density", () => { FUS.ulmV = FUS.ulmV === false; fusPaint(); }, { on: FUS.ulmV !== false, key: "fulmv", size: 23 });
   vrpBtn(P, g, X + 600, y, 220, 58, "Clear", () => { U.dens = null; U.vel = null; U.n = 0; U.t = 0; fusPaint(); }, { key: "fulmc", size: 23 });
   y += 80;
-  y = tpmLines(g, U.n ? Math.round(U.n).toLocaleString() + " bubble positions over " + U.t.toFixed(0) + " model seconds, on a grid of " + Math.round(FUS.px / 8) + " µm. " + (U.t < 60 ? "A real map takes minutes — keep going." : "That is about what a real map needs.") : "Nothing collected yet.", X, y, W, 23, "#d1fae5", 3) + 6;
-  tpmLines(g, "Here each bubble is placed on the vessel it is in, blurred by λ/10, and only vessels that carry flow are filled -- a vessel with no flow carries no bubbles and stays invisible, exactly as in a real ULM map.", X, y + 8, W, 22, "#8b949e", 3);
+  y = tpmLines(g, U.n ? Math.round(U.n).toLocaleString() + " bubble positions over " + U.t.toFixed(0) + " model seconds, on a grid of " + (FUS.px / (U.sub || fusUlmSub())).toFixed(1) + " µm. " + (U.t < 60 ? "A real map takes minutes — keep going." : "That is about what a real map needs.") : "Nothing collected yet.", X, y, W, 23, "#d1fae5", 3) + 6;
+  y = tpmLines(g, "Showing direction gives the map in Errico et al. 2015 (Nature 527:499, Fig. 4): the penetrating vessels as red and blue stripes down through the cortex — red where the blood is heading deeper, away from the probe, blue where it is coming back up towards it. Brightness is how many bubbles were localised in each ULM pixel, so the vessels carrying the most blood are the brightest.", X, y + 8, W, 22, "#c9d1d9", 5) + 4;
+  tpmLines(g, "Each bubble is placed on the vessel it is in and blurred by λ/10, and a piece is sampled in proportion to the blood going through it — so a penetrating arteriole fills in minutes and a capillary takes far longer, and a vessel with no flow never appears at all. Set a deeper field in the Probe tab to get the whole cortical thickness into one map.", X, y + 6, W, 22, "#8b949e", 4);
 }
 function fusTabBbb(P, g, X, Y, W){
   const b = FUS.bbb, run = !!b.run;
