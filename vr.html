@@ -13680,13 +13680,59 @@ function tutStart(id){
   tutApply(); return true;
 }
 function tutStop(){ TUT.on = false; TPP.dirty = true; }
-/* a step may put the panel where it is talking about */
+/* ── THE VIEW FOLLOWS THE STEP (2026-12-16) ──────────────────────────────────────────────────────────────────────
+   Søren: "when the tutorial introduces underfilling the objective, go to this view so that you can see what is
+   talked about and when talking about the detectors go and show the PMTs etc."
+   Every label the rig draws is recorded with its place (lab() above), so a step names the part in words --
+   "Back aperture", "Green PMT", "Scan mirrors" -- and the room flies there. `zoom` is the share of the whole rig
+   the view should span: 1 is the whole bench, 0.2 is close in on one part. look "*" means the whole rig.
+   The fly is the same one "Fly out" and "View the rig in 3D" use, so it lands where those land and the headset
+   moves with it. A step with no `look` leaves the view alone: the learner keeps whatever they were looking at. */
+let TUT_FLY = 0;
+async function tutLook(look, zoom){
+  if (!TPM.on || !look || renderer.xr.isPresenting && false) return;
+  const tick = ++TUT_FLY;
+  if (!MOUSE.on){ try { await setMouse(true); } catch (e){} }
+  if (tick !== TUT_FLY) return;                              // a later step overtook this one
+  /* THE LIGHT SHEET HAS ITS OWN BENCH (2026-12-16, Søren: "For the light sheet I think we should also zoom
+     out to show the whole rig"): TPM.rigMesh there is the cleared block, whose box spans the whole dataset, so
+     the view used to end up inside the tissue. TPM.lsMesh is the bench -- the same object "View the bench in
+     3D" (lsView) frames. */
+  const rig = (TPM.mode === "ls" && TPM.lsMesh) || TPM.rigMesh;
+  if (!rig) return;
+  TPM.showRig = true; rig.visible = true;
+  stage.updateMatrixWorld(true);
+  const spots = rig.userData.spots || [];
+  /* how big the whole rig is, measured exactly as tpmViewRig measures it, so look "*" lands where
+     "View the rig in 3D" lands and `zoom` is a clean share of that */
+  const bx = new THREE.Box3().setFromObject(rig);
+  if (TPM.objMesh) try { bx.union(new THREE.Box3().setFromObject(TPM.objMesh)); } catch (e){}
+  if (bx.isEmpty()) return;
+  const ext = bx.getSize(new THREE.Vector3()).length() / stage.scale.x;
+  if (!(ext > 0) || ext > 5e6) return;                       // a rig whose box spans the whole dataset (light sheet)
+  let w = null;
+  if (look !== "*" && spots.length){
+    const n = String(look).toLowerCase(), low = spots.map(q => q.t.toLowerCase());
+    let i = low.indexOf(n);
+    if (i < 0) for (let k = 0; k < low.length && i < 0; k++) if (low[k].indexOf(n) === 0) i = k;
+    if (i < 0) for (let k = 0; k < low.length && i < 0; k++) if (low[k].indexOf(n) >= 0) i = k;
+    if (i >= 0) w = rig.localToWorld(new THREE.Vector3(spots[i].p[0], spots[i].p[1], spots[i].p[2]));
+  }
+  if (!w) w = bx.getCenter(new THREE.Vector3());
+  const z = Math.max(0.08, Math.min(1, zoom || 0.3));
+  const f1 = content.worldToLocal(w.clone()), f0 = content.worldToLocal(HOME.clone());
+  MOUSE.fly = { t: 0, dur: 1.6, s0: stage.scale.x, s1: Math.max(stageMinScale(), 1.4 / (ext * z)),
+                f0, f1, anchor: HOME.clone() };
+  USER_MOVED = true; TPM.rigView = true; MENU.dirty = true;
+}
+/* a step may put the panel where it is talking about, and take the view there */
 function tutApply(){
   const s = tutStep();
   if (s){
     try { if (s.tech && tpmTechKey() !== s.tech) tpmTech(s.tech); } catch (e){}
     try { if (s.tab) TPM.tab = s.tab; } catch (e){}
     try { TPM.chooser = false; TPM.optOpen = false; } catch (e){}
+    try { if (s.look) tutLook(s.look, s.zoom); } catch (e){ console.warn("[vr] tutorial look", e); }
   }
   TPP.dirty = true;
 }
@@ -14181,9 +14227,16 @@ function fusRigBuild(){
      follows it, rather than a body height that has to be counted backwards. It sits ~1.5 mm over the window, which is
      where Bertolo et al. 2021 (JoVE 168:e62267, step 3.1) put it over the head. */
   { const pg = new THREE.Group(), AD = 3.6;                            // the aperture's width across the slice
-    const tapered = (rT, rB, h, sx, sz, c, y0) => {                    // a rectangular tapered prism
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(rT * mm, rB * mm, h * mm, 4), mat(c, 1, 0, 0.5));
-      m.rotation.y = Math.PI / 4; m.scale.set(sx, 1, sz); m.position.y = (y0 + h / 2) * mm; return m; };
+    /* A rectangular tapered prism. The 4-sided cylinder is a square standing on its CORNERS, so it is turned 45°
+       to square its faces to x and z -- and that turn has to be baked into the GEOMETRY, not set on the mesh
+       (2026-12-16, Søren: "The linear array has a weird angle relative to the rest of the fUS probe"). A local
+       matrix is T · R · S: a rotation on the mesh is applied AFTER the scale, so scaling for the aperture's width
+       stretched the prism along its corners and the turn then carried that diagonal round -- the body ended up at
+       45° to the acoustic lens and the row of elements, which are plain boxes square to x and z. */
+    const prism = (rT, rB, h) => new THREE.CylinderGeometry(rT * mm, rB * mm, h * mm, 4).rotateY(Math.PI / 4);
+    const tapered = (rT, rB, h, sx, sz, c, y0) => {
+      const m = new THREE.Mesh(prism(rT, rB, h), mat(c, 1, 0, 0.5));
+      m.scale.set(sx, 1, sz); m.position.y = (y0 + h / 2) * mm; return m; };
     /* the acoustic lens and the aperture face */
     const lens = new THREE.Mesh(new THREE.BoxGeometry(AW * mm, 1.1 * mm, AD * mm), mat(0x9fb4c8, 0.75, 0, 0.1));
     lens.position.y = 0.55 * mm; pg.add(lens);
@@ -14194,7 +14247,8 @@ function fusRigBuild(){
     pg.add(tapered(0.707, 0.707, 2.4, (AW + 0.6), (AD + 0.8), 0x21262d, 1.1));
     pg.add(tapered(0.707, 0.707, 13, (AW + 5) / 1.0, 11, 0x30363d, 3.5));              // the shoulder: narrow at the face, wide at the body
     { const sh = pg.children[pg.children.length - 1]; sh.scale.set(AW + 5, 1, 11);
-      sh.geometry.dispose(); sh.geometry = new THREE.CylinderGeometry(0.707 * mm, 0.5 * mm, 13 * mm, 4); }
+      sh.geometry.dispose(); sh.geometry = prism(0.707, 0.5, 13); }      // turned in the geometry, as above
+
     pg.add(tapered(0.707, 0.707, 20, (AW + 5), 11, 0x2b3139, 16.5));
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(3.2 * mm, 4.4 * mm, 9 * mm, 20), mat(0x21262d, 1, 0, 0.5));
     neck.position.y = 41 * mm; pg.add(neck);
@@ -17313,7 +17367,10 @@ function tpmRigBuild(){
   const plate = (s, x, y, z, ang, c) => { const m = new THREE.Mesh(new THREE.BoxGeometry(s, 1500, s), mat(c || "#ffd27a", { transparent: true, opacity: 0.55, metalness: 0.2, roughness: 0.1 })); m.position.set(x, y, z); m.rotation.z = ang; grp.add(m); return m; };
   const beam = (pts, c, r) => { for (let i = 1; i < pts.length; i++){ const a = new THREE.Vector3(...pts[i - 1]), b = new THREE.Vector3(...pts[i]), L = a.distanceTo(b); if (L < 1) continue;
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, 12), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.85 })); m.position.copy(a).add(b).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); grp.add(m); } };
-  const lab = (t, x, y, z) => { if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const h = 11000; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(x, y, z); grp.add(sp); } catch (e){} };
+  /* every label is also a SPOT: the tutorial flies the view to a part by naming it (2026-12-16). Recorded
+     whether or not the labels are drawn, so the spots are there with the labels switched off. */
+  const lab = (t, x, y, z) => { (grp.userData.spots = grp.userData.spots || []).push({ t: String(t), p: [x, y, z] });
+    if (!TPM.rigLabels) return; try { const sp = textSprite([t], { fit: true, border: "#8b949e" }); const h = 11000; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(x, y, z); grp.add(sp); } catch (e){} };
   /* the objective's mount: a ring with a threaded hole the size of the objective's thread, so its back lens shows and
      the laser visibly goes in through it (2026-12-03) */
   { const Ro = Math.max(24000, (TPM.objR || 20000) + 4000), ri = (TPM.objThr || 10160) + 250;
@@ -31668,7 +31725,7 @@ imgUi();
     } catch (e){ console.warn("[vr] opened from the Academy", e); }
   }, 500);
 })();
-window.__vr = { TUT, tutStart, tutStop, tutGo, tutStep, tutOverlay, tpmTech, tpmTechKey, get DEMO_SCENE(){ return DEMO_SCENE; },
+window.__vr = { TUT, tutStart, tutStop, tutGo, tutStep, tutOverlay, tutLook, tpmTech, tpmTechKey, get DEMO_SCENE(){ return DEMO_SCENE; },
    tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, cmSetSet, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
 if (SCENE_ID) openScene(SCENE_ID);
 else if (CELLS.length) loadAll().then(() => { if (CELLS.some(c => c.traceUsed && c.traceUsed.length)) setTraced(true); });

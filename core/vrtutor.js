@@ -215,10 +215,15 @@ UJ.vrtutor = (function(){
   ];
 
   /* ── THE WALKTHROUGH ──────────────────────────────────────────────────────────────────────────
-     Each step: { title, say, tech?, tab?, key? }.
+     Each step: { title, say, tech?, tab?, key?, look?, zoom? }.
        tech  switch the technique first, so the right panel is in front of the learner
        tab   the bench panel's tab to open
        key   the vrpBtn key to ring (the viewer finds its rectangle in the panel's own button list)
+       look  the part of the rig to fly the VIEW to, named as its label reads -- "Back aperture",
+             "Green PMT", "Scan mirrors" -- or "*" for the whole rig. (2026-12-16, Søren: "when the
+             tutorial introduces underfilling the objective, go to this view so that you can see
+             what is talked about".) A step with no `look` leaves the view where the learner put it.
+       zoom  the share of the whole rig that view should span: 1 the whole bench, 0.2 close in.
      Nothing is ever pressed for the learner: a step points, and waits.                           */
   var PARTS = [
     { id: "basics", title: "Getting a picture", icon: "🔬",
@@ -228,67 +233,67 @@ UJ.vrtutor = (function(){
           say: "This is a teaching model of a two-photon microscope standing at the cranial window of the mouse this dataset was cut from. Everything in the picture it makes is computed from the real cells and the real vessels in front of it — nothing is painted on. The header carries the technique, the laser, live imaging and a single acquisition; the row under it is the tabs, which is where all the settings live." },
         { title: "Which technique", tab: "rig", key: "techsel",
           say: "Start here. Ten techniques, in two families: the fluorescence methods, which need a label and show you cells, and the blood-flow methods, which use the light or sound that the blood itself scatters or absorbs and need no label at all. They all look through the same window at the same tissue, so you can switch and compare. We will stay on two-photon for now." },
-        { title: "The rig itself", tab: "rig", key: "rigshow",
+        { title: "The rig itself", look: "*", zoom: 1, tab: "rig", key: "rigshow",
           say: "The Rig tab shows the real parts — laser, Pockels cell, scan mirrors, scan and tube lens, dichroic, objective — and you can take them apart and put them back. Press a part to be taken to the tab that sets it. If the beam is misaligned the picture suffers exactly as it would on a real rig." },
-        { title: "The objective", tab: "obj", key: "obj",
+        { title: "The objective", look: "Back aperture", zoom: 0.3, tab: "obj", key: "obj",
           say: "The objective sets almost everything that matters: numerical aperture decides the resolution and how much light you collect back, magnification and field number decide how wide a field you can see, and the working distance decides how deep you can go before the lens hits the glass. Immersion matters too — water matches the tissue, air does not." },
-        { title: "Filling the back aperture", tab: "obj", key: "fill",
+        { title: "Filling the back aperture", look: "Back aperture", zoom: 0.16, tab: "obj", key: "fill",
           say: "An objective only gives you its full numerical aperture if the beam fills its back aperture. Underfill it, as people routinely do in vivo, and you keep roughly 80 % of the NA: a slightly larger focus, a little less resolution, a little more depth of field. Worth knowing before you blame the lens." },
-        { title: "The laser", tab: "laser", key: "lam",
+        { title: "The laser", look: "laser (", zoom: 0.3, tab: "laser", key: "lam",
           say: "Wavelength first: about 920 nm for GCaMP and most green proteins, 1040 nm for the red ones. Then the power. Watch the number that matters, which is the power at the sample, not the power on the laser's own display — the Pockels cell, the mirrors and the glass all take their share." },
-        { title: "Power, and the limit", tab: "laser", key: "power",
+        { title: "Power, and the limit", look: "Pockels", zoom: 0.24, tab: "laser", key: "power",
           say: "More power gives more signal, right up until the tissue heats, the label bleaches or the cell is damaged. The panel warns you when the focal power passes what the tissue will take. On a real rig that warning is a dead animal a week later, so learn where the line is here." },
-        { title: "Detectors", tab: "pmt", key: "gain",
+        { title: "Detectors", look: "Green PMT", zoom: 0.3, tab: "pmt", key: "gain",
           say: "The photomultipliers count the photons that come back. Gain is not amplification of signal alone — it amplifies the noise with it, and a saturated PMT shows a flat white blob where a bright cell was. Set the gain so that the brightest real thing in the field sits just below the top of the range, and set the offset so the background is just above zero." },
-        { title: "Depth", tab: "depth", key: "dz",
+        { title: "Depth", look: "Back aperture", zoom: 0.45, tab: "depth", key: "dz",
           say: "Zero is the glia limitans, the brain's own surface; negative is above it, in the fluid and the meninges under the glass. As you go down, the tissue scatters the light away: the signal falls roughly exponentially with an attenuation length of a couple of hundred micrometres. This tab is also where you tell the microscope how to ramp the power as it descends." },
-        { title: "Scanning", tab: "scan", key: "zoom",
+        { title: "Scanning", look: "Scan mirrors", zoom: 0.28, tab: "scan", key: "zoom",
           say: "Zoom, pixels and dwell time are one single trade-off. Zooming in puts the same number of pixels across a smaller field, so each pixel is smaller; more pixels or a longer dwell per pixel means more photons and less noise but a slower frame. A resonant scanner is fast and fixed; a galvo is slow and free. Pick the frame rate your biology needs, then spend what is left on signal." },
-        { title: "Live, and one image", tab: "scan", key: "live",
+        { title: "Live, and one image", look: "PC: ScanImage", zoom: 0.35, tab: "scan", key: "live",
           say: "▶ Live scans continuously, which is what you want while you are hunting for a field or a cell. 📷 Acquire takes one frame of exactly the plane you are in and keeps it, which is what you want once you have found it — and that frame can be saved as a TIFF." },
-        { title: "A z-stack", tab: "stack", key: "acq",
+        { title: "A z-stack", look: "Back aperture", zoom: 0.5, tab: "stack", key: "acq",
           say: "Set the top, the bottom and the step, and the microscope walks down and takes a plane at each depth. The step should be about half the axial resolution if the stack is to be reconstructed in 3D. The stack can be viewed as a volume, saved as a TIFF, or measured." },
-        { title: "Measuring", tab: "ana", key: "anroi",
+        { title: "Measuring", look: "PC: ScanImage", zoom: 0.4, tab: "ana", key: "anroi",
           say: "The Analysis tab is where an image becomes a number: a region of interest and its time course, a line scan across a vessel for red-cell velocity, a point parked on a cell, a measured point-spread function. This is the step most teaching skips, and it is the one that decides whether the experiment answers anything." }
       ] },
 
     { id: "deeper", title: "The trade-offs", icon: "⚖️",
       blurb: "Why every setting costs something else: resolution against field, speed against noise, depth against damage. About four minutes.",
       steps: [
-        { title: "Resolution is not magnification", tech: "2p", tab: "obj", key: "na",
+        { title: "Resolution is not magnification", look: "Back aperture", zoom: 0.2, tech: "2p", tab: "obj", key: "na",
           say: "Lateral resolution follows the wavelength divided by the numerical aperture; axial resolution follows the wavelength divided by the NA squared, which is why a two-photon section is always several times thicker than it is wide. Magnification only decides how much of that resolution lands on your pixels. A 40× NA 0.8 and a 16× NA 0.8 resolve the same detail." },
-        { title: "Sampling", tab: "scan", key: "px",
+        { title: "Sampling", look: "Scan mirrors", zoom: 0.28, tab: "scan", key: "px",
           say: "Pixels smaller than about half the resolution buy you nothing but noise and time; pixels larger than that throw away detail the optics gave you. Set the pixel size from the resolution, not from a habit." },
-        { title: "Photons are the currency", tab: "scan", key: "avg",
+        { title: "Photons are the currency", look: "Green PMT", zoom: 0.35, tab: "scan", key: "avg",
           say: "Every way of making a picture less noisy costs time: longer dwell, more averaging, more repeats. Fluorescence imaging is shot-noise limited, so the noise falls as the square root of the photons — four times the time for twice the signal-to-noise. Decide what you can afford to wait for before you start." },
-        { title: "Depth costs power", tab: "depth", key: "dpow",
+        { title: "Depth costs power", look: "Back aperture", zoom: 0.45, tab: "depth", key: "dpow",
           say: "The excitation falls off exponentially on the way down and the fluorescence is scattered on the way back, so the power needed grows exponentially with depth. Ramp it, and watch the surface: the damage happens where the power is highest, which is not where you are imaging." },
-        { title: "Where two-photon stops", tech: "3p", tab: "laser", key: "lam",
+        { title: "Where two-photon stops", look: "*", zoom: 1, tech: "3p", tab: "laser", key: "lam",
           say: "Eventually the out-of-focus fluorescence excited near the surface outweighs the signal from the focus, and no amount of power helps. That is the point where three-photon excitation earns its complexity: a longer wavelength that scatters less, and a higher nonlinear order that suppresses the background. Switch back and forth at a deep plane and watch it happen." },
-        { title: "No label at all", tech: "lsci",
+        { title: "No label at all", look: "*", zoom: 1, tech: "lsci",
           say: "Every fluorescence method needs something to have been put into the brain. The blood-flow methods do not: speckle, intrinsic signals, OCT and ultrasound all read the blood itself. They cost you cellular resolution and give you, in return, the whole window at once, no injection, and a measurement you can repeat for hours." },
-        { title: "Field, depth, speed — pick two", tech: "fus",
+        { title: "Field, depth, speed — pick two", look: "*", zoom: 1, tech: "fus",
           say: "Set the four blood-flow methods beside each other. Speckle gives the whole window at camera speed but only the surface. Intrinsic signals give blood volume and oxygenation, averaged over a depth you can only estimate. OCT gives true three-dimensional vessels, about a millimetre down. Functional ultrasound gives the entire depth of the brain, at 100 µm voxels. No technique wins; each gives up something the others keep." }
       ] },
 
     { id: "others", title: "The other microscopes", icon: "🧭",
       blurb: "What changes when you switch technique: the panel, the controls and what the picture means. About five minutes.",
       steps: [
-        { title: "Epifluorescence", tech: "epi",
+        { title: "Epifluorescence", look: "*", zoom: 1, tech: "epi",
           say: "The panel loses its scanner and gains a camera and a filter cube. One exposure, the whole field, no sectioning. Use it to see whether anything is labelled at all, to watch a dye bolus arrive, or to find your field before you start scanning." },
-        { title: "Light sheet", tech: "ls",
+        { title: "Light sheet", look: "*", zoom: 1, tech: "ls",
           say: "Now the illumination comes in from the side as a thin sheet and the camera looks at the lit plane from above. Only the plane being imaged is lit, so nothing else bleaches. The sheet's thickness is the axial resolution, and it trades against the width of field over which the sheet stays thin." },
-        { title: "MINI2P", tech: "mini",
+        { title: "MINI2P", look: "*", zoom: 1, tech: "mini",
           say: "The same two-photon physics on the head of a mouse that is free to walk about. Smaller aperture, smaller field, slower frames — and brain motion, which a scanned image turns into shear rather than blur. This is where you learn what registration can and cannot repair." },
-        { title: "Laser speckle", tech: "lsci",
+        { title: "Laser speckle", look: "*", zoom: 1, tech: "lsci",
           say: "One laser, one camera, no dye. The flicker of the speckle pattern reports the flow, frame by frame, across the whole window — fast enough to see the cardiac pulse travel through the arterial tree, which is also how you tell arteries from veins without injecting anything." },
-        { title: "Intrinsic signals", tech: "ios",
+        { title: "Intrinsic signals", look: "*", zoom: 1, tech: "ios",
           say: "Green and red light, strobed, and haemoglobin's own absorption. The pair of wavelengths separates blood volume from deoxygenation, and with a flow measurement gives you oxygen use. This is the measurement underneath cortical maps and, at one remove, underneath BOLD." },
-        { title: "OCT", tech: "oct",
+        { title: "OCT", look: "*", zoom: 1, tech: "oct",
           say: "Interference rather than fluorescence: each measurement carries a whole depth line, so a volume comes quickly and without a label. Repeats of the same voxel separate moving from static — angiography — and their phase gives velocity." },
-        { title: "Functional ultrasound", tech: "fus",
+        { title: "Functional ultrasound", look: "*", zoom: 1, tech: "fus",
           say: "Plane waves, compounded, and a clutter filter that keeps only what moves. One voxel holds a capillary bed, so this is blood volume, not single vessels — but it reaches the whole depth of the brain. Microbubbles localised one at a time push the resolution below the wavelength, and a second focused transducer with the same bubbles can open the blood-brain barrier." },
-        { title: "Back to the cells", tech: "2p",
+        { title: "Back to the cells", look: "*", zoom: 1, tech: "2p",
           say: "That is the whole set. The thing worth carrying away is that they are all looking at the same tissue: a dilation you cause with a stimulus shows up as a calcium transient under the two-photon, as a contrast change under the speckle camera, as a volume change in the intrinsic signal, and as power Doppler in the ultrasound. Switch between them on the same event and watch one piece of biology appear four different ways." }
       ] }
   ];
