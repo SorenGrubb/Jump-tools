@@ -1535,6 +1535,9 @@ UJ.cfg = { id: VR_DS, mesh: JSON.parse(JSON.stringify(VR_DATASETS[VR_DS].mesh ||
 <!-- The walkthrough overlay, the same one µJump uses. No core/stepthrough.js here:
      this page has no tab bar, so no step names a tab. core/tour.js, 2026-10-23. -->
 <script src="core/tour.js"></script>
+<!-- What each microscope is for, and the walkthrough of its settings. Data only; the Jump
+     Academy page (academy.html) reads the same file. core/vrtutor.js, 2026-12-16. -->
+<script src="core/vrtutor.js"></script>
 <!-- The chat between everybody working in the Jump tools (core/chat.js, Firebase), 2026-10-23. -->
 <!-- The viewer is not a tool of its own: the chat files it under the tool whose cells it shows. -->
 <script>window.UJ_CHAT_TOOL = ({ microns: "ujump", v1dd: "djump", pinky100: "pjump" })[VR_DS] || VR_DS;</script>
@@ -1587,6 +1590,32 @@ let FROM_LINK = true;
 const SCENE_ID = (location.hash.match(/[#&]scene=([a-z0-9]+)/) || [])[1] || "";
 let CELLS = SCENE_ID ? [] : parseHash();
 if (!CELLS){ FROM_LINK = false; CELLS = readBasket().filter(e => VR_DATASETS[e.ds || "microns"] === DSX); }
+/* ── SOMETHING TO LOOK AT (2026-12-16) ─────────────────────────────────────────────────────────
+   Søren: "There should be some cells and/or vasculature loaded already, so there is something to
+   look at. Perhaps a few neurons from each layer and some astrocytes. I don't want peoples
+   computers to crash or too long load times, so don't overdo it."
+   Six cells: one pyramidal cell from each of layers 2/3, 4, 5 and 6, one basket cell and one
+   astrocyte. They are the hand-checked examples the Academy's cell atlas already draws, so their
+   root IDs are known to resolve in this segmentation -- the root IDs in nucleus_detection_v0 are
+   an older materialisation and do NOT agree with these for most cells. At the default "light"
+   detail the six come to roughly 300k triangles, which a standalone Quest 2 carries comfortably.
+   The vessel mesh is deliberately NOT loaded with them: it is a 50 MB download, and the cranial
+   window the microscope opens brings the pial vessels with it anyway. Vessels: ... in the toolbar
+   adds the rest when somebody wants it.
+   #empty=1 opens the viewer with nothing, as it did before. */
+const DEMO_CELLS = [
+  ["864691135572202733", "294548", "Layer 2/3 pyramidal"],
+  ["864691135562004193", "262691", "Layer 4 pyramidal"],
+  ["864691135346975135", "303169", "Layer 5 IT pyramidal"],
+  ["864691135781417296", "344563", "Layer 6 IT pyramidal"],
+  ["864691135867826966", "301227", "Basket cell"],
+  ["864691135334662633", "251777", "Astrocyte"]
+];
+let DEMO_SCENE = false;
+if (!SCENE_ID && !(CELLS && CELLS.length) && VR_DS === "microns" && !/[#&]empty=1/.test(location.hash)){
+  CELLS = DEMO_CELLS.map(function(d){ return { ds: "microns", root: d[0], nuc: d[1], label: d[2], extra: [] }; });
+  DEMO_SCENE = true; FROM_LINK = false;
+}
 function prepCells(list){
   return list.map((e, i) => {
     const c = Object.assign({ i, ds: e.ds || "microns" }, e,
@@ -11313,6 +11342,8 @@ function vrpRender(P){
   }
   P.btns = [];
   try { P.draw(P, g); } catch (e){ g.fillStyle = "#ffb070"; g.font = "32px system-ui"; g.fillText("Could not draw: " + (e.message || e), 40, H - 40); console.warn("[vr] panel " + P.id, e); }
+  /* the microscope walkthrough, over whichever microscope panel is showing (2026-12-16) */
+  try { if (P.id === "tpm" && typeof TUT !== "undefined" && TUT.on) tutOverlay(P, g); } catch (e){ console.warn("[vr] tutorial", e); }
   if (!P.tex){ P.tex = new THREE.CanvasTexture(P.cv); P.tex.colorSpace = THREE.SRGBColorSpace; }
   P.tex.needsUpdate = true;
   if (!P.mesh){
@@ -13627,8 +13658,83 @@ function tpmTech(k){
   else { tpmSetInst("bench"); tpmSetMode(k); }
   TPM.built = "";
 }
+/* ── THE MICROSCOPE WALKTHROUGH (2026-12-16) ──────────────────────────────────────────────────────────────────────────
+   Søren: "In the Jump academy, there should be the option of taking a tutorial of the microscope, to learn the different
+   settings. This tutorial should also be available in the microscope panel of the VR viewer."
+
+   The steps live in core/vrtutor.js, which academy.html reads as well, so the Academy page and the panel never drift
+   apart. A step may name a technique (switched to, so the right panel is in front of you), a tab (opened) and the key of
+   a control (ringed in gold where it is actually drawn -- the key is looked up in the panel's own button list, so a
+   control that has moved is still found). NOTHING IS EVER PRESSED FOR YOU: a step points, and waits.
+   The band is drawn over the bottom of the microscope panel, and its own buttons are small, so the ray's
+   "smallest button wins" rule keeps them above whatever is behind them. */
+const TUT = { on: false, part: "basics", i: 0 };
+function tutHas(){ return !!(window.UJ && UJ.vrtutor && UJ.vrtutor.parts && UJ.vrtutor.parts.length); }
+function tutPart(){ try { return UJ.vrtutor.part(TUT.part); } catch (e){ return null; } }
+function tutStep(){ const p = tutPart(); return (p && p.steps[TUT.i]) || null; }
+function tutIndexOf(id){ try { return UJ.vrtutor.parts.findIndex(q => q.id === id); } catch (e){ return -1; } }
+function tutStart(id){
+  if (!tutHas()) return false;
+  TUT.part = id || UJ.vrtutor.parts[0].id; TUT.i = 0; TUT.on = true;
+  if (!TPM.on) setTpm(true);
+  tutApply(); return true;
+}
+function tutStop(){ TUT.on = false; TPP.dirty = true; }
+/* a step may put the panel where it is talking about */
+function tutApply(){
+  const s = tutStep();
+  if (s){
+    try { if (s.tech && tpmTechKey() !== s.tech) tpmTech(s.tech); } catch (e){}
+    try { if (s.tab) TPM.tab = s.tab; } catch (e){}
+    try { TPM.chooser = false; TPM.optOpen = false; } catch (e){}
+  }
+  TPP.dirty = true;
+}
+function tutGo(d){
+  const p = tutPart(); if (!p){ TUT.on = false; return; }
+  const k = tutIndexOf(p.id), list = (UJ.vrtutor && UJ.vrtutor.parts) || [], i = TUT.i + d;
+  if (i >= p.steps.length){
+    if (k >= 0 && k + 1 < list.length){ TUT.part = list[k + 1].id; TUT.i = 0; }
+    else { tutStop(); return; }
+  } else if (i < 0){
+    if (k > 0){ TUT.part = list[k - 1].id; TUT.i = Math.max(0, list[k - 1].steps.length - 1); }
+    else TUT.i = 0;
+  } else TUT.i = i;
+  tutApply();
+}
+function tutLast(){ const p = tutPart(), k = p ? tutIndexOf(p.id) : -1, list = (UJ.vrtutor && UJ.vrtutor.parts) || []; return !!p && TUT.i + 1 >= p.steps.length && k + 1 >= list.length; }
+/* drawn over the microscope panel, after the panel has drawn itself (so P.btns already holds every
+   control and the one this step points at can be found by its key) */
+function tutOverlay(P, g){
+  const s = tutStep(), p = tutPart();
+  if (!s || !p){ TUT.on = false; return; }
+  const W = P.W, H = P.H;
+  if (s.key){
+    const pre = P.id + ":" + s.key + ":";
+    const b = P.btns.filter(q => q.key.indexOf(pre) === 0)[0];
+    if (b){
+      g.save(); g.strokeStyle = "#ffd84a"; g.lineWidth = 6;
+      g.beginPath(); g.roundRect(b.x - 9, b.y - 9, b.w + 18, b.h + 18, 18); g.stroke();
+      g.fillStyle = "rgba(255,216,74,0.14)"; g.fill(); g.restore();
+    }
+  }
+  const h = 252, y0 = H - h - 10;
+  g.save();
+  g.fillStyle = "rgba(9,7,18,0.94)"; g.beginPath(); g.roundRect(24, y0, W - 48, h, 20); g.fill();
+  g.strokeStyle = "#ffd84a"; g.lineWidth = 3; g.stroke();
+  g.restore();
+  const n = p.steps.length;
+  tpmTxt(g, (p.icon || "🎓") + " " + p.title + "  ·  step " + (TUT.i + 1) + " of " + n, 50, y0 + 42, 23, "#ffd84a");
+  tpmTxt(g, s.title || "", 50, y0 + 80, 29, "#f6ecff");
+  tpmLines(g, s.say || "", 50, y0 + 112, W - 540, 23, "#c9d1d9", 4);
+  vrpBtn(P, g, W - 466, y0 + 86, 128, 62, "◀ Back", () => tutGo(-1), { key: "tutback", size: 24, off: TUT.i === 0 && tutIndexOf(p.id) <= 0 });
+  vrpBtn(P, g, W - 330, y0 + 86, 156, 62, tutLast() ? "✓ Finish" : "Next ▶", () => tutGo(1), { key: "tutnext", size: 24, on: true });
+  vrpBtn(P, g, W - 166, y0 + 86, 128, 62, "✕ Leave", () => tutStop(), { key: "tutquit", size: 24 });
+}
 function tpmTechBtn(P, g, x, y, w){
-  vrpBtn(P, g, x, y, w - 150, 64, "Technique: " + tpmTechName() + " ▾", () => { TPM.chooser = !TPM.chooser; TPM.optOpen = false; }, { on: !!TPM.chooser, key: "techsel", size: 24 });
+  vrpBtn(P, g, x, y, w - 232, 64, "Technique: " + tpmTechName() + " ▾", () => { TPM.chooser = !TPM.chooser; TPM.optOpen = false; }, { on: !!TPM.chooser, key: "techsel", size: 24 });
+  /* the walkthrough of the settings, in the panel itself (2026-12-16) */
+  vrpBtn(P, g, x + w - 226, y, 78, 64, "🎓", () => { if (TUT.on) tutStop(); else tutStart(); }, { on: !!TUT.on, key: "tutbtn", size: 32, off: !tutHas() });
   vrpBtn(P, g, x + w - 144, y, 144, 64, "🎯 Best", () => { TPM.optOpen = !TPM.optOpen; TPM.chooser = false; }, { on: !!TPM.optOpen, key: "optbtn", size: 24 });     // best settings and a check (2026-12-12)
 }
 function tpmChooserDraw(P, g){
@@ -31540,7 +31646,30 @@ document.getElementById("imgShift").addEventListener("click", () => imgSetting("
 document.getElementById("imgRebase").addEventListener("click", () => imgSetting("rebase"));
 imgUi();
 
-window.__vr = { tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, cmSetSet, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
+/* ── OPENED FROM JUMP ACADEMY (2026-12-16) ───────────────────────────────────────────────────────────────────────
+   academy.html’s Microscopes page links straight into a technique: #tech=<key of TPM_TECH> opens the microscope
+   already set to it, and #tutorial=1 starts the walkthrough. Both wait for the first cells so that the panel opens
+   over something rather than over an empty table. */
+(function(){
+  const h = location.hash, t = (h.match(/[#&]tech=([a-z0-9]+)/) || [])[1], tut = /[#&]tutorial=1/.test(h);
+  if (DEMO_SCENE) try { ctxNote.textContent = "An example set: one pyramidal cell from each of layers 2/3, 4, 5 and 6, a basket cell and an astrocyte. Collect your own with “+ VR” in any Jump tool, or add the vessels above (50 MB)."; } catch (e){}
+  if (!t && !tut) return;
+  let n = 0;
+  const iv = setInterval(() => {
+    const ready = CELLS.some(c => c.mesh) || ++n > 40;      /* the first mesh, or 20 s */
+    if (!ready) return;
+    clearInterval(iv);
+    try {
+      /* the walkthrough sets its own technique step by step, so a link that asks for both gets the
+         walkthrough and #tech= is left alone; the Academy page never sends both. */
+      if (!tut && t) tpmTech(t);
+      setTpm(true);
+      if (tut) tutStart();
+    } catch (e){ console.warn("[vr] opened from the Academy", e); }
+  }, 500);
+})();
+window.__vr = { TUT, tutStart, tutStop, tutGo, tutStep, tutOverlay, tpmTech, tpmTechKey, get DEMO_SCENE(){ return DEMO_SCENE; },
+   tpmBasis, tpmFocus, tpmFov, DYE, pipetteMesh, PHYS, physTeff, physFlowG, patchTemp, PATCH, tpmSnap, tpmApplySnap, CSFT, tpmStack3d, lsView, tpmSetMode, tpmStackTiff, tpmPower, caStartCell, CA, AP_UNI, lsFov, simEff: () => [SIM.eff, SIM.speed, SIM.boost, SIM.paused], setSimSpeed, tpmViewRig, tpmParkStart, tpmParkStop, tpmImgPt, tpmLineScan, tpmMeasurePsf, setVasc: m => { VASC.mesh = m; }, TPM, setTpm, tpmCompute, TPP, tpmStackStart, tpmFrame, CELLS, THREE, content, winSkinH, tlTrimEnd, tlContentEnd, TLVR, TL, tlvrButton, tlvrToZero, tlvrDraw, tlvrShift, tlvrGroup, WIN, setWindow, winVesselsExport, winVesselsLoad, snapToAxis, MOUSE, setMouse, mouseFly, mousePeel, mouseFrame, stageMinScale, patchScope, isoIVFig, isoCaWarn, voiceMerge, setEmSeg, EM, fixMosaic, emSegOpts, menuTabList, menuAct, tlEnd, tlCt, tlFromCt, voiceTranscribe, WHISPER, tlAddTitle, takeStart, takeStop, VOICE, footPopItems, footPopAct, menuRelease, footPopFrame, menuFootIcons, SC, setSc, patchPullAway, ISO, GHKM, SOLP, setIso, isoRun, isoSetPip, isoSetBath, isoNernst, SUCK, setDyeOnly, patchTouch, patchBreakIn, patchSealFrame, patchRseal, suckStart, suckEnd, patchTipFig, PATCH, PUFF, DYE, DYES, PUFF_AG, PATCHP, patchAttach, patchFrame, setPatchMode, patchProt, patchProtBtn, puffPlace, puffNow, puffConc, setPatchDye, patchWithdraw, patchReadout, dyeCoupled, setPatchNet, lfpOutW, lfpBgOn, lfpSetBg, IMG, IMG_SC, setImg, imgSetting, imgSignal, imgGrid, imgFrame, imgSegs, imgHere, imgPanel, WBC, PHYS, setWbc, wbcBuild, wbcFrame, setTemp, setIcp, physFlowG, physMet, physCsf, stkBC, stkKTarget, get GROUPS(){ return GROUPS; }, grpParse, grpToVR, stimulateGroup, grpEncode, grpDecode, grpStore, grpEdit, grpWin, DOF, dofActive, dofRender, psdCompute, setPsd, welch, TS, segTouching, segPlaneIds, tpSave, cnDrive, CN, setConnectivity, setTripartite, addTouching, cnAdd, cnAddTop, cnCsv, caveRows, NUC, nucIndex, get SELECTED(){ return SELECTED; }, canvasNdc, fixMosaic, TRW, setTrace, trwAddRing, trwAddPoint, trwFinish, trwUndo, trwSave, trwAsk, trwSetZ, trwHandStart, trwHandEnd, trwFrame, trwBuild3D, menuRows, FIX, setFix, fixToggle, fixDraw, fixSave, fixAsk, fixMoveTo, DOME, domeRender, domeActive, setDomePreview, tlFrame, tlStateFx, tlWaiting, tlPrepVessels, tlApplyViewAt, tlCaptureView, slFrame, nvFrame, stkSphDraw, stkStallDraw, GAME, setGame, gameNext, gameAnswer, gamePickVerified, gamePickMicrons, DRUG, setDrug, drugFire, recGate, SPK, setSpkSound, setSpkHaptic, spkCollect, RIDE, setRide, rideFrame, VPART, setVpart, vpartApply, raOutside, filmCards, tlPrepCells, LOD, get CELL_BOX(){ return CELL_BOX; }, tlDuplicate, tlApplySynAt, setSynCleared, ORBIT, setOrbit, orbitPoint, CSFT, setCsf, csfFrame, csfInTissue, bloodSync, bpFrame, stkHct, stkBaseline, stkVisc, setRbcFlow, stkPO2At, stkO2, stkGridSolve, stkPockets, stkKTarget, stkFQE, stkWithRay, STK, setStroke, stkClotAt, stkUpdate, stkNet, stkGate, stkFrame, stkUndo, stkSetting, stkSolve, stkRecolour, stimulateAt, SIM, simStep, setSimSpeed, simRecommend, SIM_REC, CSD, setCsd, csdStart, csdFrame, csdTau, csdVes, LC, lcTick, neuronRates, nvDrives, pvsFrame, GZ, gizmoSnap, gizmoOrbit, PVS, buildPvs, pvsAttach, setPvsW, LFP, setLfp, lfpPlaceAt, lfpWeights, lfpCompute, slTick, slArteriole, SL, setSleep, slSetting, slNeurons, MC, mcTick, mcVessel, nucRootFor, nvShihNet, nvC, nvRecolour, nvShihTone, loadSkel, addActivityAttributes, setVesselColour, NV_TONE, cellMaterial, NV, NV_PRESET, nvNet, nvAttach, nvRoute, nvTick, nvFrame, setNv, nvSetting, nvUi, nvApplyUi, VASC, buildVessels, setVessels, RA, raInfer, raRecentSpikes, raDrawCellPlot, setRaSpikes, setRaCellPlots, plotCells, raFrame, raApplyUi, raUi, raMapDraw, raSeconds, raSpans, setRa, raAttach, raValue, raClipAt, raTlAt, raCsv, setRaScreen, setRaPlot, raSetClip, raSetting, raTogglePlay, raNeighbours, raPlotDraw, tlRecFit, EXTOX, excitoCheck, PLOT_SHOW, setPlotShow, caApAt, CA, CT, setCa, caReset, caStartCell, caStartAt, caSetting, caCsv, caTrace, findContacts, setContacts, contactsCsv, coupledBy, caKind, setCellGlass, glassOthers, glassClear, setGlassLevel, setStimHidden, inPlay, THREE, scene, stage, content, CELLS, select, renderer, camera, MENU, drawMenu, stepCell, toggleIsolate, setSize, horizontalAxis, showEM, moveEM, hideEM, setCut, CUT, EM, setMeasure, addMeasurePoint, MEAS, SBAR, setOrganelles, ORG, addNeighbours, setTraced, TRC, menuAct, controls, setWallSide: v => { WALL_SIDE = v; }, buildLayers, STIM, setStim, stimulateWithRay, fireCell, TL, setTimeline, tlPlay, tlStop, tlSeek, tlAdd, tlCaptureCam, tlCaptureView, tlRecord, tlUndo, tlCaptureElectrodes, exportTraces, tlCount, setSynCleared, VM, vmAt, setPlots, setElectrode, placeElectrode, deliver, cellGraph, resetActivity, AP_UNI, cellClass, setColourMode, drawSynapses, colourSynapses, SPRAY, setSpray, sprayAt, wipePaint, captureScene, applyScene, saveScene, STROKES, previewJpeg, openScene, SCENE, INPUT, inputFrame, isToolHand, hands, sticks, toggleMenu, floatMenu, V1COL, setV1Col, AREAS, setAreas, MEN, setMen, buildMen, loadMeninges, menUi, SKEL, setSkel, buildSkel, ATLAS, areaAt, cellAreas, addTracedCells, drawTraced, VEC, setVectors, buildVectors, RBOX, setRegionBoxes, trcFilters, PTS, buildPoints, REC, startRecording, stopRecording, flyTo, flyHit, FLY, KEYS, keysFrame, BLOCK, buildBlock, setPeel, LOOK, setBackground, setGrid, blockFromUI, removeBlock, blkSpecFromUI, tlApplyPeelAt, tlApplyCmAt, blkApply, SKL, skelSync, setSkeletons, CM, setCellMap, cmSetT, cmPlay, cmBuild, cmSetSet, SKL_AIS, sklAisSync, AIS_COL, setAisColour, aisLineOf, aisSkin, spikeNode, setCred: (c, exp) => { CRED = c; CRED_EXP = exp; } };   // for testing from the console
 if (SCENE_ID) openScene(SCENE_ID);
 else if (CELLS.length) loadAll().then(() => { if (CELLS.some(c => c.traceUsed && c.traceUsed.length)) setTraced(true); });
 /* &traced=1, or an empty collection in a dataset whose cells are tracings: bring in the traced cells

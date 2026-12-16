@@ -84,6 +84,10 @@
   .kinds button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;font:inherit;font-size:13px}
   .kinds button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
   .look{margin:6px 0 0;padding-left:18px} .look li{margin:2px 0}
+  .shot{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#0b0f14;display:block}
+  .trow{display:flex;gap:10px;align-items:flex-start;border-top:1px solid var(--line);padding:8px 0}
+  .trow:first-of-type{border-top:0}
+  .stepn{flex:0 0 auto;min-width:26px;height:26px;border-radius:999px;border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mut)}
   .stage3d{width:100%;height:360px;background:#0b0f14;border-radius:10px;overflow:hidden;position:relative}
   .badges{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
   .badge{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);text-align:center}
@@ -200,6 +204,9 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
 <script src="core/emtiles.js"></script>
 <script src="core/ontology.js"></script>
 <script src="core/tree.js"></script>
+<!-- What each microscope is for, and the walkthrough of its settings; vr.html reads the same
+     file, so this page and the panel in the viewer cannot drift apart. 2026-12-16. -->
+<script src="core/vrtutor.js"></script>
 <script src="core/academy.js"></script>
 </head>
 <body>
@@ -237,6 +244,7 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
       <button type="button" data-l="org" class="on">Organelle atlas</button>
       <button type="button" data-l="cell">Cell-type atlas</button>
       <button type="button" data-l="key">The cell key</button>
+      <button type="button" data-l="scope">Microscopes</button>
       <button type="button" data-l="read">Reading list</button>
     </div>
     <div id="l-org"></div>
@@ -250,6 +258,7 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
         <div id="keyPanel"></div>
       </div>
     </div>
+    <div id="l-scope" style="display:none"></div>
     <div id="l-read" style="display:none"></div>
   </section>
 
@@ -417,11 +426,93 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
   function learn(which){
     LEARN = which;
     document.querySelectorAll("#learnNav button").forEach(function(b){ b.classList.toggle("on", b.dataset.l === which); });
-    ["org", "cell", "key", "read"].forEach(function(k){ $("#l-" + k).style.display = k === which ? "" : "none"; });
+    ["org", "cell", "key", "scope", "read"].forEach(function(k){ $("#l-" + k).style.display = k === which ? "" : "none"; });
     if (which === "org") orgAtlas();
     if (which === "cell") cellAtlas();
     if (which === "key") cellKey();
+    if (which === "scope") scopes();
     if (which === "read") reading();
+  }
+
+  /* ════════════════ MICROSCOPES (2026-12-16) ════════════════
+     Søren: "I want to use the microscopy techniques as teaching instances in Jump Academy. So we need
+     to make a presentation of them there with a picture from the VR viewer and an explanation of what
+     you can do with the techniques."
+     Everything shown here is core/vrtutor.js, which vr.html reads too — one source, so a change to a
+     technique's description reaches the panel in the viewer and this page together. The pictures are
+     scopes/<key>.jpg, rendered from the viewer's own rig view. */
+  function scopeTutorialHtml(T){
+    var h = '<div class="card"><h3>🎓 The microscope tutorial</h3>'
+      + '<p style="margin-top:0">A walkthrough of the settings, inside the microscope itself: <b>' + T.count()
+      + ' steps</b> in ' + T.parts.length + ' parts. Each step points at the real control and waits for you &mdash; '
+      + 'nothing is pressed for you. It runs in the VR viewer on a PC as well as in a headset, and the same '
+      + '🎓 button in the microscope&rsquo;s own header starts it there.</p>';
+    h += T.parts.map(function(p){
+      return '<div class="trow"><div><b>' + esc((p.icon ? p.icon + " " : "") + p.title) + '</b>'
+        + ' <span class="mut small">&middot; ' + p.steps.length + ' steps</span>'
+        + '<div class="mut small">' + esc(p.blurb) + '</div></div></div>';
+    }).join("");
+    h += '<div class="row"><a class="btn go" style="text-decoration:none" target="_blank" rel="noopener" href="vr.html#tutorial=1">'
+      + 'Take the tutorial in the VR viewer ↗</a>'
+      + '<button class="btn" type="button" id="scopeRead">Read the steps here</button></div>'
+      + '<div id="scopeSteps" style="display:none;margin-top:10px"></div></div>';
+    return h;
+  }
+  function scopeStepsHtml(T){
+    return T.parts.map(function(p){
+      return '<div class="bgroup">' + esc((p.icon ? p.icon + " " : "") + p.title) + '</div>'
+        + p.steps.map(function(st, i){
+            return '<div class="trow"><div class="stepn">' + (i + 1) + '</div><div><b>' + esc(st.title || "") + '</b>'
+              + '<div class="mut small" style="margin-top:2px">' + esc(st.say || "") + '</div></div></div>';
+          }).join("");
+    }).join("");
+  }
+  function scopeCardHtml(t){
+    var h = '<div class="card" id="sc-' + esc(t.k) + '"><div class="grid2">'
+      + '<div><img class="shot" loading="lazy" src="scopes/' + esc(t.k) + '.jpg" alt="' + esc(t.name)
+      + ' in the VR viewer" onerror="this.parentNode.style.display=\'none\'">'
+      + '<div class="mut small" style="margin-top:4px">In the VR viewer.</div></div>'
+      + '<div><h3 style="margin-top:0">' + esc((t.icon ? t.icon + " " : "") + t.name) + '</h3>'
+      + '<p class="mut" style="margin-top:0"><i>' + esc(t.one) + '</i></p>'
+      + '<p>' + esc(t.what) + '</p>';
+    if (t.tryit && t.tryit.length)
+      h += '<b class="small">Things to try</b><ul class="look">' + t.tryit.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join("") + '</ul>';
+    if (t.sets && t.sets.length)
+      h += '<b class="small">The settings that matter</b><ul class="look">' + t.sets.map(function(x){ return '<li>' + esc(x) + '</li>'; }).join("") + '</ul>';
+    if (t.refs && t.refs.length)
+      h += '<div class="small mut" style="margin-top:8px">' + t.refs.map(function(r){
+             return '<a href="' + esc(r.u) + '" target="_blank" rel="noopener">' + esc(r.t) + '</a>'; }).join("<br>") + '</div>';
+    h += '<div class="row"><a class="btn go" style="text-decoration:none" target="_blank" rel="noopener" href="vr.html#tech=' + esc(t.k) + '">'
+      + 'Open this microscope in the VR viewer ↗</a></div>';
+    return h + '</div></div></div>';
+  }
+  function scopes(){
+    var host = $("#l-scope");
+    if (host.dataset.built) return;
+    host.dataset.built = "1";
+    var T = window.UJ && UJ.vrtutor;
+    if (!T){ host.innerHTML = '<div class="card">The microscope pages could not be loaded (core/vrtutor.js).</div>'; return; }
+    var h = '<p class="mut small" style="margin-top:0">Ten techniques, all of them looking at the same tissue through the same cranial window of the '
+      + 'mouse this dataset was cut from. Nothing in the pictures they make is painted on: every pixel is computed from the real cells and the real '
+      + 'vessels in front of them, so a dilation you cause with a stimulus turns up in all of them at once, each in its own way. '
+      + 'Open any of them in the VR viewer &mdash; it starts with six example cells, one pyramidal cell from each cortical layer, a basket cell and an astrocyte.</p>';
+    h += scopeTutorialHtml(T);
+    h += '<div class="kinds" id="scopeJump">' + T.techs.map(function(t){
+      return '<button type="button" data-s="' + esc(t.k) + '">' + esc((t.icon ? t.icon + " " : "") + t.name) + '</button>'; }).join("") + '</div>';
+    T.groups().forEach(function(g){
+      h += '<div class="bgroup">' + esc(g.grp) + '</div>' + g.items.map(scopeCardHtml).join("");
+    });
+    host.innerHTML = h;
+    var sb = $("#scopeRead"), box = $("#scopeSteps");
+    if (sb) sb.onclick = function(){
+      var open = box.style.display === "none";
+      if (open && !box.dataset.built){ box.innerHTML = scopeStepsHtml(T); box.dataset.built = "1"; }
+      box.style.display = open ? "" : "none";
+      sb.textContent = open ? "Hide the steps" : "Read the steps here";
+    };
+    host.querySelectorAll("#scopeJump [data-s]").forEach(function(b){ b.onclick = function(){
+      var el = document.getElementById("sc-" + b.dataset.s);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }; });
   }
 
   /* The organelles the tests ask about. What to look for is standard EM morphology; see the Jastrow
