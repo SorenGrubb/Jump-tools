@@ -22,7 +22,10 @@ window.UJ = window.UJ || {};
 UJ.vrtutor = (function(){
   "use strict";
 
-  /* ── WHAT EACH TECHNIQUE IS FOR ───────────────────────────────────────────────────────────── */
+  /* ── WHAT EACH TECHNIQUE IS FOR ─────────────────────────────────────────────────────────────
+     `shot` is the caption under that technique's example frame (scopes/<k>_img.jpg) — one plane or
+     a projection, how many planes, how many channels. A technique with no frame yet needs none:
+     the card falls back to a general line, and hides the picture's wrapper when the file is absent. */
   var TECHS = [
     { k: "epi", name: "Epifluorescence", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "A lamp or LEDs, a filter cube and a camera: the whole field at once, no scanning.",
@@ -41,7 +44,7 @@ UJ.vrtutor = (function(){
              "Camera exposure and gain", "Field size and binning"],
       refs: [] },
 
-    { k: "1p", name: "1P laser scanning", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
+    { k: "1p", shot: "One plane 19 µm under the surface, two channels: the vessel dye in red, GCaMP in green.", name: "1P laser scanning", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "A blue laser scanned point by point onto PMTs, with no pinhole.",
       what: "The same excitation physics as epifluorescence — one blue photon per excited molecule — "
           + "but the light is now a focused spot dragged across the field by mirrors, and the "
@@ -57,7 +60,7 @@ UJ.vrtutor = (function(){
              "PMT gain and offset", "Averaging"],
       refs: [] },
 
-    { k: "2p", name: "Two-photon microscope", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
+    { k: "2p", shot: "A maximum projection of a 20-plane stack, two channels.", name: "Two-photon microscope", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "A scanned infrared focus; light comes only from the focal plane. The workhorse.",
       what: "Two infrared photons arriving at the same molecule within a femtosecond excite it as one "
           + "blue photon would. Because that needs two photons at once, it happens only where the beam "
@@ -76,7 +79,7 @@ UJ.vrtutor = (function(){
              "Zoom, pixel size, dwell time, averaging", "Z-stack: range, step, number of planes"],
       refs: [] },
 
-    { k: "3p", name: "Three-photon microscope", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
+    { k: "3p", shot: "A maximum projection of a 100-plane stack, two channels — the capillary bed through the depth 3P reaches.", name: "Three-photon microscope", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "Longer wavelength, three photons at once — through the whole cortex and into the white matter.",
       what: "Three photons instead of two, which needs a far more intense and much less frequent pulse: "
           + "a 1 MHz amplifier rather than an 80 MHz oscillator. The reward is a longer wavelength, which "
