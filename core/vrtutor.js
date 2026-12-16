@@ -112,7 +112,7 @@ UJ.vrtutor = (function(){
              "Stage: which way the sample moves, and the step between planes"],
       refs: [] },
 
-    { k: "mini", name: "MINI2P miniscope", icon: "🐭", grp: "Fluorescence: cells, Ca²⁺ and dyes",
+    { k: "mini", shot: "A maximum projection of an 18-plane stack, one channel, across the whole 445 \u00b5m field.", name: "MINI2P miniscope", icon: "🐭", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "A two-photon miniscope on the head of a freely moving mouse.",
       what: "A whole two-photon microscope made small and light enough to be carried on the head of a "
           + "mouse that is awake and walking about: a hollow-core fibre brings the pulses in, a tiny "
