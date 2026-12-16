@@ -95,7 +95,7 @@ UJ.vrtutor = (function(){
              "Depth and power ramp", "PMT gain", "Dwell time: fewer pulses per pixel than at 2P"],
       refs: [] },
 
-    { k: "ls", name: "Light sheet", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
+    { k: "ls", shot: "A maximum projection of a 100-plane stack, one channel \u2014 the whole cleared block at once.", name: "Light sheet", icon: "🔬", grp: "Fluorescence: cells, Ca²⁺ and dyes",
       one: "A sheet of light from the side, a camera from above — cleared or expanded blocks.",
       what: "The sample is lit by a thin sheet of light coming in from the side, and the camera looks at "
           + "the lit plane from above. Only the plane you are imaging is ever illuminated, so nothing "
