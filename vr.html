@@ -12950,13 +12950,204 @@ function lspRigBuild(){
 function lspRigAnim(dt, A){ /* the sensor texture is refreshed per frame in lspFrame */ }
 
 /* ── THE PANEL ── */
+/* ── CAPTURE IN THE TECHNIQUE PANELS (2026-12-17, Søren: "I don't see any way to capture an image in the
+   laser speckle?") — laser speckle, intrinsic signals, OCT and fUS each return from tpmDraw before the
+   shared header is drawn, so they never had 📷 Acquire or a save. One 📷 holds the frame; one 💾 writes
+   both a 32-bit float ImageJ TIFF of the numbers (calibrated in µm, one channel per quantity) and a PNG
+   of the picture exactly as the monitor shows it, scale bar included. ── */
+const GRAB = { held: false };
+
+function grabStamp(){ const d = new Date(); const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "_" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
+
+function grabSave(blob, name){
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/* what the panel has right now: the picture, the numbers behind it, and the settings that made them */
+function grabData(){
+  const k = TPM.inst;
+  if (k === "lsci"){
+    const fr = LSP.fr; if (!fr || !fr.cv) return null;
+    const N = fr.R * fr.R, ch = [{ n: "Raw speckle (counts)", d: Float32Array.from(fr.raw) },
+      { n: "Contrast K", d: fr.K }, { n: "BFI 1/K^2", d: fr.bfi }];
+    if (LSP.avg && LSP.avg.length === N) ch.push({ n: "BFI 1/K^2, averaged", d: LSP.avg });
+    const vn = { raw: "raw speckle", K: "contrast K", bfi: "1/K² (BFI)", avg: "1/K², averaged",
+                 av: "arteries / veins", dly: "pulse delay", H: "pulsatility H" }[LSP.view] || LSP.view;
+    return { tag: "laser_speckle", W: fr.R, H: fr.R, px: lspUmPx(), fov: lspFov(), cv: fr.cv,
+      title: "Laser speckle · " + vn, smooth: LSP.view !== "raw", ch,
+      info: ["Laser speckle contrast imaging — Jump VR simulation (modelled data, not a real acquisition)",
+        "785 nm " + (LSP.laser === "vhg" ? "VHG single-mode" : "multimode") + " diode · " + (LSP.pol ? "crossed polariser" : "no polariser"),
+        "Zoom " + LSP.mag.toFixed(1) + "x · F/" + LSP.fn.toFixed(1) + " · speckle " + lspSpeckle().toFixed(1) + " px · beta " + lspBeta().toFixed(2),
+        LSP.fps + " fps · exposure " + Math.min(LSP.T, 1000 / LSP.fps).toFixed(2) + " ms · contrast window " + LSP.win + "x" + LSP.win + " px",
+        "mean " + Math.round(fr.mean) + " / 4095 · saturated " + (fr.sat * 100).toFixed(1) + " % · t " + fr.t.toFixed(2) + " s",
+        "Model after Postnov et al. 2018 Biomed Opt Express 9:6388 and 2020 Sci Adv 6:eabc4628"] };
+  }
+  if (k === "ios"){
+    if (!IOS.cv || !(IOS.cur.g || IOS.cur.r)) return null;
+    const R = IOS.R, ch = [];
+    if (IOS.cur.g) ch.push({ n: "Green 530 nm, raw", d: Float32Array.from(IOS.cur.g.raw) });
+    if (IOS.cur.r) ch.push({ n: "Red 630 nm, raw", d: Float32Array.from(IOS.cur.r.raw) });
+    if (IOS.sm && IOS.sm.g) ch.push({ n: "dR/R green", d: IOS.sm.g });
+    if (IOS.sm && IOS.sm.r) ch.push({ n: "dR/R red", d: IOS.sm.r });
+    if (!ch.length) return null;
+    const vn = { g: "green 530 nm", r: "red 630 nm", dg: "ΔR/R green", dr: "ΔR/R red",
+                 hbo: "ΔHbO", hbr: "ΔHbR", hbt: "ΔHbT" }[IOS.view] || IOS.view;
+    return { tag: "intrinsic_signals", W: R, H: R, px: IOS.fov / R, fov: IOS.fov, cv: IOS.cv,
+      title: "Intrinsic signals · " + vn, smooth: false, ch,
+      info: ["Intrinsic optical signal imaging — Jump VR simulation (modelled data, not a real acquisition)",
+        "LEDs: " + IOS.led + " · " + IOS.fps + " fps · exposure " + IOS.T + " ms · binning " + IOS.bin,
+        "Field " + IOS.fov + " um · t " + IOS.t.toFixed(2) + " s",
+        "dR/R is the smoothed change against the running baseline",
+        "Model after Ma et al. 2016 Phil Trans R Soc B 371:20150360"] };
+  }
+  if (k === "oct"){
+    const P = OCT.prod; if (!P || !OCT.cv) return null;
+    const nL = OCT.nL, N = nL * nL, ch = [];
+    if (P.angio) ch.push({ n: "Angiogram (en face)", d: Float32Array.from(P.angio) });
+    if (P.adep) ch.push({ n: "Depth of the angiogram (um)", d: Float32Array.from(P.adep) });
+    if (P.dv) ch.push({ n: "Doppler velocity (mm/s)", d: Float32Array.from(P.dv) });
+    if (!ch.length || ch[0].d.length !== N) return null;
+    const vn = { angio: "angiogram", struct: "structure", dop: "Doppler" }[OCT.view] || OCT.view;
+    return { tag: "oct", W: nL, H: nL, px: OCT.fov / nL, fov: OCT.fov, cv: OCT.cv,
+      title: "OCT · " + vn + (OCT.plane === "b" ? " (B-scan)" : " (en face)"), smooth: false, ch,
+      info: ["Optical coherence tomography — Jump VR simulation (modelled data, not a real acquisition)",
+        "Objective " + OCT.obj + " · field " + OCT.fov + " um · " + nL + " x " + nL + " A-scans · " + Math.round(OCT.aRate / 1000) + " kHz",
+        "Doppler plane at " + OCT.zD + " um · t " + OCT.t.toFixed(2) + " s",
+        "The channels are the en-face products; the B-scan view is a cut through the same volume"] };
+  }
+  if (k === "fus"){
+    const G = FUS.geo, fr = FUS.pd, U = FUS.ulm; if (!G || !FUS.cv) return null;
+    if (!fr && !(FUS.view === "ulm" && U && U.dens)) return null;
+    const ch = [];
+    if (fr && fr.pd){
+      ch.push({ n: "Power Doppler", d: Float32Array.from(fr.pd) });
+      if (FUS.base && FUS.base.pd && FUS.base.pd.length === fr.pd.length){
+        const d = new Float32Array(fr.pd.length), B = FUS.base.pd;
+        for (let i = 0; i < d.length; i++) d[i] = B[i] > 0 ? fr.pd[i] / B[i] - 1 : 0;
+        ch.push({ n: "dPD/PD against rest", d });
+      }
+    }
+    if (U && U.dens) ch.push({ n: "ULM bubble density", d: Float32Array.from(U.dens) });
+    if (U && U.vel) ch.push({ n: "ULM axial velocity (+ deeper)", d: Float32Array.from(U.vel) });
+    const vn = { pd: "power Doppler", cd: "colour Doppler", dpd: "ΔPD/PD",
+                 ulm: FUS.ulmV !== false ? "ULM, flow direction" : "ULM, bubble density" }[FUS.view] || FUS.view;
+    return { tag: "fus", W: G.nX, H: G.nZ, px: G.px, fov: FUS.fov, cv: FUS.cv,
+      title: "Functional ultrasound · " + vn, smooth: FUS.smooth !== false, ch,
+      info: ["Functional ultrasound — Jump VR simulation (modelled data, not a real acquisition)",
+        "Pixel " + G.px + " um · slice " + FUS.slice + " um · field " + FUS.fov + " um · depth " + FUS.zTop + " to " + FUS.zMax + " um",
+        FUS.angles + " tilted angles · SVD cut-off " + (FUS.svd != null ? FUS.svd : "?") + " · t " + FUS.t.toFixed(2) + " s"
+          + (U && U.n ? " · " + U.n + " bubble positions" : "")] };
+  }
+  return null;
+}
+
+/* ── the numbers: a 32-bit float ImageJ TIFF, one channel per quantity, calibrated in µm ── */
+function grabTiff(D){
+  const W = D.W, H = D.H, C = D.ch.length, N = W * H, img = N * 4;
+  if (!C){ flashWarn("This view has no numbers to save \u2014 the PNG is the picture", 2800, "#ffd27a"); return; }
+  for (const c of D.ch) if (!c.d || c.d.length !== N){ flashWarn("The maps are not all the same size \u2014 saved the PNG only", 2800, "#ffb070"); return; }
+  const u16s = str => { const b = new Uint8Array(str.length * 2); for (let i = 0; i < str.length; i++){ b[i * 2] = str.charCodeAt(i) >> 8; b[i * 2 + 1] = str.charCodeAt(i) & 255; } return b; };
+  const info = D.info.concat(["Pixel " + D.px.toFixed(4) + " um", "Channels: " + D.ch.map(c => c.n).join("; "),
+    "Saved " + new Date().toISOString()]).join("\n");
+  const labels = D.ch.map(c => c.n);
+  const rng = new Uint8Array(16 * C), rdv = new DataView(rng.buffer);
+  D.ch.forEach((c, k) => { let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < N; i++){ const v = c.d[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!isFinite(lo)){ lo = 0; hi = 1; } if (hi <= lo) hi = lo + 1e-6;
+    rdv.setFloat64(k * 16, lo); rdv.setFloat64(k * 16 + 8, hi); });
+  const types = [[0x696e666f, [u16s(info)]], [0x6c61626c, labels.map(u16s)], [0x72616e67, [rng]]];
+  const hdr = new Uint8Array(4 + types.length * 8), hdv = new DataView(hdr.buffer); hdv.setUint32(0, 0x494a494a);
+  types.forEach(([t, e], i) => { hdv.setUint32(4 + i * 8, t); hdv.setUint32(8 + i * 8, e.length); });
+  const parts = [hdr], counts = [hdr.length]; for (const [, e] of types) for (const b of e){ parts.push(b); counts.push(b.length); }
+  const meta = new Uint8Array(counts.reduce((a, b) => a + b, 0)); { let o = 0; for (const b of parts){ meta.set(b, o); o += b.length; } }
+  const desc = new TextEncoder().encode("ImageJ=1.11a\nimages=" + C + "\nchannels=" + C + "\nslices=1\n"
+    + (C > 1 ? "hyperstack=true\nmode=composite\n" : "") + "unit=micron\nloop=false\n\0");
+  const nT0 = 17, nT = 14, ifd = n => 2 + n * 12 + 4;
+  const first = ifd(nT0) + 16 + desc.length + counts.length * 4 + meta.length, other = ifd(nT) + 16;
+  const pad = n => n + (n & 1), dataOff = 8 + pad(first) + (C - 1) * pad(other), total = dataOff + C * img;
+  const buf = new ArrayBuffer(total), dv = new DataView(buf), u8 = new Uint8Array(buf);
+  u8[0] = 77; u8[1] = 77; dv.setUint16(2, 42); dv.setUint32(4, 8);
+  let o = 8;
+  for (let k = 0; k < C; k++){
+    const isF = k === 0, n = isF ? nT0 : nT, base = o, ex = base + ifd(n); let e = ex;
+    const tags = [];
+    const T = (tag, type, cnt, val) => tags.push([tag, type, cnt, val]);
+    const put = bytes => { const at = e; u8.set(bytes, at); e += bytes.length; return at; };
+    const rat = (num, den) => { const b = new Uint8Array(8), d = new DataView(b.buffer); d.setUint32(0, num); d.setUint32(4, den); return b; };
+    const ppu = Math.max(1, Math.round(1e6 / D.px));
+    T(254, 4, 1, 0); T(256, 4, 1, W); T(257, 4, 1, H); T(258, 3, 1, 32); T(259, 3, 1, 1); T(262, 3, 1, 1);
+    if (isF) T(270, 2, desc.length, put(desc));
+    T(273, 4, 1, dataOff + k * img); T(277, 3, 1, 1); T(278, 4, 1, H); T(279, 4, 1, img);
+    T(282, 5, 1, put(rat(ppu, 1e6))); T(283, 5, 1, put(rat(ppu, 1e6))); T(296, 3, 1, 1); T(339, 3, 1, 3);
+    if (isF){ const cb = new Uint8Array(counts.length * 4), cd = new DataView(cb.buffer); counts.forEach((c, i) => cd.setUint32(i * 4, c));
+      T(50838, 4, counts.length, put(cb)); T(50839, 1, meta.length, put(meta)); }
+    dv.setUint16(base, tags.length);
+    tags.forEach(([tag, type, cnt, val], i) => { const q = base + 2 + i * 12; dv.setUint16(q, tag); dv.setUint16(q + 2, type); dv.setUint32(q + 4, cnt);
+      if (type === 3 && cnt === 1) dv.setUint16(q + 8, val); else dv.setUint32(q + 8, val); });
+    o = base + pad(isF ? first : other);
+    dv.setUint32(base + 2 + tags.length * 12, k < C - 1 ? o : 0);
+  }
+  for (let k = 0; k < C; k++){ const a = D.ch[k].d, q = dataOff + k * img;
+    for (let i = 0; i < N; i++) dv.setFloat32(q + i * 4, a[i]); }
+  grabSave(new Blob([buf], { type: "image/tiff" }), "jump_" + D.tag + "_" + grabStamp() + ".tif");
+}
+
+/* ── the picture: the monitor's own image, scaled up, with its scale bar and view name ── */
+function grabPng(D){
+  const S = 1024, cv = document.createElement("canvas"); cv.width = cv.height = S;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, S, S);
+  const ar = D.W / Math.max(1, D.H); let w = S, h = S / ar; if (h > S){ h = S; w = S * ar; }
+  const ix = (S - w) / 2, iy = (S - h) / 2;
+  g.imageSmoothingEnabled = !!D.smooth;
+  try { g.drawImage(D.cv, ix, iy, w, h); } catch (e){ console.warn("[vr] grab png", e); }
+  g.imageSmoothingEnabled = true;
+  const F = D.fov, sb = F > 1500 ? 500 : F > 600 ? 200 : 100, L = sb / F * w;
+  g.fillStyle = "#fff"; g.fillRect(ix + w - L - 28, iy + h - 46, L, 10);
+  g.textAlign = "left"; g.font = "600 27px system-ui, sans-serif";
+  g.fillText(sb + " \u00b5m", ix + w - L - 28, iy + h - 58);
+  g.font = "600 30px system-ui, sans-serif"; g.fillText(D.title, 22, 46);
+  cv.toBlob(b => { if (b) grabSave(b, "jump_" + D.tag + "_" + grabStamp() + ".png"); }, "image/png");
+}
+
+/* is there a frame to take? — cheap, because the header asks on every repaint and grabData copies maps */
+function grabHas(){
+  const k = TPM.inst;
+  if (k === "lsci") return !!(LSP.fr && LSP.fr.cv);
+  if (k === "ios") return !!(IOS.cv && (IOS.cur.g || IOS.cur.r));
+  if (k === "oct") return !!(OCT.prod && OCT.cv);
+  if (k === "fus") return !!(FUS.cv && FUS.geo && (FUS.pd || (FUS.view === "ulm" && FUS.ulm && FUS.ulm.dens)));
+  return false;
+}
+
+/* the two header buttons; x is where they start (the panel's ✕ sits at W − 110) */
+function grabBtns(P, g, x){
+  if (TPM.live) GRAB.held = false;
+  const can = grabHas();
+  vrpBtn(P, g, x, 30, 170, 64, GRAB.held ? "\u25b6 Live" : "\ud83d\udcf7 Acquire", () => {
+    if (GRAB.held){ GRAB.held = false; TPM.live = true; TPM.built = ""; return; }
+    if (!grabHas()){ flashWarn("Nothing to hold yet \u2014 press \u25b6 Live", 2500, "#ffb070"); return; }
+    GRAB.held = true; TPM.live = false;
+    flashWarn("\ud83d\udcf7 Held \u2014 \ud83d\udcbe Save writes a TIFF of the numbers and a PNG of the picture", 3200, "#5fdc8a");
+  }, { on: GRAB.held, key: "grab", size: 26, off: !can && !GRAB.held });
+  if (renderer.xr.isPresenting) vrpBtn(P, g, x + 178, 30, 146, 64, "\u2922 Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  else vrpBtn(P, g, x + 178, 30, 146, 64, "\ud83d\udcbe Save", () => {
+    const d = grabData(); if (!d){ flashWarn("Nothing to save yet \u2014 press \u25b6 Live", 2500, "#ffb070"); return; }
+    try { grabTiff(d); } catch (e){ console.warn("[vr] grab tiff", e); flashWarn("Could not write the TIFF", 2500, "#ffb070"); }
+    grabPng(d);
+    flashWarn("\ud83d\udcbe Saved a TIFF (" + d.ch.length + " channel" + (d.ch.length > 1 ? "s" : "") + ", 32-bit) and a PNG", 3000, "#5ff2ff");
+  }, { key: "grabsave", size: 24, off: !can });
+}
 function lspDraw(P, g){
   const W = P.W;
   g.fillStyle = tpmC("#f6ecff"); g.font = "700 30px system-ui, sans-serif"; g.fillText("🩸 Laser speckle imaging", 40, 74);
   tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Laser ON" : "Laser off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
-  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  grabBtns(P, g, 1358);
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = [["rig", "Rig"], ["cam", "Camera"], ["con", "Contrast"], ["pul", "Pulsatility"], ["dls", "DLSI"]];
   const tw = Math.floor(1040 / tabs.length);
@@ -13490,7 +13681,7 @@ function iosDraw(P, g){
   tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "LEDs ON" : "LEDs off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
-  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  grabBtns(P, g, 1358);
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = [["rig", "Rig"], ["cam", "Camera"], ["stim", "Stimulus"], ["hb", "Haemoglobin"], ["o2", "O₂ use"]];
   const tw = Math.floor(1040 / tabs.length);
@@ -14372,7 +14563,7 @@ function fusDraw(P, g){
   tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Probe ON" : "Probe off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
-  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  grabBtns(P, g, 1358);
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = [["rig", "Rig"], ["probe", "Probe"], ["dop", "Doppler"], ["stim", "Stimulus"], ["ulm", "ULM"], ["bbb", "BBB opening"]];
   const tw = Math.floor(1040 / tabs.length);
@@ -15547,7 +15738,7 @@ function octDraw(P, g){
   tpmTechBtn(P, g, 450, 30, 548);
   vrpBtn(P, g, 1004, 30, 176, 64, TPM.laserOn ? "Light ON" : "Light off", () => { TPM.laserOn = !TPM.laserOn; TPM.built = ""; }, { on: TPM.laserOn, key: "laser" });
   vrpBtn(P, g, 1180, 30, 170, 64, TPM.live ? "■ Stop" : "▶ Live", () => { TPM.live = !TPM.live; TPM.built = ""; }, { on: TPM.live, key: "live" });
-  if (renderer.xr.isPresenting) vrpBtn(P, g, 1544, 30, 138, 64, "⤢ Here", () => { vrpPlace(TPP, true); TPP.follow = performance.now() + 2500; }, { key: "here" });
+  grabBtns(P, g, 1358);
   vrpBtn(P, g, W - 110, 30, 74, 64, "✕", () => setTpm(false), { key: "close" });
   const tabs = [["rig", "Rig"], ["scan", "Scans"], ["angio", "Angiography"], ["dop", "Doppler"], ["dls", "DLS-OCT"], ["flux", "RBC flux"]];
   const tw = Math.floor(1040 / tabs.length);
