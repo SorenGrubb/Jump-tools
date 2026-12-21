@@ -809,6 +809,11 @@ var UJ = UJ || {};
 
   function start(id, from) {
     if (!CFG) return false;
+    /* A page may need to put itself into a state the walkthrough can run in -- µJump's Basic mode
+       hides most of what the steps point at. Called before anything is built, so the page can
+       re-render first. Optional: a tool that defines no hook is unaffected. 2026-12-21. */
+    try { if (typeof window.UJ_TOUR_BEFORE_START === "function") window.UJ_TOUR_BEFORE_START(id); }
+    catch (e) { try { console.warn("[tour] before-start hook:", e); } catch (x) {} }
     var p = partById(id);
     if (!p || !p.steps || !p.steps.length) return false;
     build();
