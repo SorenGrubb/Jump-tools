@@ -70,7 +70,7 @@ try{document.documentElement.setAttribute("data-mode",localStorage.getItem("ujum
    MEDIUM, not responsive breakpoints, and there's no other way to react to "about to print". */
 @media print{
   :root{--bg:#ffffff;--panel:#ffffff;--line:#c8ccd1;--ink:#000000;--mut:#3a3f45;--accent:#0f766e;--accent-dim:#eaf6f4;--on-accent:#ffffff;--warn:#7a5200;--exc:#8a3900;--inh:#07508f;--non:#6a3fb0;--ok:#136329;--danger:#a4001f;--gold:#7a5200;--inset:#ffffff;--disabled:#e5e5e5;--shadow:transparent;--scrim:transparent}
-  #themeToggleBtn,.tabbar,#undoToast,#submitToast{display:none!important}
+  #themeToggleBtn,#modeToggleBtn,.tabbar,#undoToast,#submitToast{display:none!important}
   body{padding:0}
 }
 *{box-sizing:border-box}
@@ -99,8 +99,10 @@ h1{font-size:20px;letter-spacing:.02em;margin:0 0 2px}.logo{font:800 36px/1 "Seg
    normal document flow inside .topbar/.topbar-right (see the HTML + gamifyInjectUI() below), which
    wraps via flex like everything else in this file, so they can never overlap each other or the
    tabbar again regardless of viewport width or which auth state is showing. */
-#themeToggleBtn{display:flex;align-items:center;gap:6px;font:inherit;font-size:12px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:6px 12px;cursor:pointer;box-shadow:0 2px 8px var(--shadow)}
-#themeToggleBtn:hover{border-color:var(--accent)}
+#themeToggleBtn,#modeToggleBtn{display:flex;align-items:center;gap:6px;font:inherit;font-size:12px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:6px 12px;cursor:pointer;box-shadow:0 2px 8px var(--shadow)}
+#themeToggleBtn:hover,#modeToggleBtn:hover{border-color:var(--accent)}
+/* Filled when on, as #advBtn is in vr.html -- same button, same meaning, same look. */
+html[data-mode="advanced"] #modeToggleBtn{background:var(--accent);color:var(--on-accent);border-color:transparent}
 .topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .topbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 /* 2026-08-17 (Søren: "Nothing happens when I click the dark/light button or the google login
@@ -211,9 +213,11 @@ code{font-family:var(--mono);color:var(--accent)}a.ref{color:var(--accent);font-
    The panels whose contents cost a network fetch are ALSO skipped in the builder
    (search BASIC_MODE() in showNucleus) -- hiding a panel that still fetches would
    make Basic slower than Advanced, which is the opposite of the point. */
-html[data-mode="basic"] #mainTabs .tabbtn:not([data-tab="jump"]):not([data-tab="refs"]):not([data-tour-menu]){display:none}
-html[data-mode="basic"] #gameChipSlot,
-html[data-mode="basic"] #gsiButton,
+html[data-mode="basic"] #mainTabs .tabbtn[data-tab="filter"],
+html[data-mode="basic"] #mainTabs .tabbtn[data-tab="cellmap"]{display:none}
+/* 2026-12-21: the account chip (sign-in + points) stays in Basic -- Søren, "The Google sign in
+   can be there in the basic version also", "And the points". Nothing in Basic earns any: the
+   chip reports the score, and reporting, voting and organelle logging remain in Advanced. */
 html[data-mode="basic"] #bulkOrganCard,
 html[data-mode="basic"] #rootIdPanel,
 html[data-mode="basic"] #recActPanel,
@@ -250,7 +254,6 @@ html[data-mode="basic"] #nucpanel .meta{display:none}
 .browse-sub-basic{display:none}
 html[data-mode="basic"] .browse-sub-basic{display:inline}
 html[data-mode="basic"] .browse-sub-adv{display:none}
-#modeToggleBtn{margin-left:6px}
 /* 2026-12-21: the label is picked by the stylesheet, not by script, so a returning
    Advanced visitor never sees a frame of "Basic" before DOMContentLoaded runs. The
    <head> guard has already set data-mode by the time this block is parsed. */
@@ -773,7 +776,7 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
 <a href="#" id="logoHome" style="text-decoration:none;color:inherit;display:inline-block" title="Reload µJump"><h1 class="logo"><span class="mu">µ</span><span class="jm">Jump</span></h1></a>
 <div class="topbar-right">
 <button type="button" id="themeToggleBtn" title="Switch between dark and light mode" aria-label="Toggle light/dark theme"><span id="themeToggleIcon">🌙</span> <span id="themeToggleLabel">Dark</span></button>
-<button type="button" id="modeToggleBtn" title="Basic shows a cell and its 3D model. Advanced adds connectivity, organelles, voting and the other tabs." aria-label="Switch between basic and advanced mode"><span id="modeToggleLabel"><span class="mode-lab-basic">Basic</span><span class="mode-lab-adv">Advanced</span></span></button>
+<button type="button" id="modeToggleBtn" title="Basic shows a cell and its 3D model. Advanced adds connectivity, organelles, voting and the other tabs. Remembered in this browser." aria-label="Switch between basic and advanced mode"><span id="modeToggleLabel"><span class="mode-lab-basic">🧰 Advanced</span><span class="mode-lab-adv">🧰 Advanced: on</span></span></button>
 <div id="gameChipSlot"></div>
 </div>
 </div>
@@ -783,7 +786,7 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
   var mb=document.getElementById("modeToggleBtn");
   if(!mb)return;
   mb.addEventListener("click",toggleJumpMode);
-  advEnsureSignin();
+  jumpEnsureSignin();
 });</script>
 <script>
 /* ---------------------------------------------------------------------------------------------
@@ -837,25 +840,24 @@ function setJumpMode(m){
      than leaving the page on a panel with no way back to it. */
   if(!adv){
     const cur=document.querySelector('#mainTabs .tabbtn.active');
-    if(cur && ["jump","refs"].indexOf(cur.getAttribute("data-tab"))<0){
+    if(cur && ["jump","refs","forum","dashboard"].indexOf(cur.getAttribute("data-tab"))<0){
       const jt=document.querySelector('#mainTabs .tabbtn[data-tab="jump"]');
       if(jt)jt.click();
     }
   }
   try{ if(typeof renderNavControls==="function")renderNavControls(); }catch(_rn){}
-  if(adv)advEnsureSignin();
+  jumpEnsureSignin();
   /* The cell panel is built as one HTML string, so a mode change only takes effect on the next
      render: re-run the current cell if there is one. */
   try{ if(window.CUR_POS && typeof showNucleus==="function"){ showNucleus(window.CUR_POS); } }catch(_rr){}
 }
-/* 2026-12-21: in Advanced, pick the stored Google credential back up as soon as the page is
-   ready rather than at the first report form, so the points chip shows who you are from the
-   start. core/signin.js's wrapper around google.accounts.id.initialize does the actual
+/* 2026-12-21: pick the stored Google credential back up as soon as the page is ready rather
+   than at the first report form, so the points chip shows who you are from the start. In both
+   modes since Basic keeps the chip. core/signin.js's wrapper around google.accounts.id.initialize does the actual
    restoring (auto_select, and a silent prompt from the login hint once the token is an hour
    old); this only makes sure initialize() has been called. Safe to call more than once -- the
    report screens already call initGSI on every render, and they still do. */
-function advEnsureSignin(){
-  if(BASIC_MODE())return;
+function jumpEnsureSignin(){
   try{ if(typeof initGSI==="function")initGSI(10); }catch(_gs){}
 }
 function toggleJumpMode(){ setJumpMode(BASIC_MODE()?"advanced":"basic"); }
