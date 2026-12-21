@@ -226,6 +226,24 @@ html[data-mode="basic"] #cellContactsPanel{display:none !important}
 html[data-mode="basic"] #navBackBtn.navempty,
 html[data-mode="basic"] #navFwdBtn.navempty,
 html[data-mode="basic"] #recentlyViewedPanel.rvempty{display:none}
+/* 2026-12-21, second pass: the browse card itself. Basic is "only the cell type picker and show
+   button, back and forward and recently viewed cells", so Review, Identify, the community counts,
+   the coordinate box, the id search and the advanced viewer go; so does the tracing card, and the
+   chat launcher, which core/chat.js fixes to the corner of every page. */
+html[data-mode="basic"] #randomCommunityId,
+html[data-mode="basic"] #randomUnclassified,
+html[data-mode="basic"] #unclCount,
+html[data-mode="basic"] #coordPanel,
+html[data-mode="basic"] #rootNucSearchPanel,
+html[data-mode="basic"] #advViewerPanel,
+html[data-mode="basic"] #tracingCard,
+html[data-mode="basic"] #ujc-launch,
+html[data-mode="basic"] #ujc-toast{display:none !important}
+/* Show then fills the row by itself, instead of sitting at half width with a gap beside it. */
+html[data-mode="basic"] #randomOfType{flex:1 1 100%}
+.browse-sub-basic{display:none}
+html[data-mode="basic"] .browse-sub-basic{display:inline}
+html[data-mode="basic"] .browse-sub-adv{display:none}
 #modeToggleBtn{margin-left:6px}
 #cellPanelCard:has(.nuc.show),#cellPanelCard:has(.idf.show){display:block}
 .tag{display:inline-block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:3px 9px;border-radius:20px;font-weight:600}
@@ -755,6 +773,7 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
   mb.addEventListener("click",toggleJumpMode);
   var lab=document.getElementById("modeToggleLabel");
   if(lab)lab.textContent=BASIC_MODE()?"Basic":"Advanced";
+  advEnsureSignin();
 });</script>
 <script>
 /* ---------------------------------------------------------------------------------------------
@@ -814,9 +833,20 @@ function setJumpMode(m){
     }
   }
   try{ if(typeof renderNavControls==="function")renderNavControls(); }catch(_rn){}
+  if(adv)advEnsureSignin();
   /* The cell panel is built as one HTML string, so a mode change only takes effect on the next
      render: re-run the current cell if there is one. */
   try{ if(window.CUR_POS && typeof showNucleus==="function"){ showNucleus(window.CUR_POS); } }catch(_rr){}
+}
+/* 2026-12-21: in Advanced, pick the stored Google credential back up as soon as the page is
+   ready rather than at the first report form, so the points chip shows who you are from the
+   start. core/signin.js's wrapper around google.accounts.id.initialize does the actual
+   restoring (auto_select, and a silent prompt from the login hint once the token is an hour
+   old); this only makes sure initialize() has been called. Safe to call more than once -- the
+   report screens already call initGSI on every render, and they still do. */
+function advEnsureSignin(){
+  if(BASIC_MODE())return;
+  try{ if(typeof initGSI==="function")initGSI(10); }catch(_gs){}
 }
 function toggleJumpMode(){ setJumpMode(BASIC_MODE()?"advanced":"basic"); }
 
@@ -1661,7 +1691,7 @@ window.__ujumpActivateTab=UJ.stepthrough.activateTab;
      control that answers "which kind of cell", and the buttons are two ways of not choosing.
      The id is kept so nothing that refers to this block has to be found and changed. -->
 <div id="randomCellPanel">
-<label>Browse a cell <span style="font-weight:400;text-transform:none;letter-spacing:normal;color:var(--mut);font-size:12px">&mdash; pick a type to see or review one, or identify a cell nobody has named</span></label>
+<label>Browse a cell <span class="browse-sub-adv" style="font-weight:400;text-transform:none;letter-spacing:normal;color:var(--mut);font-size:12px">&mdash; pick a type to see or review one, or identify a cell nobody has named</span><span class="browse-sub-basic" style="font-weight:400;text-transform:none;letter-spacing:normal;color:var(--mut);font-size:12px">&mdash; pick a type and press Show</span></label>
 <select id="randomTypeSelect" style="width:100%;margin-top:2px"></select>
 <!-- 2026-10-18, Søren: "I think we could have the community identified button next to the random
      example. Instead of random example, it should be "Show" and instead of community identified it
@@ -1725,7 +1755,7 @@ window.__ujumpActivateTab=UJ.stepthrough.activateTab;
      contents from the eye, not from the DOM -- so every buildState() that reads #em/#seg/#nuc
      keeps reading the same values with Advanced shut. jumplayoutcheck.js builds a real viewer
      state with it closed rather than taking that on trust. -->
-<details><summary>Advanced: viewer + custom base state</summary>
+<details id="advViewerPanel"><summary>Advanced: viewer + custom base state</summary>
 <label style="margin-top:12px">Viewer</label>
 <select id="viewer"><option value="https://ngl.microns-explorer.org/">MICrONS Neuroglancer (has Share button)</option><option value="https://spelunker.cave-explorer.org/">Spelunker / CAVE explorer</option><option value="https://neuroglancer-demo.appspot.com/">Google Neuroglancer (no login)</option><option value="https://neuroglancer.neuvue.io/">neuvue (MICrONS)</option></select>
 <div style="margin-top:14px"><label>Layers</label>
