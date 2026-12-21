@@ -241,6 +241,12 @@ html[data-mode="basic"] #ujc-launch,
 html[data-mode="basic"] #ujc-toast{display:none !important}
 /* Show then fills the row by itself, instead of sitting at half width with a gap beside it. */
 html[data-mode="basic"] #randomOfType{flex:1 1 100%}
+/* 2026-12-21, third pass: the chips along the top of the cell card -- the vessel it sits beside,
+   the V1-column badge, the visual area, "Recorded activity: checking...". They are all
+   <div class="meta"> built in six places in showNucleus and its sibling render paths, so one rule
+   is both shorter and harder to miss than six guards. The .ids rows are guarded at source
+   instead, because the root-ID row has to survive: it carries the 3D buttons. */
+html[data-mode="basic"] #nucpanel .meta{display:none}
 .browse-sub-basic{display:none}
 html[data-mode="basic"] .browse-sub-basic{display:inline}
 html[data-mode="basic"] .browse-sub-adv{display:none}
@@ -6502,7 +6508,7 @@ function showNucleus(pos){
      "the nucleus volumetric center coordinates should be among the cell information on the cell
      identity panel". The nucleus table's own position (NX/NY/NZ, voxels), the same point the
      nearest-nucleus line and every Jump-to-nucleus button use; a pill, click to copy. */
-  h+='<div class="idrow"><span class="k">nucleus centre</span>'+coordSpan(NX[i],NY[i],NZ[i])+'<span class="nsub">voxel</span></div>';
+  if(!BASIC_MODE())h+='<div class="idrow"><span class="k">nucleus centre</span>'+coordSpan(NX[i],NY[i],NZ[i])+'<span class="nsub">voxel</span></div>';
   /* Nucleus volume: precomputed (see NV/nucVolumeStr near the top of the file, sourced from
      Søren's own nucleus_detection_v0 export), so this is free to show immediately -- unlike the
      mesh/cell-body volume below, which needs an on-demand mesh fetch. Only shown when non-blank
@@ -6515,10 +6521,10 @@ function showNucleus(pos){
      "When you click nucleus volume or Root ID volume, it should copy the number ... just the
      number." */
   {const cvv=cellVolume(i),cvn=cellVolNote(i);
-   if(cvv!=null||cvn)h+='<div class="idrow"><span class="k">cell volume</span><span class="idval" style="font-family:monospace" title="Whole-cell (mesh) volume, precomputed for every cell from its seg_m1300 mesh at a coarse level of detail -- an estimate. Click to copy." data-c="'+(cvv!=null?cvv.toFixed(0):"")+'">'+(cvv!=null?"≈ "+Math.round(cvv).toLocaleString("en-US")+" µm³":"–")+'</span>'+(cvn?'<span class="nsub" style="margin-left:6px">'+escHtml(cvn)+'</span>':'')+'</div>';}
+   if(!BASIC_MODE()&&(cvv!=null||cvn))h+='<div class="idrow"><span class="k">cell volume</span><span class="idval" style="font-family:monospace" title="Whole-cell (mesh) volume, precomputed for every cell from its seg_m1300 mesh at a coarse level of detail -- an estimate. Click to copy." data-c="'+(cvv!=null?cvv.toFixed(0):"")+'">'+(cvv!=null?"≈ "+Math.round(cvv).toLocaleString("en-US")+" µm³":"–")+'</span>'+(cvn?'<span class="nsub" style="margin-left:6px">'+escHtml(cvn)+'</span>':'')+'</div>';}
   {const pd=pvsDist(i);
-   if(pd!=null)h+='<div class="idrow"><span class="k">perivascular space</span><span class="idval" style="font-family:monospace" title="Distance from the nucleus centre to the nearest traced perivascular space (Søren Grubb\'s tracing: pial glia limitans/arachnoid and the space around penetrating vessels, vessel lumen removed). Deep in the cortex only some vessels were traced, so this is often the distance to the pia. Click to copy." data-c="'+pd.toFixed(1)+'">'+(pd<1?"&lt; 1 µm":pd.toFixed(pd<10?1:0)+" µm")+'</span></div>';}
-  if(nvStr)h+='<div class="idrow"><span class="k">nucleus volume</span><span class="idval" style="font-family:monospace" title="From Søren\'s CAVE nucleus_detection_v0 export — precomputed, not an estimate. Click to copy." data-c="'+NV[i].toFixed(1)+'">'+nvStr+'</span></div>';
+   if(!BASIC_MODE()&&pd!=null)h+='<div class="idrow"><span class="k">perivascular space</span><span class="idval" style="font-family:monospace" title="Distance from the nucleus centre to the nearest traced perivascular space (Søren Grubb\'s tracing: pial glia limitans/arachnoid and the space around penetrating vessels, vessel lumen removed). Deep in the cortex only some vessels were traced, so this is often the distance to the pia. Click to copy." data-c="'+pd.toFixed(1)+'">'+(pd<1?"&lt; 1 µm":pd.toFixed(pd<10?1:0)+" µm")+'</span></div>';}
+  if(nvStr&&!BASIC_MODE())h+='<div class="idrow"><span class="k">nucleus volume</span><span class="idval" style="font-family:monospace" title="From Søren\'s CAVE nucleus_detection_v0 export — precomputed, not an estimate. Click to copy." data-c="'+NV[i].toFixed(1)+'">'+nvStr+'</span></div>';
   /* 2026-12-21: Basic keeps the row, because it carries Show in 3D / download / Compute volume,
      but not the root ID itself ("the root id and nucleus id should not be there"). */
   if(root&&BASIC_MODE())h+='<div class="idrow"><span class="k">3D model</span>'+meshDlButtonHtml(root,window.CUR_CELLTYPE_DISPLAY,[NX[i],NY[i],NZ[i]],true,NV[i],nid)+'</div>'+meshVolRowHtml();
@@ -6553,10 +6559,13 @@ function showNucleus(pos){
   h+='<div id="tripartitePanel" style="margin:6px 0"></div>';
   h+='<div id="cellContactsPanel" style="margin:6px 0"></div>';
   h+='<div id="classHistoryPanel" style="margin:6px 0"></div>';
+  /* 2026-12-21: Basic names the cell and shows it; it does not ask you to classify anything. */
+  if(!BASIC_MODE()){
   h+= ti.cls
     ? '<div class="idcta"><div class="idcta-top"><span>Not sure? Take the guided identification</span><button class="idbtn" id="idfgo">Guided identification &rarr;</button></div>'
     : '<div class="idcta warn"><div class="idcta-top"><span>No MICrONS suggestion for this nucleus.</span><button class="idbtn" id="idfgo">Start guided identification &rarr;</button></div>';
   h+='<div class="idcta-search">'+leafSearchHtml("mainLeaf","Already know it? Jump straight there")+'</div>'+'<div class="idcta-top" style="border-top:1px dashed var(--line);padding-top:10px"><span>Unsure, or think it is mislabelled? Ask the people online.</span><button class="idbtn" id="chatVote" title="Opens the chat with a vote on this cell: everybody online answers with one click">&#x1F5F3; Ask the chat to vote</button></div>'+'</div>';
+  }
   panel.innerHTML=h;
   try{ cellCardFold(panel); }catch(_e){}
   /* The line lives on the CARD, not in this panel, so it is written after the panel and its own
@@ -6575,9 +6584,11 @@ function showNucleus(pos){
     document.getElementById("x").value=b.dataset.x;document.getElementById("y").value=b.dataset.y;document.getElementById("z").value=b.dataset.z;document.getElementById("go").click();
   }));
   const idfCtx={suggested:ti.cls?(ti.name+(ti.mtype?" ("+ti.mtype+")":"")):null,nucId:CUR_NUCID,root:CUR_ROOT,pos:[NX[i],NY[i],NZ[i]]};
+  if(!BASIC_MODE()){
   const idfBtn=panel.querySelector("#idfgo");
   if(idfBtn)idfBtn.addEventListener("click",()=>openIdentify(idfCtx));
   wireLeafSearch("mainLeaf",slug=>openIdentifyToLeaf(idfCtx,slug));
+  }
   { const cvb=panel.querySelector("#chatVote"); if(cvb)cvb.addEventListener("click",()=>{ if(window.UJ&&UJ.chat)UJ.chat.askVote([NX[i],NY[i],NZ[i]].map(Math.round).join(","),"",own?own.type:(ti.cls?longName(ti.name)+(ti.mtype?" ("+ti.mtype+")":""):"")); else alert("The chat is not loaded on this page."); }); }
   /* Deliberately uses the QUERY coordinate (pos, i.e. where the user actually clicked/typed --
      their estimate of the new cell's location) rather than [NX[i],NY[i],NZ[i]] (the far-away,
