@@ -251,6 +251,12 @@ html[data-mode="basic"] #nucpanel .meta{display:none}
 html[data-mode="basic"] .browse-sub-basic{display:inline}
 html[data-mode="basic"] .browse-sub-adv{display:none}
 #modeToggleBtn{margin-left:6px}
+/* 2026-12-21: the label is picked by the stylesheet, not by script, so a returning
+   Advanced visitor never sees a frame of "Basic" before DOMContentLoaded runs. The
+   <head> guard has already set data-mode by the time this block is parsed. */
+.mode-lab-adv{display:none}
+html[data-mode="advanced"] .mode-lab-adv{display:inline}
+html[data-mode="advanced"] .mode-lab-basic{display:none}
 #cellPanelCard:has(.nuc.show),#cellPanelCard:has(.idf.show){display:block}
 .tag{display:inline-block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:3px 9px;border-radius:20px;font-weight:600}
 .tag.exc{background:rgba(240,136,62,.15);color:var(--exc);border:1px solid var(--exc)}
@@ -767,7 +773,7 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
 <a href="#" id="logoHome" style="text-decoration:none;color:inherit;display:inline-block" title="Reload µJump"><h1 class="logo"><span class="mu">µ</span><span class="jm">Jump</span></h1></a>
 <div class="topbar-right">
 <button type="button" id="themeToggleBtn" title="Switch between dark and light mode" aria-label="Toggle light/dark theme"><span id="themeToggleIcon">🌙</span> <span id="themeToggleLabel">Dark</span></button>
-<button type="button" id="modeToggleBtn" title="Basic shows a cell and its 3D model. Advanced adds connectivity, organelles, voting and the other tabs." aria-label="Switch between basic and advanced mode"><span id="modeToggleLabel">Basic</span></button>
+<button type="button" id="modeToggleBtn" title="Basic shows a cell and its 3D model. Advanced adds connectivity, organelles, voting and the other tabs." aria-label="Switch between basic and advanced mode"><span id="modeToggleLabel"><span class="mode-lab-basic">Basic</span><span class="mode-lab-adv">Advanced</span></span></button>
 <div id="gameChipSlot"></div>
 </div>
 </div>
@@ -777,8 +783,6 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
   var mb=document.getElementById("modeToggleBtn");
   if(!mb)return;
   mb.addEventListener("click",toggleJumpMode);
-  var lab=document.getElementById("modeToggleLabel");
-  if(lab)lab.textContent=BASIC_MODE()?"Basic":"Advanced";
   advEnsureSignin();
 });</script>
 <script>
@@ -827,8 +831,8 @@ function setJumpMode(m){
   const adv = m==="advanced";
   document.documentElement.setAttribute("data-mode", adv?"advanced":"basic");
   try{ localStorage.setItem("ujump_mode", adv?"advanced":"basic"); }catch(_sm){}
-  const lab=document.getElementById("modeToggleLabel");
-  if(lab)lab.textContent = adv?"Advanced":"Basic";
+  /* The label follows [data-mode] in the stylesheet -- writing textContent here would throw the
+     two <span>s away and the label would stop updating from the next press on. */
   /* Basic hides four of the six tabs; if one of them is the open tab, fall back to Jump rather
      than leaving the page on a panel with no way back to it. */
   if(!adv){
