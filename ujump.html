@@ -7,6 +7,11 @@
    the page yet) -- see setTheme()/toggleTheme() later in the body for the full theme module this
    pairs with, which both read/write the SAME "ujump_theme" localStorage key. */
 try{if(localStorage.getItem("ujump_theme")==="light")document.documentElement.setAttribute("data-theme","light");}catch(_fe){}
+/* BASIC / ADVANCED (2026-12-21, Søren: "we also need a basic/advanced version for uJump").
+   Set before first paint, exactly as the theme above is, so a Basic visitor never sees the
+   advanced panels flash up and disappear. Basic is the default: a first-time visitor has no
+   key, and the attribute is written anyway, so the CSS below has something to match on. */
+try{document.documentElement.setAttribute("data-mode",localStorage.getItem("ujump_mode")==="advanced"?"advanced":"basic");}catch(_me){document.documentElement.setAttribute("data-mode","basic");}
 </script><!-- Google tag (gtag.js) --> <script async src="https://www.googletagmanager.com/gtag/js?id=G-DV02FHZ57V"></script> <script> window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-DV02FHZ57V'); </script> <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>µJump — MICrONS cell explorer</title>
 <style>
@@ -199,6 +204,29 @@ code{font-family:var(--mono);color:var(--accent)}a.ref{color:var(--accent);font-
    actually loaded, so without this the wrapping card would show as an empty padded box on first
    load; :has() hides the card itself until either .nuc or .idf actually turns on. */
 #cellPanelCard{display:none}
+
+/* ── BASIC MODE ───────────────────────────────────────────────────  2026-12-21
+   Everything Basic hides is hidden HERE, by one attribute on <html>, so Advanced is
+   byte-for-byte the tool that was there before: no branch runs differently for it.
+   The panels whose contents cost a network fetch are ALSO skipped in the builder
+   (search BASIC_MODE() in showNucleus) -- hiding a panel that still fetches would
+   make Basic slower than Advanced, which is the opposite of the point. */
+html[data-mode="basic"] #mainTabs .tabbtn:not([data-tab="jump"]):not([data-tab="refs"]):not([data-tour-menu]){display:none}
+html[data-mode="basic"] #gameChipSlot,
+html[data-mode="basic"] #gsiButton,
+html[data-mode="basic"] #bulkOrganCard,
+html[data-mode="basic"] #rootIdPanel,
+html[data-mode="basic"] #recActPanel,
+html[data-mode="basic"] #connPanel,
+html[data-mode="basic"] #tripartitePanel,
+html[data-mode="basic"] #cellContactsPanel{display:none !important}
+/* Back / Forward and Recently viewed: present only when there is something in them.
+   .navempty and .rvempty are set by renderNavControls() and the recently-viewed
+   renderer; in Advanced the buttons keep their old disabled-but-visible behaviour. */
+html[data-mode="basic"] #navBackBtn.navempty,
+html[data-mode="basic"] #navFwdBtn.navempty,
+html[data-mode="basic"] #recentlyViewedPanel.rvempty{display:none}
+#modeToggleBtn{margin-left:6px}
 #cellPanelCard:has(.nuc.show),#cellPanelCard:has(.idf.show){display:block}
 .tag{display:inline-block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;padding:3px 9px;border-radius:20px;font-weight:600}
 .tag.exc{background:rgba(240,136,62,.15);color:var(--exc);border:1px solid var(--exc)}
@@ -715,11 +743,19 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
 <a href="#" id="logoHome" style="text-decoration:none;color:inherit;display:inline-block" title="Reload µJump"><h1 class="logo"><span class="mu">µ</span><span class="jm">Jump</span></h1></a>
 <div class="topbar-right">
 <button type="button" id="themeToggleBtn" title="Switch between dark and light mode" aria-label="Toggle light/dark theme"><span id="themeToggleIcon">🌙</span> <span id="themeToggleLabel">Dark</span></button>
+<button type="button" id="modeToggleBtn" title="Basic shows a cell and its 3D model. Advanced adds connectivity, organelles, voting and the other tabs." aria-label="Switch between basic and advanced mode"><span id="modeToggleLabel">Basic</span></button>
 <div id="gameChipSlot"></div>
 </div>
 </div>
 <p class="buildline"><span class="build" title="When this file was built. If it does not match the file you think you are looking at, your browser is showing you a cached copy — reload with ctrl-shift-R.">build 2026-10-23 08:15</span></p>
 <script>document.getElementById("logoHome").href=location.pathname;</script>
+<script>document.addEventListener("DOMContentLoaded",function(){
+  var mb=document.getElementById("modeToggleBtn");
+  if(!mb)return;
+  mb.addEventListener("click",toggleJumpMode);
+  var lab=document.getElementById("modeToggleLabel");
+  if(lab)lab.textContent=BASIC_MODE()?"Basic":"Advanced";
+});</script>
 <script>
 /* ---------------------------------------------------------------------------------------------
    Theme module -- 2026-08-09, light-mode feature. Plain FUNCTION DECLARATIONS throughout
@@ -750,6 +786,64 @@ UJ.centrosomeml.configureMany([{ id: "v1", base: "models/centrosome/minnie65/", 
                           far less invasive than changing every one of them). No-op, safely, if
                           Plotly hasn't been loaded yet (nobody has opened the dashboard or
                           connectivity panel this session) or no charts are on screen. */
+/* ── BASIC / ADVANCED ─────────────────────────────────────────────  2026-12-21
+   Søren: "a basic version should have only the browse a cell ... make it simple, just the cell
+   name and 3D model and some information about the volume and some buttons to open it in VR or
+   download things."
+
+   One attribute on <html> drives everything: the CSS block beside #cellPanelCard hides the parts
+   that only cost screen space, and BASIC_MODE() guards the parts that cost a network fetch. The
+   key and the toggle follow the theme module above exactly, including the <head> FOUC guard.
+   Nothing here changes Advanced. */
+function BASIC_MODE(){
+  try{ return document.documentElement.getAttribute("data-mode")!=="advanced"; }catch(e){ return true; }
+}
+function setJumpMode(m){
+  const adv = m==="advanced";
+  document.documentElement.setAttribute("data-mode", adv?"advanced":"basic");
+  try{ localStorage.setItem("ujump_mode", adv?"advanced":"basic"); }catch(_sm){}
+  const lab=document.getElementById("modeToggleLabel");
+  if(lab)lab.textContent = adv?"Advanced":"Basic";
+  /* Basic hides four of the six tabs; if one of them is the open tab, fall back to Jump rather
+     than leaving the page on a panel with no way back to it. */
+  if(!adv){
+    const cur=document.querySelector('#mainTabs .tabbtn.active');
+    if(cur && ["jump","refs"].indexOf(cur.getAttribute("data-tab"))<0){
+      const jt=document.querySelector('#mainTabs .tabbtn[data-tab="jump"]');
+      if(jt)jt.click();
+    }
+  }
+  try{ if(typeof renderNavControls==="function")renderNavControls(); }catch(_rn){}
+  /* The cell panel is built as one HTML string, so a mode change only takes effect on the next
+     render: re-run the current cell if there is one. */
+  try{ if(window.CUR_POS && typeof showNucleus==="function"){ showNucleus(window.CUR_POS); } }catch(_rr){}
+}
+function toggleJumpMode(){ setJumpMode(BASIC_MODE()?"advanced":"basic"); }
+
+/* Press "Show in 3D" for the cell now on screen, once, in Basic only.
+   BASIC_3D_FOR keeps it to one press per cell: showNucleus() can render the same cell again (a
+   mode flip, a late community report) and a second press would close the viewer the first opened.
+   Up to ~6 s of polling at 250 ms, which stops as soon as it finds the button, the cell changes,
+   or the panel goes away -- a cell whose root id never resolves simply never gets a press. */
+let BASIC_3D_FOR=null,BASIC_3D_TIMER=null;
+function basicAuto3D(key){
+  if(BASIC_3D_TIMER){clearInterval(BASIC_3D_TIMER);BASIC_3D_TIMER=null;}
+  if(!BASIC_MODE()||!key||BASIC_3D_FOR===key)return;
+  let tries=0;
+  BASIC_3D_TIMER=setInterval(function(){
+    if(++tries>24||!BASIC_MODE()||BASIC_3D_FOR===key){clearInterval(BASIC_3D_TIMER);BASIC_3D_TIMER=null;return;}
+    const card=document.getElementById("cellPanelCard");
+    if(!card)return;
+    const btn=[...card.querySelectorAll("button.idbtn")]
+      .find(b=>/^Show in 3D$/.test((b.textContent||"").trim())
+             && !b.disabled
+             && b.offsetParent!==null);
+    if(!btn)return;
+    BASIC_3D_FOR=key;
+    clearInterval(BASIC_3D_TIMER);BASIC_3D_TIMER=null;
+    try{ btn.click(); }catch(_c3){}
+  },250);
+}
 function liveThemeColors(){
   var cs=getComputedStyle(document.documentElement);
   return{ink:(cs.getPropertyValue("--ink")||"#e6edf3").trim(),line:(cs.getPropertyValue("--line")||"#2a313c").trim(),
@@ -5739,6 +5833,13 @@ function renderNavControls(){
   const b=document.getElementById("navBackBtn"),f=document.getElementById("navFwdBtn");
   if(b)b.disabled=NAV_INDEX<=0;
   if(f)f.disabled=NAV_INDEX<0||NAV_INDEX>=NAV_HISTORY.length-1;
+  /* 2026-12-21: in Basic a button you cannot press is noise, so .navempty hides it (the CSS beside
+     #cellPanelCard). Advanced keeps the greyed-out buttons it has always had: there the row is a
+     fixed landmark. Same for the Recently viewed disclosure, which is empty on a first visit. */
+  if(b)b.classList.toggle("navempty",!!b.disabled);
+  if(f)f.classList.toggle("navempty",!!f.disabled);
+  try{ const rv=document.getElementById("recentlyViewedPanel");
+       if(rv)rv.classList.toggle("rvempty",!NAV_HISTORY.length); }catch(_rv){}
 }
 /* Called once after every "go" click that actually resolved to a real cell (window.CUR_HAS_CELL
    true -- set per render branch below), mirroring pushSearchHistory()'s call site but with its
@@ -6334,7 +6435,7 @@ function showNucleus(pos){
      relocation (see its "3. Full-panel relocation" comment) -- the real #nucpanel now physically
      moves under the step-through card while stepping, so there is exactly one identity/voting/
      correction UI, not two to keep in sync. Nothing needs to happen here any more. */
-  h+=renderLocationDiagram(pos,{root:root,nuc:nid});
+  if(!BASIC_MODE())h+=renderLocationDiagram(pos,{root:root,nuc:nid});
   /* "at voxel" deleted 2026-09-18 (Søren) -- coordSpan renders a chip that is visibly a
      coordinate, this whole tool works in voxels, and the boxes it came from are labelled x/y/z. */
   /* THE JUMP IS ON THE LINE THAT NAMES WHAT IT JUMPS TO, 2026-09-18 (Søren: "Jump to this
@@ -6363,7 +6464,7 @@ function showNucleus(pos){
       +'<div class="hint" style="margin-top:8px">Just want to record the segmentation? <span class="idf-back" id="idfLocOnlyGo" style="margin:0">Log its location and the nucleus ID / root ID, skip classification &rarr;</span></div></div>';
   }
   h+='<div class="ids">';
-  h+='<div class="idrow"><span class="k">nucleus ID</span><span class="idval" title="click to copy" data-c="'+nid+'">'+nid+'</span></div>';
+  if(!BASIC_MODE())h+='<div class="idrow"><span class="k">nucleus ID</span><span class="idval" title="click to copy" data-c="'+nid+'">'+nid+'</span></div>';
   /* ── THE NUCLEUS CENTRE, ON THE CARD ─────────────────────────────  2026-11-07
      Gary, reviewing filtered cells: the coordinate had to be fetched from the Jump tab. Since
      2026-09-18 it was only in the lookup receipt under the coordinate box (#nearestLine), which is
@@ -6388,7 +6489,10 @@ function showNucleus(pos){
   {const pd=pvsDist(i);
    if(pd!=null)h+='<div class="idrow"><span class="k">perivascular space</span><span class="idval" style="font-family:monospace" title="Distance from the nucleus centre to the nearest traced perivascular space (Søren Grubb\'s tracing: pial glia limitans/arachnoid and the space around penetrating vessels, vessel lumen removed). Deep in the cortex only some vessels were traced, so this is often the distance to the pia. Click to copy." data-c="'+pd.toFixed(1)+'">'+(pd<1?"&lt; 1 µm":pd.toFixed(pd<10?1:0)+" µm")+'</span></div>';}
   if(nvStr)h+='<div class="idrow"><span class="k">nucleus volume</span><span class="idval" style="font-family:monospace" title="From Søren\'s CAVE nucleus_detection_v0 export — precomputed, not an estimate. Click to copy." data-c="'+NV[i].toFixed(1)+'">'+nvStr+'</span></div>';
-  if(root)h+='<div class="idrow"><span class="k">root ID</span><span class="idval" title="click to copy" data-c="'+root+'">'+root+'</span>'+meshDlButtonHtml(root,window.CUR_CELLTYPE_DISPLAY,[NX[i],NY[i],NZ[i]],true,NV[i],nid)+'</div>'+meshVolRowHtml();
+  /* 2026-12-21: Basic keeps the row, because it carries Show in 3D / download / Compute volume,
+     but not the root ID itself ("the root id and nucleus id should not be there"). */
+  if(root&&BASIC_MODE())h+='<div class="idrow"><span class="k">3D model</span>'+meshDlButtonHtml(root,window.CUR_CELLTYPE_DISPLAY,[NX[i],NY[i],NZ[i]],true,NV[i],nid)+'</div>'+meshVolRowHtml();
+  else if(root)h+='<div class="idrow"><span class="k">root ID</span><span class="idval" title="click to copy" data-c="'+root+'">'+root+'</span>'+meshDlButtonHtml(root,window.CUR_CELLTYPE_DISPLAY,[NX[i],NY[i],NZ[i]],true,NV[i],nid)+'</div>'+meshVolRowHtml();
   /* 2026-08-05 (Sören: "when it has no Root ID and a user has reported one, it should be possible
      to calculate the volume based on all the Root IDs the users have reported") -- an unsegmented
      nucleus still gets the mesh/volume buttons rendered (hidden by default via meshDlButtonHtml's
@@ -6457,14 +6561,26 @@ function showNucleus(pos){
     const locOnlyBtnFar=panel.querySelector("#idfLocOnlyGo");
     if(locOnlyBtnFar)locOnlyBtnFar.addEventListener("click",()=>openLocationOnlyReport(pos));
   }
-  try{loadRecActPanel("recActPanel",root,nid,own?own.type:(ti.cls?longName(ti.name):"Cell"));}catch(_e){}
-  window.CUR_POS=pos;loadCommunityReports(nid,pos);if(window.UJ&&UJ.ais)UJ.ais.panel(nid);if(window.UJ&&UJ.skel)UJ.skel.panel(root);if(window.UJ&&UJ.versions)UJ.versions.panel(nid);loadRootIdPanel(nid);loadIdentityVotesPanel(nid,[ti&&ti.name,(own&&own.fine)]);loadClassificationHistory(nid);
+  if(!BASIC_MODE())try{loadRecActPanel("recActPanel",root,nid,own?own.type:(ti.cls?longName(ti.name):"Cell"));}catch(_e){}
+  window.CUR_POS=pos;
+  /* 2026-12-21: in Basic every one of these is both hidden AND skipped. Hiding alone would leave
+     Basic making the same calls as Advanced for panels nobody can see. Cell history stays. */
+  if(!BASIC_MODE()){
+    loadCommunityReports(nid,pos);
+    if(window.UJ&&UJ.ais)UJ.ais.panel(nid);
+    if(window.UJ&&UJ.skel)UJ.skel.panel(root);
+    if(window.UJ&&UJ.versions)UJ.versions.panel(nid);
+    loadRootIdPanel(nid);
+    loadIdentityVotesPanel(nid,[ti&&ti.name,(own&&own.fine)]);
+  }
+  loadClassificationHistory(nid);
+  try{ basicAuto3D("n"+nid); }catch(_b3){}
   /* cellType/nucleusId (2026-08-09, "every time a user looks at the connectivity, the data
      should be added to the graph") -- same own-verified > MICrONS-prediction > "Unclassified"
      precedence save_computed_volume already uses for its own cellType, so a cell's connectivity
      samples bucket into the SAME type label its computed-volume samples do. See
      saveConnectivitySample() near loadConnectivityPanel() for what these feed into. */
-  if(typeof loadConnectivityPanel==="function")loadConnectivityPanel("connPanel",root,[NX[i],NY[i],NZ[i]],own?own.type:(ti.cls?longName(ti.name):"Unclassified"),nid);
+  if(!BASIC_MODE()&&typeof loadConnectivityPanel==="function")loadConnectivityPanel("connPanel",root,[NX[i],NY[i],NZ[i]],own?own.type:(ti.cls?longName(ti.name):"Unclassified"),nid);
   /* "Astrocyte-synapse proximity" (2026-08-15) -- reuses this cell's synapses (own CAVE query,
      same as Connectivity above) + the Cell contacts mesh-proximity engine to flag synapses with a
      nearby astrocyte process. Same call-site pattern as loadConnectivityPanel/loadCellContactsPanel. */
