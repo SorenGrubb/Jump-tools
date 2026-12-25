@@ -30,7 +30,9 @@
     Learn     NO points, NO games: an organelle atlas (real EM, community-checked examples), a cell-type
               atlas (3D meshes and the soma in EM), the cell key (the guided-identification tree, to
               walk without submitting), and a reading list.
-    Games     The Light Path (lightpath/, 100 tables solo, then together), "Check others' finds", and how the coins work.
+    Games     The Light Path (lightpath/, 100 tables solo, then together), Bubble Rain
+              (bubblerain/, Søren's own phone game, no sign-in and no backend),
+              "Check others' finds", and how the coins work.
     Scenes    (2026-11-14) VR scenes the community made, chosen for the Academy; a guide to making your own, from
               finding the cells to a timeline; and your own scenes, to submit -- backend VRScenes.gs.
     Badges    earned over time, from what you already do in the tools.
@@ -132,6 +134,17 @@
 #lpWrap.full #lpClose{display:block;position:absolute;top:max(6px,env(safe-area-inset-top));right:8px;z-index:2;
   font:600 13px system-ui,sans-serif;padding:6px 10px;border-radius:8px;border:1px solid #2a3440;background:#141b22;color:#cfd8e3}
 body.lp-full{overflow:hidden}
+/* Bubble Rain (bubblerain/, 2026-12-25) -- framed the same way as The Light Path above. It is a
+   portrait phone game and lays its rain out across whatever width it gets, so in the card it is
+   held to a phone-shaped column; "Play full screen" gives it the whole window. The game file is
+   untouched: it only ever sees a different window size. */
+#brFrame{display:block;width:100%;max-width:520px;margin:0 auto;height:calc(100vh - 24px);height:calc(100dvh - 24px);min-height:420px;border:0;border-radius:10px;background:#0b1020}
+#brClose{display:none}
+#brWrap.full{position:fixed;inset:0;z-index:2147483000;background:#0b1020}
+#brWrap.full #brFrame{max-width:none;height:100vh;height:100dvh;min-height:0;border-radius:0}
+#brWrap.full #brClose{display:block;position:absolute;top:max(6px,env(safe-area-inset-top));right:8px;z-index:2;
+  font:600 13px system-ui,sans-serif;padding:6px 10px;border-radius:8px;border:1px solid #2a3440;background:#141b22;color:#cfd8e3}
+body.br-full{overflow:hidden}
 .build{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;opacity:.75;color:var(--mut,var(--muted,inherit))}
 .buildline{margin:18px 16px 14px;text-align:center}
 </style>
@@ -272,6 +285,15 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
       <div id="lpWrap"><button id="lpClose" type="button" aria-label="Leave full screen">✕ Close</button>
       <iframe id="lpFrame" title="The Light Path" data-src="lightpath/index.html"></iframe></div>
     </div>
+    <div class="card lpcard"><h3>🫧 Bubble Rain</h3>
+      <p class="mut" style="margin:0 0 8px">Søren's own phone game, and nothing to do with neuroscience &mdash; it is here because it
+      is fun. Bubbles fall; the glowing circle at the top says which size to pop, and from level 3 which colour too. Mines,
+      wind and a bonus stage between levels. Works with a finger or a mouse. Your best score is kept in this browser only.
+      <a href="bubblerain/" target="_blank" rel="noopener">Open it on its own page &rarr;</a></p>
+      <div class="row" style="margin:0 0 8px"><button class="btn go" id="brFull" type="button">⛶ Play full screen</button></div>
+      <div id="brWrap"><button id="brClose" type="button" aria-label="Leave full screen">✕ Close</button>
+      <iframe id="brFrame" title="Bubble Rain" data-src="bubblerain/index.html"></iframe></div>
+    </div>
     <div class="card"><h3>🔎 Check others' finds</h3>
       <p style="margin-top:0">When somebody corrects the AI or finds an organelle it cannot learn yet, their points wait
       until somebody else agrees. You look at the spot <b>blind</b> &mdash; without being told what they called it &mdash;
@@ -345,7 +367,7 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
     }
     if (p === "learn") learn(LEARN);
     if (p === "badges") badges();
-    if (p === "games") lightpath();
+    if (p === "games"){ lightpath(); bubblerain(); }
     if (p === "scenes") scenes(SCN);
   }
   /* The game loads when its tab is first opened, and again on sign-in so its progress switches from this
@@ -366,6 +388,22 @@ function escHtml(x){ return String(x == null ? "" : x).replace(/[&<>"']/g, funct
   $("#lpFull").onclick = function(){ lightpath(); lpFull(true); };
   $("#lpClose").onclick = function(){ lpFull(false); };
   document.addEventListener("keydown", function(e){ if (e.key === "Escape" && $("#lpWrap").classList.contains("full")) lpFull(false); });
+  /* BUBBLE RAIN (2026-12-25). Simpler than The Light Path: no sign-in, no backend, no progress to
+     move between browser and account -- it keeps one best score in localStorage of its own page.
+     So it loads once, the first time the Games tab is opened, and never reloads. */
+  var BR_LOADED = false;
+  function bubblerain(){
+    var f = $("#brFrame"); if (!f || BR_LOADED) return;
+    BR_LOADED = true; f.src = f.dataset.src;
+  }
+  function brFull(on){
+    $("#brWrap").classList.toggle("full", on); document.body.classList.toggle("br-full", on);
+    /* the game refits to its window on resize; nudge it, since the frame just changed size */
+    setTimeout(function(){ try { $("#brFrame").contentWindow.dispatchEvent(new Event("resize")); } catch (_e){} }, 120);
+  }
+  $("#brFull").onclick = function(){ bubblerain(); brFull(true); };
+  $("#brClose").onclick = function(){ brFull(false); };
+  document.addEventListener("keydown", function(e){ if (e.key === "Escape" && $("#brWrap").classList.contains("full")) brFull(false); });
   var LP = null;      // the newest progress the game reported, for the badges
   /* A table cleared for the first time: the server has paid 1 point (Lightpath.gs, LP_COIN), and the coin
      jumps out of the middle of the table and flies to the points chip -- the same coin as on the pad. */
