@@ -16622,7 +16622,73 @@ function tpmOpt(){
   TPM._opt = o; TPM._optKey = key; return o;
 }
 function tpmN(){ return TPM.obj.imm === "air" ? 1.0 : 1.33; }
-function tpmNA(){ if (TPM.inst === "mini") return 0.36; return Math.min(TPM.obj.na, tpmN() * 0.98) * (TPM.fill ? 1 : 0.8); }   // an underfilled back aperture: ~0.8 of the NA, as usual in vivo
+/* ---------- THE SCAN RELAY, first order (2026-12-26) ----------------------------------------
+   Ported from OpticalAgent 0.9.1, src/opticalagent/microscope/scanning.py
+   MIT licence, Copyright (c) 2026 MR-AMJAD -- https://github.com/MR-AMJAD/OpticalAgent
+   Underlying physics: Spencer & Murty, JOSA 52, 672 (1962); Kogelnik & Li, Appl. Opt. 5, 1550 (1966).
+
+   f_obj = tube reference / magnification;  back aperture D = 2 NA f_obj (Abbe sine condition);
+   relay magnification M = f_tube / f_scan;  pupil fill = beam at the galvos * M / D;
+   tan(theta') = tan(theta) / M;  field of view = 2 f_obj tan(theta');
+   two mirrors a distance s apart: only their midpoint is imaged onto the pupil, so a mirror at
+   s/2 walks the beam M (s/2) tan(theta) across it;
+   transmission = the power of an offset Gaussian inside each circular aperture, worst corner.
+
+   The bench numbers are an ordinary Thorlabs-style 2P train. MINI2P's relay focal lengths are
+   NOT published: these are back-fitted so the model reproduces what IS published -- NA 0.36 used
+   in full, 445 um field (Zong et al., Nat. Methods 2022; Cell 2022) -- rather than predicting
+   them. Its single MEMS mirror scans both axes, so its separation, and its pupil walk, are zero. */
+const TPM_RELAY = {
+  bench: { fScan: 50, fTube: 200, beamIn: 5.0, beamOut: 4.0, sep: 8.0, caScan: 34, caTube: 50, tubeRef: 200,
+           name: "f50 scan \u2192 f200 tube, two galvos 8 mm apart" },
+  mini:  { fScan: 10, fTube: 20,  beamIn: 1.8, beamOut: 1.44, sep: 0,  caScan: 7,  caTube: 11, tubeRef: 200,
+           name: "f10 scan \u2192 f20 tube, one MEMS mirror (back-fitted)" }
+};
+/* Power of a Gaussian (1/e^2 radius w, centre offset h) inside a centred circle of radius a. */
+function tpmGaussInDisc(w, h, a){
+  if (!(w > 0) || !(a > 0)) return 0;
+  if (h <= 0 && a >= 4 * w) return 1;
+  let s = 0, n = 48;                                   // radial Gauss-like sum, enough for a readout
+  for (let i = 0; i < n; i++){
+    const r = (i + 0.5) / n * a, wr = 2 * r / (w * w) * Math.exp(-2 * r * r / (w * w)) * (a / n);
+    let frac = 1;
+    if (h > 0){
+      if (r + h <= a) frac = 1;
+      else if (r >= a + h || h >= a + r) frac = 0;
+      else frac = Math.acos(Math.min(1, Math.max(-1, (h * h + r * r - a * a) / (2 * h * r)))) / Math.PI;
+    }
+    s += wr * frac;
+  }
+  return Math.max(0, Math.min(1, s));
+}
+function tpmRelay(){ return TPM.inst === "mini" ? TPM_RELAY.mini : TPM_RELAY.bench; }
+/* The whole first-order relay for whatever is on the table right now. Cached per signature:
+   it is read every frame by the image path. */
+function tpmOptics(){
+  const R = tpmRelay(), mini = TPM.inst === "mini";
+  const na = mini ? 0.36 : TPM.obj.na, mag = mini ? MPM_OBJ.mag : TPM.obj.mag;
+  const sig = [TPM.inst, na, mag, TPM.fill, TPM.zoom, R.fScan, R.fTube].join("|");
+  if (TPM.optC && TPM.optC.sig === sig) return TPM.optC;
+  const fObj = R.tubeRef / mag, D = 2 * na * fObj, M = R.fTube / R.fScan;
+  const beam = TPM.fill ? R.beamIn : R.beamOut, beamPupil = beam * M, fill = beamPupil / D;
+  /* the scan angle that gives the field this rig actually has, so the two cannot drift apart */
+  const fovMm = (mini ? MPM.fov / (TPM.zoom || 1) : Math.min(5000, 18000 / mag / (TPM.zoom || 1))) / 1000;
+  const thP = Math.atan(fovMm / 2 / fObj), th = Math.atan(Math.tan(thP) * M);
+  const walk = M * (R.sep / 2) * Math.tan(th) * Math.SQRT2;          // worst corner, both mirrors over
+  const hCorner = R.fScan * Math.tan(th) * Math.SQRT2;               // chief ray at the scan and tube lens
+  const o = { sig: sig, fObj: fObj, D: D, M: M, beamPupil: beamPupil, fill: fill,
+    fovUm: fovMm * 1000, thDeg: th * 180 / Math.PI, walk: walk, walkRad: D > 0 ? walk / (D / 2) : 0,
+    walkPct: D > 0 ? 100 * walk / (D / 2) : 0,
+    tScan: tpmGaussInDisc(beam / 2, hCorner, R.caScan / 2),
+    tTube: tpmGaussInDisc(beamPupil / 2, hCorner, R.caTube / 2),
+    mScan: R.caScan / 2 - (hCorner + beam / 2), mTube: R.caTube / 2 - (hCorner + beamPupil / 2) };
+  o.clip = Math.min(o.mScan, o.mTube) < 0;
+  TPM.optC = o;
+  return o;
+}
+function tpmNA(){ const f = Math.min(1, tpmOptics().fill);
+  if (TPM.inst === "mini") return 0.36 * f;
+  return Math.min(TPM.obj.na, tpmN() * 0.98) * f; }   // the fill is computed from the relay now, not assumed: see tpmOptics
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
 function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "oct") return octFov(); if (TPM.inst === "fus") return FUS.fov; if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
@@ -17175,10 +17241,19 @@ function* tpmComputeGen(z){
      them; and the return lines land shifted by the bidirectional phase error until it is corrected */
   /* MISALIGNED SCAN MIRRORS (2026-12-03): not imaged onto the back aperture, the beam walks across it with the scan
      (0.75 aperture radii at the field's edge at zoom 1); the light that misses it is lost, ^n for n-photon excitation */
-  if (TPM.misalign && nph > 1){
-    const bR = TPM.fill ? 1.1 : 0.8, o0 = tpmCircOverlap(bR, 1, 0);
+  /* PUPIL WALK (2026-12-26): a two-mirror scanner ALWAYS walks the beam across the back
+     aperture, because the relay images only the midpoint between the mirrors -- it is not a
+     fault, it is what two mirrors do, and it dims the corners of every field. The amount now
+     comes from the galvo separation, the relay and the scan angle (tpmOptics), so a MEMS
+     scanner like MINI2P's, which scans both axes on one mirror, correctly has none at all.
+     "Misaligned" stays as a gross fault: the mirrors not imaged onto the pupil at all, 1.8x,
+     which at the default rig is the 0.75 aperture radii this replaces. Off by default, like the
+     rig's other optional faults: ticking it is how you ask to see it. */
+  const OPT = tpmOptics(), wRad = OPT.walkRad * (TPM.misalign ? 1.8 : 1);
+  if ((TPM.walk || TPM.misalign) && wRad > 0.02 && nph > 1){
+    const bR = Math.max(0.2, OPT.fill), o0 = tpmCircOverlap(bR, 1, 0);
     for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
-      const u = (x + 0.5) / R * 2 - 1, v = (y + 0.5) / R * 2 - 1, f = Math.pow(tpmCircOverlap(bR, 1, 0.75 * Math.hypot(u, v) / TPM.zoom) / o0, nph), i = y * R + x;
+      const u = (x + 0.5) / R * 2 - 1, v = (y + 0.5) / R * 2 - 1, f = Math.pow(tpmCircOverlap(bR, 1, wRad * Math.hypot(u, v)) / o0, nph), i = y * R + x;
       lg[i] *= f; lr[i] *= f;
     }
   }
@@ -18457,12 +18532,16 @@ function tpmTabObj(P, g, X, Y, W){
   tpmSlider(P, g, X, Y + 170, 500, "NA " + o.na.toFixed(2), o.na, 0.1, 1.1, v => set("na", v), { step: 0.01, key: "na" });
   tpmSlider(P, g, X + 530, Y + 170, 500, "Magnification " + o.mag.toFixed(o.mag < 10 ? 1 : 0) + "×", o.mag, 2, 60, v => set("mag", v), { log: true, key: "magn" });
   tpmSlider(P, g, X, Y + 265, 500, "Working distance " + o.wd.toFixed(1) + " mm", o.wd, 0.3, 10, v => set("wd", v), { log: true, key: "wd" });
-  vrpBtn(P, g, X + 530, Y + 285, 245, 58, (TPM.fill ? "☑ Aperture filled" : "☐ Underfilled ×0.8"), () => { TPM.fill = !TPM.fill; TPM.built = ""; }, { on: TPM.fill, key: "fill", size: 23 });
-  vrpBtn(P, g, X + 785, Y + 285, 245, 58, (TPM.ao ? "☑" : "☐") + " Adaptive optics", () => { TPM.ao = !TPM.ao; TPM.built = ""; }, { on: TPM.ao, key: "ao", size: 23 });
+  vrpBtn(P, g, X + 530, Y + 285, 160, 58, (TPM.fill ? "☑" : "☐") + " Expander", () => { TPM.fill = !TPM.fill; TPM.built = ""; }, { on: TPM.fill, key: "fill", size: 20 });
+  vrpBtn(P, g, X + 698, Y + 285, 160, 58, (TPM.walk ? "☑" : "☐") + " Pupil walk", () => { TPM.walk = !TPM.walk; TPM.built = ""; }, { on: TPM.walk, key: "walk", size: 20 });
+  vrpBtn(P, g, X + 866, Y + 285, 160, 58, (TPM.ao ? "☑" : "☐") + " AO", () => { TPM.ao = !TPM.ao; TPM.built = ""; }, { on: TPM.ao, key: "ao", size: 20 });
   const p2 = tpmPsf(0), th = tpmTheta(), F = tpmFov();
   let y = Y + 390;
   tpmTxt(g, "Field of view " + F.toFixed(0) + " µm (18 mm field ÷ " + o.mag.toFixed(1) + "× ÷ zoom " + TPM.zoom.toFixed(1) + ")", X, y, 27, "#fff", W); y += 38;
   tpmTxt(g, "Focus (" + tpmM().label + ", at the surface): " + p2.xy.toFixed(2) + " µm wide × " + (isFinite(p2.z) ? p2.z.toFixed(1) + " µm tall" : "no sectioning") + " (FWHM)", X, y, 27, "#fff", W); y += 38;
+  { const O = tpmOptics();
+    tpmTxt(g, "Scan relay \u00d7" + O.M.toFixed(1) + " (" + tpmRelay().name + ") \u00b7 back aperture " + O.D.toFixed(1) + " mm \u00b7 beam " + O.beamPupil.toFixed(1) + " mm \u00b7 fill " + O.fill.toFixed(2), X, y, 25, "#bfe9ff", W); y += 36;
+    tpmTxt(g, "Galvo angle \u00b1" + O.thDeg.toFixed(1) + "\u00b0 \u00b7 pupil walk " + O.walkPct.toFixed(0) + "% of the pupil radius at the corner" + (O.walkPct < 1 ? " (one MEMS mirror: none)" : "") + (O.clip ? " \u00b7 \u26a0 a relay lens is clipping the beam" : ""), X, y, 25, "#bfe9ff", W); y += 36; }
   tpmTxt(g, "Light cone half-angle " + (th * 180 / Math.PI).toFixed(0) + "° · deepest focus " + (tpmMaxDepth() / 1000).toFixed(2) + " mm (the tip must stay over the glass)", X, y, 25, "#e9d5ff", W); y += 36;
   const vg = tpmVignette(TPM.depth);
   if (vg < 0.98) { tpmTxt(g, "⚠ At " + TPM.depth.toFixed(0) + " µm the cone is wider than the window's 3 mm opening: " + Math.round((1 - vg) * 100) + " % of the light is lost", X, y, 25, "#ffb070", W); y += 36; }
