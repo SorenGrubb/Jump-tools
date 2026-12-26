@@ -82,7 +82,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <h1 id="ttl">Bubble Rain</h1>
     <div id="res"></div>
     <p id="how">Bubbles fall in different sizes. Each round, the glowing circle at the top shows the size to pop.</p>
-    <p id="how2">Tap one bubble of that size. Tap any other size and you lose a heart. From level 3 the circle has a colour too: match size and colour for a multiplier that climbs to x5. From level 4 wind blows the rain sideways, and later it shifts direction. Now and then a bubble carries a heart: pop it to refill a heart or earn an extra one, up to 10 — but only if it is the size you are being asked for, or it costs you a heart like any other wrong size. From level 2, spiky mines drift down and blow up every bubble around them: don't tap them. Between levels there is a timed bonus stage: Pop-Man in a maze, a bubble snake to steer, a Christmas tree to decorate with dangling glass ornaments, fruit flies parachuting in on bubbles to shoot down, a floating bubble to steer over rooftops, bubble wrap, a foam wipe, colour chains, a bubble blower, or a gum bubble to push as big as you dare. The faster you finish, the bigger the bonus. Past level 50 it stops being patient work: the bubbles start swelling and shrinking as they fall, the mines close in, and from level 60 the size being asked for can change while you are still looking for it.</p>
+    <p id="how2">Tap one bubble of that size. Tap any other size and you lose a heart. From level 3 the circle has a colour too: match size and colour for a multiplier that climbs to x5. From level 4 wind blows the rain sideways, and later it shifts direction. Now and then a bubble carries a heart: pop it to refill a heart or earn an extra one, up to 10 — but only if it is the size you are being asked for, or it costs you a heart like any other wrong size. From level 2, spiky mines drift down and blow up every bubble around them: don't tap them. Between levels there is a timed bonus stage: Pop-Man in a maze, a bubble snake to steer, a Christmas tree to decorate with dangling glass ornaments, fruit flies parachuting in on bubbles to shoot down, a floating bubble to steer over rooftops, bubble wrap, a foam wipe, colour chains, a bubble blower, a gum bubble to push as big as you dare, or a surf break to time. The faster you finish, the bigger the bonus. Past level 50 it stops being patient work: the bubbles start swelling and shrinking as they fall, the mines close in, and from level 60 the size being asked for can change while you are still looking for it.</p>
     <button id="play">Play</button>
     <div id="lb"></div>
   </div>
@@ -121,9 +121,9 @@ var WIND_LEVEL=4,SHIFT_LEVEL=6,wind=0,windTarget=0,windT=8,streaks=[];   // wind
    To REMOVE or REORDER minigames, only edit KINDS.
    ========================================================================== */
 var pause=null;
-var NAMES={pop:'Pop-Man',snake:'Bubble snake',tree:'Christmas tree',para:'Fruit flies',float:'Floating bubble',wrap:'Bubble wrap',foam:'Foam wipe',chain:'Colour chains',blow:'Bubble blower',gum:'Bubble gum'};
-var HOW={pop:'Swipe to steer. Pop every bubble, dodge the flies',snake:'Swipe to steer. Do not hit the walls or yourself',tree:'Drag to carry it. Hook the loop on a branch tip',para:'Tap to shoot the bubbles before they land',float:'Swipe up to keep it floating',wrap:'Pop them all',foam:'Wipe the foam away',chain:'Tap a colour to pop the whole chain',blow:'Hold to blow past the ring, let go before it bursts',gum:'Push his chin to puff it up. Bank it before it pops'};
-var KINDS=['pop','gum','snake','tree','para','float','wrap','foam','chain','blow'],bonusN=0;   // MINIGAME-HOOK 1   // bonus stages take turns between levels
+var NAMES={pop:'Pop-Man',snake:'Bubble snake',tree:'Christmas tree',para:'Fruit flies',float:'Floating bubble',wrap:'Bubble wrap',foam:'Foam wipe',chain:'Colour chains',blow:'Bubble blower',gum:'Bubble gum',surf:'Surf break'};
+var HOW={pop:'Swipe to steer. Pop every bubble, dodge the flies',snake:'Swipe to steer. Do not hit the walls or yourself',tree:'Drag to carry it. Hook the loop on a branch tip',para:'Tap to shoot the bubbles before they land',float:'Swipe up to keep it floating',wrap:'Pop them all',foam:'Wipe the foam away',chain:'Tap a colour to pop the whole chain',blow:'Hold to blow past the ring, let go before it bursts',gum:'Push his chin to puff it up. Bank it before it pops',surf:'Swipe with the bob. Land the wave in the green band'};
+var KINDS=['pop','gum','snake','surf','tree','para','float','wrap','foam','chain','blow'],bonusN=0;   // MINIGAME-HOOK 1   // bonus stages take turns between levels
 
 try{best=+localStorage.getItem('bubbleRainBest')||0}catch(e){}
 
@@ -368,9 +368,9 @@ function buildWrap(cols,rf){
 function startWrap(){
   state='wrap';bubbles=[];
   var kind=KINDS[bonusN++%KINDS.length];   // MINIGAME-HOOK 2
-  wrap=kind==='pop'?buildPop():kind==='snake'?buildSnake():kind==='tree'?buildTree():kind==='para'?buildPara():kind==='float'?buildFloat():kind==='foam'?buildFoam():kind==='chain'?buildChain():kind==='blow'?buildBlow():kind==='gum'?buildGum():buildWrap();
+  wrap=kind==='pop'?buildPop():kind==='snake'?buildSnake():kind==='tree'?buildTree():kind==='para'?buildPara():kind==='float'?buildFloat():kind==='foam'?buildFoam():kind==='chain'?buildChain():kind==='blow'?buildBlow():kind==='gum'?buildGum():kind==='surf'?buildSurf():buildWrap();
   wrap.kind=kind;
-  timeMax=kind==='wrap'?Math.max(8,wrap.cells.length*.3):kind==='foam'?9:kind==='blow'?16:kind==='float'?18:kind==='para'?20:kind==='chain'?15:kind==='tree'?40:kind==='snake'?50:kind==='pop'?27:kind==='gum'?22:12;timeLeft=timeMax;
+  timeMax=kind==='wrap'?Math.max(8,wrap.cells.length*.3):kind==='foam'?9:kind==='blow'?16:kind==='float'?18:kind==='para'?20:kind==='chain'?15:kind==='tree'?40:kind==='snake'?50:kind==='pop'?27:kind==='gum'?22:kind==='surf'?24:12;timeLeft=timeMax;
   drawLineup();
 }
 
@@ -385,6 +385,7 @@ function wrapTouch(x,y,down){   // MINIGAME-HOOK 3
   if(wrap.kind==='chain'){if(down)chainTap(x,y);return}
   if(wrap.kind==='blow'){if(down)blowDown();return}
   if(wrap.kind==='gum'){if(down)gumTap(x,y);return}
+  if(wrap.kind==='surf'){surfTouch(x,y,down);return}
   for(var k=0;k<wrap.cells.length;k++){
     var c=wrap.cells[k];
     if(c.pop>=0)continue;
@@ -408,6 +409,15 @@ function finishWrap(){   // MINIGAME-HOOK 8
       if(lives<maxLives){lives++;floats.push({x:W/2,y:H/2+22,t:0,txt:'+1 heart',col:'#ff9fb0',big:1})}
       buzz([20,40,20]);beep(600,1200,.25);
     }
+    drawHud();return;
+  }
+  if(wrap.kind==='surf'){                 // the surf runs the full clock; the longest run of clean waves earns the bonus
+    if(wrap.best>=2){
+      var sb=wrap.best*18;score+=sb;
+      floats.push({x:W/2,y:H/2-22,t:0,txt:'Run of '+wrap.best+'! +'+sb,col:'#8dffb0',big:1});
+      if(wrap.best>=4&&lives<maxLives){lives++;floats.push({x:W/2,y:H/2+22,t:0,txt:'+1 heart',col:'#ff9fb0',big:1})}
+      buzz([20,40,20]);beep(600,1200,.25);
+    }else floats.push({x:W/2,y:H/2,t:0,txt:wrap.got?'Time!':'No wave landed',col:'#7fe3ff',big:1});
     drawHud();return;
   }
   if(wrap.kind==='gum'){                  // the gum runs the full clock; the biggest bubble banked earns the bonus
@@ -463,19 +473,21 @@ function bonusLabel(){   // MINIGAME-HOOK 4
     if(k==='float')return 'Arrows or swipe up to keep it floating'+t;
     if(k==='blow')return 'Hold space or the pad to blow'+t;
     if(k==='gum')return 'Space pushes his chin · Enter banks it'+t;
+    if(k==='surf')return 'Up and down arrows, with the bob'+t;
   }
-  return (k==='pop'?'Swipe to steer Pop-Man':k==='snake'?'Swipe to steer':k==='tree'?'Hook the loop on a branch':k==='para'?'Tap to shoot the bubbles':k==='float'?'Swipe up to keep it floating':k==='foam'?'Wipe it clean':k==='chain'?'Pop the colour chains':k==='blow'?'Blow bubbles that stick':k==='gum'?'Push his chin, bank it before it pops':'Pop it all')+t;
+  return (k==='pop'?'Swipe to steer Pop-Man':k==='snake'?'Swipe to steer':k==='tree'?'Hook the loop on a branch':k==='para'?'Tap to shoot the bubbles':k==='float'?'Swipe up to keep it floating':k==='foam'?'Wipe it clean':k==='chain'?'Pop the colour chains':k==='blow'?'Blow bubbles that stick':k==='gum'?'Push his chin, bank it before it pops':k==='surf'?'Swipe with the bob, land it in the band':'Pop it all')+t;
 }
 function bonusCount(){   // MINIGAME-HOOK 4
   var k=wrap.kind;
-  return k==='pop'?'Bubbles left '+wrap.left:k==='snake'?'Length '+wrap.segs.length:k==='tree'?(wrap.star?'Now the star on top':'Hung '+wrap.hungN+' / '+wrap.goal):k==='para'?'Flies stopped '+wrap.got+' · grenades '+wrap.gren:k==='float'?'★ '+wrap.got:k==='foam'?wrap.pct+'% clean':k==='chain'?wrap.left+' left · '+wrap.taps+' taps':k==='blow'?'Longest chain '+wrap.best:k==='gum'?'Biggest '+Math.round(100*wrap.best/wrap.rMax)+'% · banked '+wrap.got:wrap.popped+' / '+wrap.cells.length;
+  return k==='pop'?'Bubbles left '+wrap.left:k==='snake'?'Length '+wrap.segs.length:k==='tree'?(wrap.star?'Now the star on top':'Hung '+wrap.hungN+' / '+wrap.goal):k==='para'?'Flies stopped '+wrap.got+' · grenades '+wrap.gren:k==='float'?'★ '+wrap.got:k==='foam'?wrap.pct+'% clean':k==='chain'?wrap.left+' left · '+wrap.taps+' taps':k==='blow'?'Longest chain '+wrap.best:k==='gum'?'Biggest '+Math.round(100*wrap.best/wrap.rMax)+'% · banked '+wrap.got:k==='surf'?'Waves '+wrap.got+' · best run x'+wrap.best:wrap.popped+' / '+wrap.cells.length;
 }
 function bonusDone(){   // MINIGAME-HOOK 5
   var k=wrap.kind;
-  return k==='pop'?(wrap.dead||wrap.left===0):k==='snake'?wrap.dead:k==='tree'?wrap.starDone:k==='para'?wrap.dead:k==='float'?wrap.dead:k==='foam'?wrap.pct>=95:k==='chain'?wrap.left===0:k==='blow'?false:k==='gum'?false:wrap.popped===wrap.cells.length;
+  return k==='pop'?(wrap.dead||wrap.left===0):k==='snake'?wrap.dead:k==='tree'?wrap.starDone:k==='para'?wrap.dead:k==='float'?wrap.dead:k==='foam'?wrap.pct>=95:k==='chain'?wrap.left===0:k==='blow'?false:k==='gum'?false:k==='surf'?false:wrap.popped===wrap.cells.length;
 }
 function bonusUpdate(dt){   // MINIGAME-HOOK 6
   keyDrive(dt);
+  if(wrap.kind==='surf')surfUpdate(dt);
   if(wrap.kind==='gum')gumUpdate(dt);
   if(wrap.kind==='chain')chainUpdate(dt);
   if(wrap.kind==='blow')blowUpdate(dt);
@@ -1327,6 +1339,165 @@ function drawChain(){
   }
 }
 
+/* ---------- Surf break: swipe with the bob to build the swell, land it in the band ---------- */
+var SURF_LO=.30,SURF_HI=.82,SURF_RIDE=.50;   // washes up flat / breaks / over the wall
+function buildSurf(){
+  var top=hudH+14,bot=H;
+  var g={kind:'surf',top:top,bottom:bot,rise:0,done:-1,
+    seaY:top+54,sandY:bot-96,wallY:bot-54,
+    amp:0,ph:0,per:1.15,age:0,relT:1.8,every:2.6,n:0,
+    waves:[],riders:[],foam:[],bobs:[],
+    combo:0,best:0,got:0,py:-1};
+  for(var i=0;i<3;i++)g.bobs.push({x:W*(.26+i*.24),o:Math.random()*6.28});
+  return g;
+}
+function surfRising(g){return Math.cos(g.ph)>0}      // the water is on its way up
+function surfStroke(dir){
+  var g=wrap;if(!g||g.done>=0||g.rise<1)return;
+  var c=Math.cos(g.ph),gain=(dir==='up'?c:-c);       // with the bob adds, against it takes away
+  g.amp=Math.max(0,Math.min(1,g.amp+gain*.20));
+  if(gain>.35){beep(300+420*g.amp,900,.07);buzz(6)}
+  else if(gain<-.35){beep(150,90,.08);buzz(4)}
+}
+function surfTouch(x,y,down){
+  var g=wrap;
+  if(down||g.py<0){g.py=y;return}
+  var dy=y-g.py;
+  if(Math.abs(dy)<11)return;
+  surfStroke(dy<0?'up':'down');g.py=y;
+}
+function surfRelease(){
+  var g=wrap;
+  g.n++;
+  g.waves.push({y:g.seaY,a:g.amp,big:g.n%4===0,
+    rider:g.amp>=SURF_RIDE?W*(.25+Math.random()*.5):0});   // big enough to ride, so somebody is on it
+  g.amp*=.22;                                        // the swell is spent on the wave
+  g.relT=g.every;
+}
+function surfLand(w){
+  var g=wrap;
+  if(w.a<SURF_LO){
+    g.combo=0;
+    floats.push({x:W/2,y:g.sandY-24,t:0,txt:'Too flat',col:'#7fe3ff'});
+    beep(140,80,.12);
+    return;
+  }
+  if(w.a>SURF_HI){                                   // over the wall
+    g.combo=0;
+    for(var i=0;i<14;i++)parts.push({x:W*Math.random(),y:g.wallY,vx:(Math.random()-.5)*160,vy:-120-Math.random()*160,t:0,col:'190,230,255'});
+    for(i=0;i<g.riders.length;i++)g.riders[i].out=1;
+    if(w.rider)g.riders.push({x:w.rider,y:g.wallY-18,t:0,out:1});   // whoever was on it goes over with it
+    floats.push({x:W/2,y:g.wallY-28,t:0,txt:'Over the wall!',col:'#ff9fb0',big:1});
+    beep(90,50,.3);buzz([30,60,30]);shake=.35;
+    return;
+  }
+  g.combo=Math.min(5,g.combo+1);if(g.combo>g.best)g.best=g.combo;
+  g.got++;
+  var pts=Math.round((8+42*w.a)*(w.big?2:1)*g.combo);
+  score+=pts;
+  for(var k=0;k<Math.round(10+26*w.a);k++)
+    g.foam.push({x:W*Math.random(),y:g.sandY+Math.random()*26,r:2+Math.random()*(3+6*w.a),t:0});
+  floats.push({x:W/2,y:g.sandY-26,t:0,txt:'+'+pts+(g.combo>1?' x'+g.combo:'')+(w.big?' SET!':''),col:'#8dffb0',big:g.combo>=3});
+  beep(420+160*g.combo,1200,.18);buzz([10,20]);
+  if(w.rider)g.riders.push({x:w.rider,y:g.sandY-10,t:0,out:0});   // runs out onto the foam
+  drawHud();drawLineup();
+}
+function surfUpdate(dt){
+  var g=wrap;if(g.done>=0)return;
+  g.age+=dt;
+  g.per=Math.max(.72,1.15-g.age*.018);               // the tide drifts: the rhythm keeps moving
+  g.ph+=dt*6.2832/g.per;
+  g.amp=Math.max(0,g.amp-dt*.11);                    // the swell dies if you stop working it
+  g.relT-=dt;if(g.relT<=0)surfRelease();
+  var sp=(g.sandY-g.seaY)/.95;
+  for(var i=g.waves.length-1;i>=0;i--){
+    var w=g.waves[i];w.y+=sp*dt;
+    if(w.y>=g.sandY){surfLand(w);g.waves.splice(i,1)}
+  }
+  for(i=g.riders.length-1;i>=0;i--){
+    var r=g.riders[i];r.t+=dt;r.y+=(r.out?90:26)*dt;r.x+=(r.out?0:18)*dt;
+    if(r.t>(r.out?.8:2.2))g.riders.splice(i,1);
+  }
+  for(i=g.foam.length-1;i>=0;i--){var f=g.foam[i];f.t+=dt;if(f.t>1.1)g.foam.splice(i,1)}
+}
+function drawSurfer(x,y,tilt,sc){
+  ctx.save();ctx.translate(x,y);ctx.rotate(tilt);ctx.scale(sc,sc);
+  ctx.fillStyle='#ffd166';ctx.beginPath();ctx.ellipse(0,2,19,4,0,0,6.2832);ctx.fill();      // the board
+  ctx.strokeStyle='#22304a';ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();ctx.moveTo(-4,0);ctx.lineTo(0,-9);ctx.lineTo(5,0);ctx.stroke();           // legs, crouched
+  ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(1,-19);ctx.stroke();                          // body
+  ctx.beginPath();ctx.moveTo(1,-16);ctx.lineTo(-11,-21);ctx.moveTo(1,-16);ctx.lineTo(12,-20);ctx.stroke();   // arms out
+  ctx.fillStyle='#f3c9a6';ctx.beginPath();ctx.arc(1,-24,5,0,6.2832);ctx.fill();             // head
+  ctx.restore();
+}
+function drawSurf(){
+  var g=wrap,sy=g.seaY,sandY=g.sandY;
+  ctx.fillStyle='rgba(200,225,255,.07)';ctx.strokeStyle='rgba(255,255,255,.18)';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.rect(6,g.top-8,W-12,g.bottom-g.top);ctx.fill();ctx.stroke();
+  var sea=ctx.createLinearGradient(0,sy,0,sandY);
+  sea.addColorStop(0,'rgba(40,110,190,.55)');sea.addColorStop(1,'rgba(20,70,140,.75)');
+  ctx.fillStyle=sea;ctx.fillRect(8,sy,W-16,sandY-sy);
+  /* the sea's own bob: the surface, the buoys and the arrow that says which way to swipe now */
+  var up=surfRising(g),bob=Math.sin(g.ph)*(6+16*g.amp);
+  ctx.strokeStyle='rgba(180,225,255,.75)';ctx.lineWidth=2;ctx.beginPath();
+  for(var x=8;x<=W-8;x+=6){
+    var yy=sy+Math.sin(g.ph+x*.012)*(4+14*g.amp);
+    if(x===8)ctx.moveTo(x,yy);else ctx.lineTo(x,yy);
+  }
+  ctx.stroke();
+  for(var i=0;i<g.bobs.length;i++){
+    var b=g.bobs[i],by=sy+Math.sin(g.ph+b.x*.012)*(4+14*g.amp);
+    ctx.fillStyle='#ffd166';ctx.beginPath();ctx.arc(b.x,by,5,0,6.2832);ctx.fill();
+  }
+  ctx.fillStyle=up?'#8dffb0':'#7fe3ff';ctx.font='800 26px system-ui,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(up?'\u2191':'\u2193',W*.5,sy+bob-34);
+  ctx.font='600 12px system-ui,sans-serif';ctx.fillStyle='rgba(255,255,255,.6)';
+  ctx.fillText(up?'swipe up':'swipe down',W*.5,sy+bob-12);
+  /* waves on their way in */
+  for(i=0;i<g.waves.length;i++){
+    var w=g.waves[i],h=6+30*w.a,a=.25+.5*w.a;
+    ctx.fillStyle='rgba(150,215,255,'+a.toFixed(2)+')';
+    ctx.beginPath();ctx.moveTo(8,w.y);
+    for(x=8;x<=W-8;x+=10)ctx.lineTo(x,w.y-Math.sin(x*.03+w.y*.05)*h*.25);
+    ctx.lineTo(W-8,w.y+h);ctx.lineTo(8,w.y+h);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(255,255,255,'+(.35+.4*w.a).toFixed(2)+')';ctx.lineWidth=2;
+    ctx.beginPath();ctx.moveTo(8,w.y);for(x=8;x<=W-8;x+=10)ctx.lineTo(x,w.y-Math.sin(x*.03+w.y*.05)*h*.25);ctx.stroke();
+    if(w.big){ctx.fillStyle='rgba(255,209,102,.9)';ctx.font='700 12px system-ui,sans-serif';ctx.fillText('SET',W-30,w.y-10)}
+    if(w.rider)drawSurfer(w.rider,w.y-Math.sin(w.rider*.03+w.y*.05)*h*.25,-.30,1.1);
+  }
+  /* the beach, and the wall the water must not get over */
+  ctx.fillStyle='#d9c08a';ctx.fillRect(8,sandY,W-16,g.bottom-sandY-8);
+  ctx.strokeStyle='rgba(255,255,255,.35)';ctx.setLineDash([6,6]);ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(8,g.wallY);ctx.lineTo(W-8,g.wallY);ctx.stroke();ctx.setLineDash([]);
+  for(i=0;i<g.foam.length;i++){
+    var f=g.foam[i],fa=1-f.t/1.1;
+    ctx.fillStyle='rgba(255,255,255,'+(fa*.8).toFixed(2)+')';
+    ctx.beginPath();ctx.arc(f.x,f.y-f.t*8,f.r*(1+f.t*.5),0,6.2832);ctx.fill();
+  }
+  /* the surfers: the run, made visible */
+  for(i=0;i<g.riders.length;i++){
+    var r=g.riders[i];drawSurfer(r.x,r.y,r.out?Math.sin(r.t*22)*.9:-.22,1);
+  }
+  /* the swell meter, with the band you are aiming for */
+  var mx=16,my=g.top+16,mw=16,mh=sandY-g.top-60;
+  /* the zones stay visible: the swell is a marker across them, not a fill over them, or the
+     band would disappear under the bar exactly when the swell is high enough to matter */
+  ctx.fillStyle='rgba(255,255,255,.10)';ctx.fillRect(mx,my,mw,mh);
+  ctx.fillStyle='rgba(141,255,176,.30)';ctx.fillRect(mx,my+mh*(1-SURF_HI),mw,mh*(SURF_HI-SURF_LO));
+  ctx.fillStyle='rgba(255,107,138,.30)';ctx.fillRect(mx,my,mw,mh*(1-SURF_HI));
+  var ay=my+mh*(1-Math.min(1,g.amp)),col=g.amp>SURF_HI?'#ff6b8a':g.amp>=SURF_LO?'#8dffb0':'#7fe3ff';
+  ctx.fillStyle='rgba(255,255,255,.16)';ctx.fillRect(mx,ay,mw,my+mh-ay);
+  ctx.strokeStyle=col;ctx.lineWidth=3;
+  ctx.beginPath();ctx.moveTo(mx-5,ay);ctx.lineTo(mx+mw+5,ay);ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=1;ctx.strokeRect(mx,my,mw,mh);
+  if(g.combo>1){
+    ctx.fillStyle='#8dffb0';ctx.font='800 20px system-ui,sans-serif';ctx.textAlign='right';
+    ctx.fillText('x'+g.combo,W-16,g.top+30);
+  }
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+}
+
 /* ---------- Bubble gum: push his chin to puff, bank it before it pops ---------- */
 function buildGum(){
   var top=hudH+14,bot=H,hd=Math.min(W*.19,64);
@@ -1873,7 +2044,7 @@ function drawWrap(){
   if(wrap.done>=0&&wrap.done<.4)oy=(1-wrap.done/.4)*(H-wrap.top+20);
   ctx.save();ctx.translate(0,oy);
   if(wrap.kind!=='wrap'){   // MINIGAME-HOOK 7
-    if(wrap.kind==='foam')drawFoam();else if(wrap.kind==='chain')drawChain();else if(wrap.kind==='float')drawFloat();else if(wrap.kind==='para')drawPara();else if(wrap.kind==='tree')drawTree();else if(wrap.kind==='snake')drawSnake();else if(wrap.kind==='pop')drawPop();else if(wrap.kind==='gum')drawGum();else drawBlow();
+    if(wrap.kind==='foam')drawFoam();else if(wrap.kind==='chain')drawChain();else if(wrap.kind==='float')drawFloat();else if(wrap.kind==='para')drawPara();else if(wrap.kind==='tree')drawTree();else if(wrap.kind==='snake')drawSnake();else if(wrap.kind==='pop')drawPop();else if(wrap.kind==='gum')drawGum();else if(wrap.kind==='surf')drawSurf();else drawBlow();
     ctx.restore();return;
   }
   ctx.fillStyle='rgba(200,225,255,.10)';ctx.strokeStyle='rgba(255,255,255,.28)';ctx.lineWidth=1.5;
@@ -1950,6 +2121,7 @@ function keyDown(ev){
     return;
   }
   if(k==='float'&&(d||sp)){ev.preventDefault();if(sp)KEYS.up=1;return}
+  if(k==='surf'&&d&&d[0]===0){ev.preventDefault();if(!ev.repeat)surfStroke(d[1]<0?'up':'down');return}
   if(k==='blow'&&(sp||(d&&d[1]===-1))){ev.preventDefault();if(!ev.repeat)blowDown();return}
   if(k==='gum'){
     if(sp){ev.preventDefault();if(!ev.repeat)gumPuff();return}   // one push per press, never a key-repeat hammering
@@ -1968,7 +2140,7 @@ function keysOff(){KEYS={}}
 window.addEventListener('keydown',keyDown);
 window.addEventListener('keyup',keyUp);
 window.addEventListener('blur',keysOff);
-/* MINIGAME-HOOK 9 */ function liftFinger(){if(state==='wrap'&&wrap){if(wrap.kind==='blow')blowUp();if(wrap.kind==='foam')wrap.lx=-1;if(wrap.kind==='float'||wrap.kind==='tree')wrap.px=-1;if(wrap.kind==='snake'||wrap.kind==='pop')wrap.sx=-1}}
+/* MINIGAME-HOOK 9 */ function liftFinger(){if(state==='wrap'&&wrap){if(wrap.kind==='blow')blowUp();if(wrap.kind==='foam')wrap.lx=-1;if(wrap.kind==='float'||wrap.kind==='tree')wrap.px=-1;if(wrap.kind==='surf')wrap.py=-1;if(wrap.kind==='snake'||wrap.kind==='pop')wrap.sx=-1}}
 cv.addEventListener('pointerup',liftFinger);cv.addEventListener('pointercancel',liftFinger);cv.addEventListener('pointerleave',liftFinger);
 $('play').addEventListener('click',function(){beep(500,800,.1);start()});
 $('mute').addEventListener('click',function(){sound=!sound;this.textContent=sound?'🔊':'🔇'});
