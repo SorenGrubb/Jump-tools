@@ -97,7 +97,7 @@ var W=0,H=0,dpr=1,R=[],hudH=140;
 var FR=[.045,.065,.09,.12,.155];           // bubble radius as a share of screen width
 var bubbles=[],parts=[],floats=[];
 var MAXC=10,maxLives=3,heartT=14,mineT=20;
-var state='menu',score=0,lives=3,level=1,rounds=0,lvlRounds=0,streak=0,best=0,topLevel=1;
+var state='menu',score=0,lives=3,level=1,rounds=0,streak=0,best=0;
 var target=-1,timeLeft=0,timeMax=1,spawnT=0,shake=0,clock=0,last=0;
 var sound=true,ac=null,noise=null,wrap=null;
 var HUES=[210,325,140,48],COLOR_LEVEL=3,targetHue=-1,cmult=1;   // from level 3 the target has a colour too
@@ -126,10 +126,8 @@ var HOW={pop:'Swipe to steer. Pop every bubble, dodge the flies',snake:'Swipe to
 var KINDS=['pop','snake','tree','para','float','wrap','foam','chain','blow'],bonusN=0;   // MINIGAME-HOOK 1   // bonus stages take turns between levels
 
 try{best=+localStorage.getItem('bubbleRainBest')||0}catch(e){}
-try{topLevel=Math.max(1,+localStorage.getItem('bubbleRainTop')||1)}catch(e){}
 
 function fallSpeed(){return 62+level*6}
-function roundsFor(){return level<topLevel?3:5}   // a level you have cleared before is shorter on the way back up
 function setWind(){
   if(level<WIND_LEVEL){windTarget=0;return}
   var mag=Math.min(110,35+(level-WIND_LEVEL)*10);
@@ -1484,8 +1482,8 @@ function gameOver(){
 }
 
 function start(){
-  score=0;lives=3;maxLives=3;cmult=1;targetHue=-1;wind=0;windTarget=0;heartT=6+Math.random()*3;mineT=18+Math.random()*8;level=1;rounds=0;lvlRounds=0;streak=0;target=-1;
-  bubbles=[];parts=[];floats=[];spawnT=0;wrap=null;pause=null;   // bonusN carries on: a different bonus stage each time you reach your frontier
+  score=0;lives=3;maxLives=3;cmult=1;targetHue=-1;wind=0;windTarget=0;heartT=6+Math.random()*3;mineT=18+Math.random()*8;level=1;rounds=0;streak=0;target=-1;
+  bubbles=[];parts=[];floats=[];spawnT=0;wrap=null;bonusN=0;pause=null;
   state='play';
   $('over').classList.add('hide');
   drawHud();newRound();
@@ -1521,22 +1519,26 @@ function tap(e){
       if(bb.hue===targetHue){cmult=Math.min(5,cmult+1);gain*=cmult;note=' x'+cmult}   // colour match: multiplier climbs to x5
       else cmult=1;
     }
-    score+=gain;streak++;rounds++;lvlRounds++;
+    score+=gain;streak++;rounds++;
     burst(bb,true);
     floats.push({x:bb.x,y:bb.y,t:0,txt:'+'+gain+note,col:note?'#ffe066':'#8dffb0',big:cmult>=3&&!!note});
     beep(520+bb.si*-60+300,900,.12);buzz(18);
     drawHud();
-    if(lvlRounds>=roundsFor()){
-      var done=level,beaten=done<topLevel;   // cleared in an earlier game -- read BEFORE topLevel moves
-      lvlRounds=0;level++;
-      if(level>topLevel){topLevel=level;try{localStorage.setItem('bubbleRainTop',String(topLevel))}catch(e){}}
-      drawHud();
-      if(beaten){bubbles=[];target=-1;drawLineup();   // as at the end of a bonus round
-        intermission('Level '+done+' cleared','Level '+level,'Already beaten \u2014 no bonus stage',1.2,beginLevel);
-      }
-      else{
+    if(rounds%5===0){
+      level++;drawHud();
+      /* A bonus stage every SECOND level, so there is more game between the minigames. The level
+         itself is unchanged -- 5 rounds, and the climb in speed, sizes, colour, wind and mines
+         goes on exactly as before -- only the minigames are rarer. */
+      if(level%2===1){
         var nk=KINDS[bonusN%KINDS.length];
-        intermission('Level '+done+' cleared','Bonus: '+NAMES[nk],HOW[nk],2.5,startWrap);
+        intermission('Level '+(level-1)+' cleared','Bonus: '+NAMES[nk],HOW[nk],2.5,startWrap);
+      }else{
+        /* No bonus stage this time, so hand over the way the end of a bonus round does -- that is
+           also where "the wind picks up" and "match the colour too" are announced, and they would
+           otherwise go unsaid on a level that has no bonus stage. */
+        bubbles=[];target=-1;drawLineup();
+        intermission('Level '+(level-1)+' cleared','Level '+level,
+          level===WIND_LEVEL?'The wind picks up':level===COLOR_LEVEL?'Now match the colour too':'Get ready',2,beginLevel);
       }
     }
     else newRound();
