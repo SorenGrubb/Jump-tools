@@ -16664,7 +16664,7 @@ function tpmGaussInDisc(w, h, a){
 function tpmRelay(){ return TPM.inst === "mini" ? TPM_RELAY.mini : TPM_RELAY.bench; }
 /* The whole first-order relay for whatever is on the table right now. Cached per signature:
    it is read every frame by the image path. */
-function tpmOptics(){
+function tpmRelayOptics(){
   const R = tpmRelay(), mini = TPM.inst === "mini";
   const na = mini ? 0.36 : TPM.obj.na, mag = mini ? MPM_OBJ.mag : TPM.obj.mag;
   const sig = [TPM.inst, na, mag, TPM.fill, TPM.zoom, R.fScan, R.fTube].join("|");
@@ -16686,9 +16686,9 @@ function tpmOptics(){
   TPM.optC = o;
   return o;
 }
-function tpmNA(){ const f = Math.min(1, tpmOptics().fill);
+function tpmNA(){ const f = Math.min(1, tpmRelayOptics().fill);
   if (TPM.inst === "mini") return 0.36 * f;
-  return Math.min(TPM.obj.na, tpmN() * 0.98) * f; }   // the fill is computed from the relay now, not assumed: see tpmOptics
+  return Math.min(TPM.obj.na, tpmN() * 0.98) * f; }   // the fill is computed from the relay now, not assumed: see tpmRelayOptics
 function tpmTheta(){ return Math.asin(Math.min(0.98, TPM.obj.na / tpmN())); }
 function tpmFov(){ if (TPM.mode === "ls") return lsFov(); if (TPM.inst === "lsci") return lspFov(); if (TPM.inst === "ios") return iosFov(); if (TPM.inst === "oct") return octFov(); if (TPM.inst === "fus") return FUS.fov; if (TPM.inst === "mini") return MPM.fov / TPM.zoom; return Math.min(5000, 18000 / TPM.obj.mag / TPM.zoom); }          // µm: field number 18 mm / magnification / zoom
 /* ABOVE THE GLIA LIMITANS TOO (2026-11-19, Søren: "The scanner won't allow me to scan from the top of the dataset. It
@@ -17244,12 +17244,12 @@ function* tpmComputeGen(z){
   /* PUPIL WALK (2026-12-26): a two-mirror scanner ALWAYS walks the beam across the back
      aperture, because the relay images only the midpoint between the mirrors -- it is not a
      fault, it is what two mirrors do, and it dims the corners of every field. The amount now
-     comes from the galvo separation, the relay and the scan angle (tpmOptics), so a MEMS
+     comes from the galvo separation, the relay and the scan angle (tpmRelayOptics), so a MEMS
      scanner like MINI2P's, which scans both axes on one mirror, correctly has none at all.
      "Misaligned" stays as a gross fault: the mirrors not imaged onto the pupil at all, 1.8x,
      which at the default rig is the 0.75 aperture radii this replaces. Off by default, like the
      rig's other optional faults: ticking it is how you ask to see it. */
-  const OPT = tpmOptics(), wRad = OPT.walkRad * (TPM.misalign ? 1.8 : 1);
+  const OPT = tpmRelayOptics(), wRad = OPT.walkRad * (TPM.misalign ? 1.8 : 1);
   if ((TPM.walk || TPM.misalign) && wRad > 0.02 && nph > 1){
     const bR = Math.max(0.2, OPT.fill), o0 = tpmCircOverlap(bR, 1, 0);
     for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
@@ -18539,7 +18539,7 @@ function tpmTabObj(P, g, X, Y, W){
   let y = Y + 390;
   tpmTxt(g, "Field of view " + F.toFixed(0) + " µm (18 mm field ÷ " + o.mag.toFixed(1) + "× ÷ zoom " + TPM.zoom.toFixed(1) + ")", X, y, 27, "#fff", W); y += 38;
   tpmTxt(g, "Focus (" + tpmM().label + ", at the surface): " + p2.xy.toFixed(2) + " µm wide × " + (isFinite(p2.z) ? p2.z.toFixed(1) + " µm tall" : "no sectioning") + " (FWHM)", X, y, 27, "#fff", W); y += 38;
-  { const O = tpmOptics();
+  { const O = tpmRelayOptics();
     tpmTxt(g, "Scan relay \u00d7" + O.M.toFixed(1) + " (" + tpmRelay().name + ") \u00b7 back aperture " + O.D.toFixed(1) + " mm \u00b7 beam " + O.beamPupil.toFixed(1) + " mm \u00b7 fill " + O.fill.toFixed(2), X, y, 25, "#bfe9ff", W); y += 36;
     tpmTxt(g, "Galvo angle \u00b1" + O.thDeg.toFixed(1) + "\u00b0 \u00b7 pupil walk " + O.walkPct.toFixed(0) + "% of the pupil radius at the corner" + (O.walkPct < 1 ? " (one MEMS mirror: none)" : "") + (O.clip ? " \u00b7 \u26a0 a relay lens is clipping the beam" : ""), X, y, 25, "#bfe9ff", W); y += 36; }
   tpmTxt(g, "Light cone half-angle " + (th * 180 / Math.PI).toFixed(0) + "° · deepest focus " + (tpmMaxDepth() / 1000).toFixed(2) + " mm (the tip must stay over the glass)", X, y, 25, "#e9d5ff", W); y += 36;
