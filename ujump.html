@@ -6352,6 +6352,14 @@ function ujgPrepare(raw){
 /* ── FILLING THE GRID WITHOUT A HOVER ───────────────────────────── */
 var UJG_FILL = { cv:null, queue:null, busy:false, stop:false };
 
+/* The gallery lives in one tab of one mode; work for it has no business running while the user
+   is somewhere else in the tool. offsetParent is null for a hidden element, which covers both
+   Advanced mode and any other tab being fronted. */
+function ujgGalleryShowing(){
+  var w = document.getElementById("ujgWrap");
+  return !!(w && w.offsetParent !== null);
+}
+
 function ujgFillStart(){
   var conn = navigator.connection || {};
   if (conn.saveData) return;                    /* metered: leave the drawings alone */
@@ -6372,6 +6380,8 @@ function ujgFillStep(){
   var F = UJG_FILL;
   if (F.busy || F.stop || !F.queue || !F.queue.length) return;
   if (document.hidden){ setTimeout(ujgFillStep, 2000); return; }   /* wait for the tab to return */
+  /* Not looking at the gallery: wait, do not give up. Coming back resumes where it left off. */
+  if (!ujgGalleryShowing()){ setTimeout(ujgFillStep, 3000); return; }
   var k = F.queue.shift(); if (!k) return;
   if (UJG_SNAP[k]){ setTimeout(ujgFillStep, 0); return; }
   if (!ujgRoot(k)){ setTimeout(ujgFillStep, 0); return; }
