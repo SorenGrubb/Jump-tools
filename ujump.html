@@ -6237,6 +6237,22 @@ function round(n){return Math.abs(n-Math.round(n))<1e-6?Math.round(n):+n.toFixed
 
 function nearest(vx,vy,vz){let b=-1,bd=Infinity;for(let i=0;i<N;i++){const dx=(vx-NX[i])*UJ_RX,dy=(vy-NY[i])*UJ_RY,dz=(vz-NZ[i])*UJ_RZ,d=dx*dx+dy*dy+dz*dz;if(d<bd){bd=d;b=i;}}return{i:b,dist:Math.sqrt(bd)};}
 function kNearest(cx,cy,cz,k,excl){const best=[];for(let i=0;i<N;i++){if(i===excl)continue;const dx=(cx-NX[i])*UJ_RX,dy=(cy-NY[i])*UJ_RY,dz=(cz-NZ[i])*UJ_RZ,d=dx*dx+dy*dy+dz*dz;if(best.length<k){best.push({i,d});best.sort((a,b)=>a.d-b.d);}else if(d<best[k-1].d){best[k-1]={i,d};best.sort((a,b)=>a.d-b.d);}}return best.map(o=>({i:o.i,dist:Math.sqrt(o.d)}));}
+/* WHICH EM VOLUME COVERS A POINT ────────────────────────────────────  2027-01-01
+   NOT the same question as inRegion() below, which asks whether MICrONS predicted anything here.
+   A cell can be in Img65's imagery with no prediction over it (the leptomeninges are full of
+   them), and sourcing its EM from inRegion sent exactly those cells to minnie35, ~400 um outside
+   minnie35's z range -- an empty viewer. Sourced by coverage, the way the top-view widget has
+   always drawn it. */
+function emCover(pos){
+  var B65=window.MINNIE65_EM_BB,B35=window.MINNIE35_EM_BB;
+  var nx=pos[0]*UJ_RX,ny=pos[1]*UJ_RY,nz=pos[2]*UJ_RZ;
+  var inb=function(b){return !!b&&nx>=b.xmin&&nx<=b.xmax&&ny>=b.ymin&&ny<=b.ymax&&nz>=b.zmin&&nz<=b.zmax;};
+  var i65=inb(B65),i35=inb(B35);
+  /* The two overlap in a ~1.8 um seam in z. Img65 wins there -- it is the dataset this tool is
+     about, and nearBorder already lays the other volume's layers alongside. Outside both, Img65
+     stays the default it has always been. */
+  return {in65:i65,in35:i35,src:(i65||!i35)?SRC.em:SRC.em35};
+}
 function inRegion(vx,vy,vz){const m=20000,nx=vx*UJ_RX,ny=vy*UJ_RY,nz=vz*UJ_RZ;return nx>=BB.xmin-m&&nx<=BB.xmax+m&&ny>=BB.ymin-m&&ny<=BB.ymax+m&&nz>=BB.zmin-m&&nz<=BB.zmax+m;}
 function distToBB(pos){var nx=pos[0]*UJ_RX,ny=pos[1]*UJ_RY,nz=pos[2]*UJ_RZ;return Math.min(nx-BB.xmin,BB.xmax-nx,ny-BB.ymin,BB.ymax-ny,nz-BB.zmin,BB.zmax-nz);}
 
@@ -6631,7 +6647,7 @@ function renderStandalone(st,panel,outOfRegion){
   if(st.gl)oh+='<div class="meta" style="margin-top:-6px">'+st.gl+'</div>';
   oh+='<div class="meta">'+linkifyAuthors(st.authors)+'</div>';
   const locNote=outOfRegion
-    ?'outside the minnie65 predicted volume (e.g. minnie35/Img35 imagery), so no MICrONS segmentation or root ID is available here.'
+    ?(emCover(st.pos).in65?'inside the Img65 imagery, but outside the minnie65 predicted volume, so no MICrONS segmentation or root ID is available here.':'in minnie35/Img35 imagery, outside Img65 \u2014 so no MICrONS segmentation or root ID is available here.')
     :'inside the minnie65 predicted volume, but MICrONS\u2019s automatic nucleus detector produced no matching detection here, so no MICrONS segmentation or root ID is available for this point.';
   oh+='<div class="meta">'+(st.dist<50?"at":st.dist.toFixed(0)+" nm from")+' voxel ('+coordSpan(st.pos[0],st.pos[1],st.pos[2])+') &mdash; '+locNote+'</div>';
   oh+=renderLocationDiagram(st.pos);
@@ -7080,7 +7096,7 @@ function buildState(pos){
   const exNuc65=_ex.filter(function(r){return r&&(r.segType==="nucleus"||r.segType==="nucleus65");}).map(function(r){return r.id;});
   const exNuc35=_ex.filter(function(r){return r&&r.segType==="nucleus35";}).map(function(r){return r.id;});
   const wantSeg=segChk||!!CUR_ROOT||ex65.length>0, wantNuc=(posInRegion&&(nucChk||!!CUR_NUCID))||exNuc65.length>0;
-  const emSrc=posInRegion?SRC.em:SRC.em35;
+  const emSrc=emCover(pos).src;   /* coverage, not predictions -- see emCover (2027-01-01) */
   const segSrc=posInRegion?SRC.seg:SRC.seg35;
   if(document.getElementById("em").checked){layers.push({type:"image",source:emSrc,tab:"rendering",name:"EM",shaderControls:EM_SHADER_CONTROLS});if(nearBorder)layers.push({type:"image",source:SRC.em35,tab:"rendering",name:"EM (Img35)",shaderControls:EM_SHADER_CONTROLS});}
   if(wantSeg){const s={type:"segmentation",source:segSrc,tab:"source",name:"segmentation",notSelectedAlpha:0.05};
@@ -10200,7 +10216,7 @@ function renderMergedSubCell(sub,panel){
    nucleus detection to find there). */
 function buildExampleState(pos,modality,rootOverride,isNeuron){
   const posInRegion=inRegion(pos[0],pos[1],pos[2]);
-  const emSrc=posInRegion?SRC.em:SRC.em35;
+  const emSrc=emCover(pos).src;   /* coverage, not predictions -- see emCover (2027-01-01) */
   const segSrc=posInRegion?SRC.seg:SRC.seg35;
   const is3D=modality==="3D";
   const layers=[{type:"image",source:emSrc,tab:"rendering",name:"EM",shaderControls:EM_SHADER_CONTROLS}];
