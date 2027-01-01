@@ -16478,21 +16478,6 @@ function mpmRigBuild(){
       for (let k = 0; k < a.length; k += 3){ const m0 = on(a[k]); if (m0 >= 0 && on(a[k + 1]) === m0 && on(a[k + 2]) === m0) continue; keep.push(a[k], a[k + 1], a[k + 2]); }
       g.setIndex(keep); };
     const e1 = beamEnvelope(P(ex), lx, [20, 20], [0.36, 0.36], 0xd0303a, { op: 0.42, wmin: 3, ref: [0, 0, 1] }); dropFlat(e1.mesh); e1.mesh.userData.cut = true; grp.add(e1.mesh); A.beams.push(e1.mesh);
-    /* THE CHIEF RAY (2027-01-01): the envelope above is one baked mesh along a fixed polyline, so it
-       cannot swing with the mirror -- which is why the MINI2P beam stood still under a moving MEMS.
-       Two thin segments are drawn over it and moved every frame by mpmRigAnim, exactly as the bench
-       rig does with A.ray: the mirror is the pivot, the walk is widest at the dichroic, and the scan
-       lens pair brings the ray back onto the axis at the objective's back aperture. */
-    A.xray = [];
-    for (let i = 0; i < 2; i++){
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10),
-        new THREE.MeshBasicMaterial({ color: 0xff7a88, transparent: true, opacity: 0.95, depthWrite: false }));
-      m.renderOrder = 7; m.userData.cut = true; m.visible = false; grp.add(m); A.xray.push(m);
-    }
-    /* sc: the mirror's drawn tilt is exaggerated so it can be seen move; taken literally the ray
-       would walk 3.7 mm at the dichroic and leave the scan head, so the RAY is drawn at this
-       fraction of it -- about 1 mm of walk at full swing, which is where the real beam stays. */
-    A.xrayGeo = { xS: xS, yD: yD, yBA: 6.6, r: 0.13, sc: 0.28 };   // mm: the mirror, the fold, the back aperture
     /* fluorescence: from the focus, collected at NA ~0.6, made parallel by the objective, focused by the collection lens
        onto the SiPMs (the 550 nm dichroic sends green sideways, red straight on). Schematic spacing: f 8.5 mm here. */
     /* FLUORESCENCE AT THE 550 nm DICHROIC (2026-12-11, Søren: "there is an oval red and green shape at the mirror that is
@@ -16540,21 +16525,6 @@ function mpmRigAnim(dt, A){
   if (A.mir) A.mir.rotation.x = a1;           // fast axis: the mirror on its hinges, resonant
   if (A.gim) A.gim.rotation.z = a2;           // slow axis: the gimbal
   if (A.liq) A.liq.scale.y = 0.4 + 0.25 * (TPM.depth - MPM.base) / MPM.etl;
-  /* the chief ray: pivots on the mirror, walks across the relay, back on the axis at the pupil */
-  if (A.xray && A.xrayGeo){
-    const mm = 1000, G = A.xrayGeo, on = tpmShutter();
-    const P1 = new THREE.Vector3(G.xS * mm, G.yD * mm, 0);
-    const b1 = a1 * G.sc, b2 = a2 * G.sc;
-    const P2 = new THREE.Vector3(0, (G.yD + G.xS * Math.tan(2 * b1)) * mm, G.xS * mm * Math.tan(2 * b2));
-    const P3 = new THREE.Vector3(0, G.yBA * mm, 0);
-    const set = (m, a, b) => { const d = b.clone().sub(a), n = d.length();
-      m.visible = on && n > 1;
-      if (!m.visible) return;
-      m.position.copy(a).add(b).multiplyScalar(0.5);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(n));
-      m.scale.set(G.r * mm, n, G.r * mm); };
-    set(A.xray[0], P1, P2); set(A.xray[1], P2, P3);
-  }
   for (const q of A.glow) q.m.material.emissive.setHex(run ? q.col : 0x000000), q.m.material.emissiveIntensity = run ? 0.4 + 0.4 * Math.random() : 0;
 }
 function mpmTabRig(P, g, X, Y, W){
