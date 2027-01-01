@@ -260,7 +260,13 @@ html[data-mode="basic"] #randomCellPanel>.row{display:none}
 .ujg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(134px,1fr));gap:10px}
 .ujg-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0;overflow:hidden;text-align:left;cursor:pointer;display:flex;flex-direction:column;position:relative}
 .ujg-card:hover{border-color:var(--accent)}
-.ujg-pic{display:block;width:100%;aspect-ratio:4/3;background:var(--inset);border-bottom:1px solid var(--line)}
+.ujg-pic{display:block;position:relative;width:100%;aspect-ratio:4/3;background:var(--inset);border-bottom:1px solid var(--line)}
+.ujg-card{position:relative}
+#ujgCv{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .18s ease;pointer-events:none;z-index:2}
+#ujgCv.on{opacity:1}
+.ujg-busy{position:absolute;right:6px;top:6px;width:13px;height:13px;border:2px solid var(--fg);border-right-color:transparent;border-radius:50%;animation:uj-spin .8s linear infinite;opacity:.55;z-index:3}
+.ujg-card[data-spin]:hover .ujg-nm::after{content:' \21BB';opacity:.6}
+@media (prefers-reduced-motion:reduce){#ujgCv{transition:none}}
 img.ujg-pic{object-fit:cover}
 .ujg-nm{padding:7px 9px 9px;font-size:12.5px;line-height:1.32;color:var(--ink)}
 .ujg-n{display:block;color:var(--mut);font-size:11px;margin-top:2px}
@@ -5582,7 +5588,7 @@ if(!randomTypeSelect)return;
   const RP={};
   const dispFor=(raw,lab)=>{const d=String(lab||raw);return d.charAt(0).toUpperCase()+d.slice(1);};
   if(!window.__CODE_CLASS){window.__CODE_CLASS={};for(var _cci=0;_cci<CT_NAMES.length;_cci++)window.__CODE_CLASS[CT_NAMES[_cci]]=CT_CLASS[_cci];}
-const catFor=(raw,cls)=>{const l=String(raw).toLowerCase();if(cls==="excitatory_neuron"||l.indexOf("excitatory")>=0)return "Excitatory neurons";if(cls==="inhibitory_neuron"||l.indexOf("inhibitory")>=0)return "Inhibitory neurons";var _mc=String(raw).match(/\(([^)]+)\)\s*$/);if(_mc){var _cc=window.__CODE_CLASS[_mc[1]];if(_cc==="excitatory_neuron")return "Excitatory neurons";if(_cc==="inhibitory_neuron")return "Inhibitory neurons";}if(l.indexOf("pericyte")>=0||l.indexOf("smooth muscle")>=0)return "Vascular cells";return CATEGORY_OF[raw]||"Other";};
+const catFor=(raw,cls)=>{const l=String(raw).toLowerCase();if(cls==="excitatory_neuron"||l.indexOf("excitatory")>=0)return "Excitatory neurons";if(cls==="inhibitory_neuron"||l.indexOf("inhibitory")>=0)return "Inhibitory neurons";var _mc=String(raw).match(/\(([^)]+)\)\s*$/);if(_mc){var _cc=window.__CODE_CLASS[_mc[1]];if(_cc==="excitatory_neuron")return "Excitatory neurons";if(_cc==="inhibitory_neuron")return "Inhibitory neurons";}if(l.indexOf("pericyte")>=0||l.indexOf("smooth muscle")>=0)return "Vascular cells";if(CATEGORY_OF[raw])return CATEGORY_OF[raw];/* 2027-01-01: a community report can word or case a type differently from the table's key ("Perivascular macrophage" for the "Macrophage" bucket), and such a label used to fall into "Other". */var _ci=Object.keys(CATEGORY_OF).find(function(k){return k.toLowerCase()===l;});if(_ci)return CATEGORY_OF[_ci];if(l.indexOf("macrophage")>=0)return "Immune & perivascular cells";return "Other";};
   /* "excitatory_neuron"/"inhibitory_neuron" are the GENERIC fallback leaves for a cell someone
      could only resolve to "definitely excitatory/inhibitory, can't tell the specific subtype from
      this view" (see the identification form's own "Can't resolve the subtype from this view --
@@ -6079,6 +6085,141 @@ function ujgDraw(){
   if (sig === UJG_SIG) return;
   UJG_SIG = sig; ujgRender();
 }
+/* ── HOVER A CARD, TURN THE CELL ──────────────────────────────────  2027-01-01
+   One canvas for the whole gallery (33 WebGL contexts is not a thing a browser will give you),
+   moved into the hovered card. draw() returns paint() and mutates view in place, so a cell is
+   drawn once and then painted each frame. Geometry is cached per type, capped, because a mesh
+   is the expensive part -- shaders are not. */
+var UJG_SPIN = { cv:null, paint:null, k:null, raf:0, card:null, view:null, timer:0, busy:null };
+var UJG_GEO = new Map();                      // type key -> geometry, newest last
+var UJG_GEO_MAX = 6;                          // meshes are big; hold a handful, not all of them
+var UJG_NOGEO = new Set();                    // types whose fetch failed: do not try them again
+
+/* The FIRST index-backed pick, never a random one, so a card keeps showing the same cell. */
+var UJG_EXAMPLE = {                    // card label (lower case) -> nucleus id to show
+  "l2/3 pyramidal neuron (23p)": 226190          // Søren's pick, 2027-01-01
+};
+var UJG_OVIDX = {};                    // nucleus id -> index, looked up once each
+
+function ujgRoot(k){
+  var pool = (window.RAND_POOLS||{})[k]; if (!pool || !pool.picks) return null;
+  /* A named example wins over the first pick. The scan costs one pass of NID, once per id. */
+  var ov = UJG_EXAMPLE[String(pool.label||"").toLowerCase()];
+  if (ov !== undefined && typeof NID !== "undefined"){
+    if (UJG_OVIDX[ov] === undefined){
+      UJG_OVIDX[ov] = -1;
+      for (var q = 0; q < NID.length; q++){ if (Number(NID[q]) === ov){ UJG_OVIDX[ov] = q; break; } }
+    }
+    if (UJG_OVIDX[ov] >= 0){ try { var rr = rootId(UJG_OVIDX[ov]); if (rr) return rr; } catch(e){} }
+  }
+  for (var j=0; j<pool.picks.length; j++){
+    var pk = pool.picks[j], idx = null;
+    if (pk.src === "c" && pk.cells && pk.cells.length) idx = pk.cells[0];
+    else if (pk.src === "m"){ var L = (typeof IDX_BY_TYPE!=="undefined" && IDX_BY_TYPE[pk.key])||[]; if (L.length) idx = L[0]; }
+    if (idx === null || idx === undefined) continue;     /* "ms" and own-data: positions, no root */
+    try { var r = rootId(idx); if (r) return r; } catch(e){}
+  }
+  return null;
+}
+
+function ujgSpinStop(){
+  var S = UJG_SPIN;
+  if (S.timer){ clearTimeout(S.timer); S.timer = 0; }
+  if (S.raf){ cancelAnimationFrame(S.raf); S.raf = 0; }
+  if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
+  S.busy = null;
+  if (S.cv){ S.cv.classList.remove("on"); }
+}
+
+function ujgSpinPaint(){
+  var S = UJG_SPIN; if (!S.paint) return;
+  var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion:reduce)").matches;
+  var last = performance.now();
+  S.cv.classList.add("on");
+  if (reduced){ S.paint(); return; }           /* one frame, held still */
+  (function step(){
+    var now = performance.now();
+    S.view.yaw += (now - last) * 0.00045;      /* radians a second, as the panel's own spin does */
+    last = now;
+    try { S.paint(); } catch(e){ ujgSpinStop(); return; }
+    S.raf = requestAnimationFrame(step);
+  })();
+}
+
+function ujgSpinOn(card, k){
+  var S = UJG_SPIN;
+  if (!S.cv){
+    S.cv = document.createElement("canvas");
+    S.cv.id = "ujgCv"; S.cv.width = 320; S.cv.height = 240;
+    S.cv.setAttribute("aria-hidden","true");
+  }
+  var pic = card.querySelector(".ujg-pic"); if (!pic) return;
+  /* The canvas sits over the picture, so the still image is what shows through on the way in
+     and on the way out -- and what stays if the mesh never arrives. */
+  if (S.cv.parentNode !== card) card.insertBefore(S.cv, card.firstChild.nextSibling || null);
+  S.cv.style.top = pic.offsetTop + "px"; S.cv.style.height = pic.offsetHeight + "px";
+  S.card = card;
+
+  var go = function(geo){
+    if (S.card !== card) return;               /* the pointer moved on while we were fetching */
+    S.view = { yaw:0.6, pitch:0.25 };
+    try { S.paint = UJ.mesh3d.draw(S.cv, geo, { view:S.view }); }
+    catch(e){ S.paint = null; ujgSpinStop(); return; }
+    S.k = k; ujgSpinPaint();
+  };
+
+  if (UJG_GEO.has(k)){ go(UJG_GEO.get(k)); return; }
+  if (UJG_NOGEO.has(k)) return;
+  var root = ujgRoot(k); if (!root){ UJG_NOGEO.add(k); return; }
+  if (!(window.UJ && UJ.mesh && UJ.mesh.fetchCombinedMesh)) return;
+
+  S.busy = document.createElement("div"); S.busy.className = "ujg-busy"; card.appendChild(S.busy);
+  /* forceCoarsestLod: a 4:3 thumbnail cannot show the detail, and the coarse mesh is a fraction
+     of the bytes -- the difference between a hover that answers and one that never arrives. */
+  UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(geo){
+    if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
+    S.busy = null;
+    if (!geo) { UJG_NOGEO.add(k); return; }
+    UJG_GEO.set(k, geo);
+    while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
+    go(geo);
+  }).catch(function(){
+    if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
+    S.busy = null; UJG_NOGEO.add(k);            /* the card keeps its still image */
+  });
+}
+
+/* Delegated, so cards re-rendered by a category click need no rebinding. */
+function ujgSpinInit(){
+  if (!(window.matchMedia && matchMedia("(hover:hover) and (pointer:fine)").matches)) return;
+  var list = document.getElementById("ujgList"); if (!list) return;
+  list.addEventListener("mouseover", function(e){
+    var card = e.target.closest ? e.target.closest(".ujg-card") : null;
+    if (!card || card === UJG_SPIN.card) return;
+    ujgSpinStop(); UJG_SPIN.card = card;
+    var k = card.getAttribute("data-k") || card.getAttribute("data-i");
+    if (k === null) return;
+    UJG_SPIN.timer = setTimeout(function(){ ujgSpinOn(card, ujgKeyOf(card)); }, 220);
+  });
+  /* mouseout, not mouseleave: moving between a card's own children must not stop the spin,
+     and leaving a card for blank space inside the grid must. */
+  list.addEventListener("mouseout", function(e){
+    var card = UJG_SPIN.card; if (!card) return;
+    var to = e.relatedTarget;
+    if (to && card.contains(to)) return;
+    ujgSpinStop(); UJG_SPIN.card = null;
+  });
+}
+
+/* The cards carry an index into ujgCards(); turn it back into the pool key. */
+function ujgKeyOf(card){
+  var i = card.getAttribute("data-i");
+  if (i === null) return card.getAttribute("data-k");
+  var cards = ujgCards(); var c = cards[Number(i)];
+  return c ? c.k : null;
+}
+try { ujgSpinInit(); } catch(e){}
+
 (function ujgInit(){
   const list = document.getElementById("ujgList"), cats = document.getElementById("ujgCats"), sel = document.getElementById("randomTypeSelect");
   if (!list || !cats) return;
