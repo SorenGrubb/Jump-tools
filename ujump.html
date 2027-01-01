@@ -245,6 +245,27 @@ html[data-mode="basic"] #ujc-launch,
 html[data-mode="basic"] #ujc-toast{display:none !important}
 /* Show then fills the row by itself, instead of sitting at half width with a gap beside it. */
 html[data-mode="basic"] #randomOfType{flex:1 1 100%}
+/* THE CELL-TYPE GALLERY (2027-01-01) -- Basic mode picks a type by looking at it. The dropdown,
+   its label and its buttons stay in the markup and stay in Advanced; here they are simply hidden,
+   because the cards drive them. */
+#ujgWrap{display:none}
+html[data-mode="basic"] #ujgWrap{display:block;margin-top:4px}
+html[data-mode="basic"] #randomCellPanel>label,
+html[data-mode="basic"] #randomTypeSelect,
+html[data-mode="basic"] #randomCellPanel>.row{display:none}
+#ujgCats{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+#ujgCats button{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:5px 12px;font:inherit;font-size:12.5px;color:var(--mut);cursor:pointer}
+#ujgCats button[aria-pressed="true"]{color:var(--ink);border-color:var(--accent)}
+.ujg-head{margin:14px 0 7px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.ujg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(134px,1fr));gap:10px}
+.ujg-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0;overflow:hidden;text-align:left;cursor:pointer;display:flex;flex-direction:column;position:relative}
+.ujg-card:hover{border-color:var(--accent)}
+.ujg-pic{display:block;width:100%;aspect-ratio:4/3;background:var(--inset);border-bottom:1px solid var(--line)}
+img.ujg-pic{object-fit:cover}
+.ujg-nm{padding:7px 9px 9px;font-size:12.5px;line-height:1.32;color:var(--ink)}
+.ujg-n{display:block;color:var(--mut);font-size:11px;margin-top:2px}
+.ujg-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px}
+.ujg-tag{position:absolute;right:5px;top:5px;font-size:9px;letter-spacing:.03em;color:var(--mut);background:var(--scrim,rgba(0,0,0,.45));border-radius:4px;padding:1px 5px}
 /* 2026-12-21, third pass: the chips along the top of the cell card -- the vessel it sits beside,
    the V1-column badge, the visual area, "Recorded activity: checking...". They are all
    <div class="meta"> built in six places in showNucleus and its sibling render paths, so one rule
@@ -1713,6 +1734,8 @@ window.__ujumpActivateTab=UJ.stepthrough.activateTab;
 <div id="randomCellPanel">
 <label>Browse a cell <span class="browse-sub-adv" style="font-weight:400;text-transform:none;letter-spacing:normal;color:var(--mut);font-size:12px">&mdash; pick a type to see or review one, or identify a cell nobody has named</span><span class="browse-sub-basic" style="font-weight:400;text-transform:none;letter-spacing:normal;color:var(--mut);font-size:12px">&mdash; pick a type and press Show</span></label>
 <select id="randomTypeSelect" style="width:100%;margin-top:2px"></select>
+<!-- Basic mode draws the gallery in here; Advanced leaves it hidden and uses the picker above. -->
+<div id="ujgWrap"><div id="ujgCats"></div><div id="ujgList"></div></div>
 <!-- 2026-10-18, Søren: "I think we could have the community identified button next to the random
      example. Instead of random example, it should be "Show" and instead of community identified it
      should be "review" and load a cell identified as the cell type chosen in the dropdown menu, and
@@ -5620,6 +5643,7 @@ const catFor=(raw,cls)=>{const l=String(raw).toLowerCase();if(cls==="excitatory_
     "Blood cells":"var(--cat-blood)", "Immune & perivascular cells":"var(--cat-immune)",
     "Leptomeninges":"var(--cat-lepto)", "Other":"var(--cat-other)"
   };
+  window.__CAT_COLOUR=CAT_COLOUR;   /* the gallery paints its dots from the same table (2027-01-01) */
   /* One entry per CAT_SEQ name, pointing at the tokens defined beside .dot in the stylesheet. Kept
      next to the sequence it mirrors so a category added to one and not the other is visible rather
      than silently grey. */
@@ -5836,6 +5860,236 @@ if(randomOfTypeBtn)randomOfTypeBtn.addEventListener("click",()=>{
   if(chosen.src==="m"){const i=pickRandom(IDX_BY_TYPE[chosen.key]);if(i<0){alert("No examples of that type found.");return;}jumpToNucleusIndex(i);}
   else{const pos=pickRandom(OWN_POS_BY_TYPE[chosen.key]);if(pos===-1){alert("No examples of that type found.");return;}jumpToVoxel(pos[0],pos[1],pos[2]);}
 });
+/* ── THE CELL-TYPE GALLERY ───────────────────────────────────────────  2027-01-01
+   Basic mode's way of choosing a type: one card per type, carrying a real cell where the tool has
+   one. Built from window.RAND_POOLS -- the dropdown's own pools -- so the two can never disagree
+   about which types exist or how many examples each has. */
+const UJG_ALIAS = {                       // label-slug -> IMAGE_LIBRARY slug, where they differ
+  macrophage:"perivascular_macrophage", oligo:"oligodendrocyte",
+  mural_cell_smooth_muscle_cell:"smooth_muscle_cell", mural_cell_pericyte:"pericyte",
+  mural_cell_high_order_pericyte:"pericyte", mural_cell:"pericyte"
+};
+const UJG_SHAPE = {                       // by the code in brackets, then by slug
+  "23P":"pyr","4P":"stel","5P-IT":"pyr","5P-ET":"pyr","5P-NP":"pyrs","6P-IT":"pyr","6P-CT":"pyr",
+  BC:"basket", MC:"marti", BPC:"bipo", NGC:"ngc",
+  astrocyte:"astro", microglia:"micro", oligodendrocyte:"oligo", opc:"opc",
+  pericyte:"peri", endothelial_cell:"endo", smooth_muscle_cell:"smc",
+  perivascular_fibroblast:"pvf", perivascular_macrophage:"macro", macrophage:"macro",
+  lymphocyte:"lymph", dendritic_cell:"dend", erythrocyte:"rbc", platelet:"plat", monocyte:"lymph"
+};
+function ujgSlug(label, fuzzy){
+  const s = String(label||"").toLowerCase().replace(/\([^)]*\)/g,"").trim().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
+  if (UJG_ALIAS[s]) return UJG_ALIAS[s];
+  /* The near-misses below pick a DRAWING for a type the library does not name. They must never
+     pick a PHOTO: a venular smooth muscle cell borrowing the smooth muscle cell's mesh would put
+     a picture of the wrong cell on the card (2027-01-01). */
+  if (!fuzzy) return s;
+  if (/smooth_muscle/.test(s)) return "smooth_muscle_cell";
+  if (/pericyte/.test(s)) return "pericyte";
+  if (/macrophage/.test(s)) return "perivascular_macrophage";
+  if (/endothelial/.test(s)) return "endothelial_cell";
+  return s;
+}
+function ujgSeed(s){ let h=0; for (let i=0;i<String(s).length;i++) h=(h*31+String(s).charCodeAt(i))|0; return Math.abs(h); }
+function ujgCode(label){ const m = String(label||"").match(/\(([^)]*)\)\s*$/); return m ? m[1].trim() : ""; }
+/* The first 3D view of a real cell of this type, if the library has one. */
+function ujgPhoto(slug){
+  try {
+    const L = (typeof IMAGE_LIBRARY !== "undefined") ? IMAGE_LIBRARY[slug] : null;
+    if (!L || !L.files || !L.files.length || typeof imgSrc !== "function") return null;
+    const f = L.files.find(x => x.mod === "3D");
+    return f ? { src: imgSrc(L.dir, f.file), file: f.file } : null;
+  } catch (e){ return null; }
+}
+/* ── the stand-ins ───────────────────────────────────────────────────────────────
+   Diagrammatic on purpose, and labelled "drawing" on the card: a drawing that tried to pass for
+   a micrograph would be a lie about what the tool knows. They go as the library grows. */
+function ujgDrawn(kind, col, seed){
+  const g = [], rnd = (s => () => (s = s*16807 % 2147483647) / 2147483647)(7);
+  const br = (x,y,a,l,d,sp) => { let p="", st=[[x,y,a,l,d]];
+    while (st.length){ const [sx,sy,an,ln,dp] = st.pop(); if (dp<=0||ln<2) continue;
+      const ex=sx+Math.cos(an)*ln, ey=sy+Math.sin(an)*ln;
+      p += "M"+sx.toFixed(1)+" "+sy.toFixed(1)+"L"+ex.toFixed(1)+" "+ey.toFixed(1);
+      st.push([ex,ey,an-sp*(.6+rnd()*.8),ln*.72,dp-1]); st.push([ex,ey,an+sp*(.6+rnd()*.8),ln*.72,dp-1]); }
+    return p; };
+  const P = (d,w,o) => '<path d="'+d+'" fill="none" stroke="'+col+'" stroke-width="'+w+'" stroke-linecap="round" opacity="'+(o||.75)+'"/>';
+  const soma = (cx,cy,rx,ry,rot) => '<ellipse cx="'+cx+'" cy="'+cy+'" rx="'+rx+'" ry="'+ry+'"'+(rot?' transform="rotate('+rot+' '+cx+' '+cy+')"':'')+' fill="'+col+'" opacity=".85"/>';
+  const nuc = (cx,cy,r) => '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="#0b0f14" opacity=".55"/>';
+  /* a vessel seen down its length, and one seen end-on */
+  const vessel = y => '<path d="M6 '+y+'C56 '+(y-10)+' 144 '+(y+10)+' 194 '+y+'" fill="none" stroke="#2a313c" stroke-width="20" stroke-linecap="round"/>'
+                    + '<path d="M6 '+y+'C56 '+(y-10)+' 144 '+(y+10)+' 194 '+y+'" fill="none" stroke="#0b0f14" stroke-width="11" stroke-linecap="round"/>';
+  const lumen = (cx,cy,r) => '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="#0b0f14"/>';
+  if (kind==="pyr"||kind==="pyrs"){
+    const ap = kind==="pyr" ? 56 : 28;
+    g.push(P("M100 84L100 "+(84-ap),3,.9), P(br(100,84-ap,-Math.PI/2,15,3,.55),1.5));
+    for (const a of [-2.5,-2.0,-1.1,-0.6,0.3]) g.push(P(br(100,92,a,17,3,.5),1.4));
+    g.push(P("M100 94L100 140",1.6,.5));
+    g.push('<path d="M100 70L112 94L88 94Z" fill="'+col+'" opacity=".85"/>', nuc(100,86,7));
+  } else if (kind==="stel"){
+    for (let i=0;i<7;i++) g.push(P(br(100,78,i/7*Math.PI*2,16,3,.5),1.4));
+    g.push(soma(100,78,13,12), nuc(100,78,7));
+  } else if (kind==="basket"){
+    for (let i=0;i<8;i++) g.push(P(br(100,74,i/8*Math.PI*2+.3,18,2,.45),1.6,.8));
+    g.push(soma(100,74,14,13), '<path d="M93 70c4-5 10-5 14 0s-2 10-7 9-11-4-7-9z" fill="#0b0f14" opacity=".6"/>');
+  } else if (kind==="marti"){
+    g.push(P("M100 92C96 70 108 52 104 22",2.4,.85));
+    for (const x of [86,104,122]) g.push(P(br(x,18,-Math.PI/2+(x-104)/60,11,2,.7),1.2,.6));
+    for (const a of [-2.6,-0.5,0.4,2.7]) g.push(P(br(100,96,a,14,2,.5),1.4));
+    g.push(soma(100,96,11,13), nuc(100,96,6));
+  } else if (kind==="bipo"){
+    g.push(P(br(100,62,-Math.PI/2,19,3,.35),1.5), P(br(100,92,Math.PI/2,19,3,.35),1.5), soma(100,77,9,15), nuc(100,77,5));
+  } else if (kind==="ngc"){
+    for (let i=0;i<11;i++) g.push(P(br(100,76,i/11*Math.PI*2,10,3,.7),1.1,.8));
+    g.push(soma(100,76,10,10), nuc(100,76,5.5));
+  } else if (kind==="astro"){
+    for (let i=0;i<9;i++) g.push(P(br(96,72,i/9*Math.PI*2+.2,13,4,.75),1,.7));
+    g.push(vessel(126), P("M96 86C98 104 118 112 130 122",2,.8),
+      '<ellipse cx="134" cy="124" rx="12" ry="6" fill="'+col+'" opacity=".6" transform="rotate(14 134 124)"/>',
+      soma(96,72,11,10,20), nuc(96,72,6));
+  } else if (kind==="oligo"){
+    g.push(soma(58,74,11,11), nuc(58,74,7));
+    for (const [y,l] of [[48,52],[74,60],[100,46]]){
+      g.push(P("M68 "+(74+(y-74)*.25)+"C90 "+y+" 102 "+y+" 116 "+y,1.6,.7),
+        '<rect x="116" y="'+(y-6)+'" width="'+l+'" height="12" rx="6" fill="'+col+'" opacity=".45"/>',
+        '<rect x="116" y="'+(y-2)+'" width="'+l+'" height="4" rx="2" fill="#0b0f14" opacity=".65"/>');
+    }
+  } else if (kind==="micro"){
+    for (let i=0;i<6;i++) g.push(P(br(100,76,i/6*Math.PI*2+.5,14,3,.85),1.1,.75));
+    g.push(soma(100,76,13,8,-18), '<ellipse cx="100" cy="76" rx="9" ry="4.6" fill="#0b0f14" opacity=".62" transform="rotate(-18 100 76)"/>');
+  } else if (kind==="opc"){
+    for (let i=0;i<7;i++) g.push(P(br(100,76,i/7*Math.PI*2+.15,21,2,.3),1,.7));
+    g.push(soma(100,76,11,9,15), nuc(100,76,6));
+  } else if (kind==="peri"){
+    g.push(vessel(84), '<ellipse cx="100" cy="70" rx="16" ry="9" fill="'+col+'" opacity=".85"/>',
+      '<ellipse cx="100" cy="70" rx="9" ry="4.5" fill="#0b0f14" opacity=".55"/>',
+      P("M86 74C70 80 60 88 48 90",2,.7), P("M114 74C130 80 142 88 154 90",2,.7));
+  } else if (kind==="endo"){
+    /* a capillary END-ON, which is how it is met in the EM: the endothelium IS the wall, one or
+       two cells closing the ring, nucleus bulging into the lumen */
+    g.push('<circle cx="100" cy="76" r="46" fill="'+col+'" opacity=".30"/>', lumen(100,76,33));
+    g.push('<path d="M100 43A33 33 0 0 1 100 109" fill="none" stroke="'+col+'" stroke-width="9" opacity=".9"/>');
+    g.push('<path d="M100 43A33 33 0 0 0 100 109" fill="none" stroke="'+col+'" stroke-width="6" opacity=".55"/>');
+    g.push('<ellipse cx="124" cy="68" rx="13" ry="7" fill="'+col+'" opacity=".95" transform="rotate(62 124 68)"/>');
+    g.push('<ellipse cx="124" cy="68" rx="7" ry="3.4" fill="#0b0f14" opacity=".5" transform="rotate(62 124 68)"/>');
+    g.push('<circle cx="100" cy="76" r="46" fill="none" stroke="#2a313c" stroke-width="2"/>');
+  } else if (kind==="smc"){
+    /* an arteriole END-ON: smooth muscle wrapped round the endothelium as a ring of circumferential
+       cells, each with its own long nucleus following the curve */
+    g.push('<circle cx="100" cy="76" r="52" fill="'+col+'" opacity=".22"/>', '<circle cx="100" cy="76" r="37" fill="#1b2026"/>', lumen(100,76,27));
+    for (let i=0;i<7;i++){
+      const a = i/7*Math.PI*2, cx = 100+Math.cos(a)*45, cy = 76+Math.sin(a)*45, deg = (a*180/Math.PI+90).toFixed(0);
+      g.push('<ellipse cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" rx="12" ry="5.5" fill="'+col+'" opacity=".85" transform="rotate('+deg+' '+cx.toFixed(1)+' '+cy.toFixed(1)+')"/>');
+      g.push('<ellipse cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" rx="6" ry="2.6" fill="#0b0f14" opacity=".5" transform="rotate('+deg+' '+cx.toFixed(1)+' '+cy.toFixed(1)+')"/>');
+    }
+    g.push('<circle cx="100" cy="76" r="37" fill="none" stroke="#2a313c" stroke-width="2"/>');
+  } else if (kind==="pvf"){
+    g.push(vessel(92), '<path d="M6 66C56 52 144 80 194 64" fill="none" stroke="#2a313c" stroke-width="2" stroke-dasharray="5 4"/>',
+      '<ellipse cx="100" cy="56" rx="19" ry="7" fill="'+col+'" opacity=".8" transform="rotate(-6 100 56)"/>',
+      '<ellipse cx="100" cy="56" rx="10" ry="3.4" fill="#0b0f14" opacity=".5" transform="rotate(-6 100 56)"/>',
+      P("M82 58C62 58 44 64 30 62",1.6,.6), P("M118 58C138 58 156 64 172 62",1.6,.6));
+  } else if (kind==="macro"){
+    for (let i=0;i<9;i++) g.push(P(br(100,74,i/9*Math.PI*2+.4,10,2,.9),1.3,.7));
+    g.push(soma(100,74,17,14), '<ellipse cx="94" cy="70" rx="8" ry="7" fill="#0b0f14" opacity=".6"/>');
+    for (const [x,y,r] of [[108,80,3.4],[114,72,2.6],[103,84,2.2]]) g.push('<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="#0b0f14" opacity=".7"/>');
+  } else if (kind==="lymph"){
+    g.push(soma(100,76,16,15), '<circle cx="100" cy="76" r="12" fill="#0b0f14" opacity=".68"/>');
+  } else if (kind==="rbc"){
+    g.push('<ellipse cx="100" cy="76" rx="34" ry="17" fill="'+col+'" opacity=".8"/>',
+      '<ellipse cx="100" cy="76" rx="16" ry="7" fill="#0b0f14" opacity=".28"/>');
+  } else if (kind==="plat"){
+    for (const [x,y,r] of [[88,72,9],[108,80,7],[100,64,6]]) g.push('<ellipse cx="'+x+'" cy="'+y+'" rx="'+r+'" ry="'+(r*.62)+'" fill="'+col+'" opacity=".8"/>');
+  } else if (kind==="dend"){
+    for (let i=0;i<10;i++) g.push(P(br(100,76,i/10*Math.PI*2,15,2,1.0),1.1,.7));
+    g.push(soma(100,76,12,11), nuc(100,76,6));
+  } else if (kind==="lepto"){
+    /* Flat sheet cells: layers of overlapping profiles with junctions between them. The six
+       leptomeningeal types would otherwise be six identical cards, so the layer count, the sag and
+       the junctions vary with the name -- enough to tell the cards apart without pretending to
+       know a shape the library cannot yet show. */
+    const v = (seed|0) % 3, lay = [[50,.5],[76,.85],[102,.5]].slice(0, 2 + (v===2?1:1)).concat(v===0?[[102,.5]]:v===1?[[28,.35],[102,.5]]:[]);
+    const sag = 5 + v*4;
+    for (const [y,o] of lay)
+      g.push('<path d="M10 '+y+'C56 '+(y-sag)+' 144 '+(y+sag)+' 190 '+y+'" fill="none" stroke="'+col+'" stroke-width="'+(9-v)+'" stroke-linecap="round" opacity="'+o+'"/>');
+    g.push('<ellipse cx="'+(74+v*14)+'" cy="76" rx="15" ry="5" fill="#0b0f14" opacity=".45" transform="rotate(-4 '+(74+v*14)+' 76)"/>');
+    for (const x of [48,124,160]) g.push('<rect x="'+(x+v*6)+'" y="70" width="3" height="12" rx="1.5" fill="#0b0f14" opacity=".5"/>');
+  } else {
+    g.push(soma(100,76,15,13), nuc(100,76,7));
+    for (let i=0;i<5;i++) g.push(P(br(100,76,i/5*Math.PI*2+.6,13,2,.6),1.2,.6));
+  }
+  return '<svg class="ujg-pic" viewBox="0 0 200 150" role="img" aria-hidden="true">'+g.join("")+'</svg>';
+}
+function ujgEsc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }   /* the file's own HTML escaper is declared twice and the winner leaves quotes alone */
+let UJG_CAT = "all", UJG_SIG = "", UJG_CARDS = [], UJG_CHIPS = [];
+function ujgCards(){
+  const pools = window.RAND_POOLS || {}, out = [];
+  for (const k in pools){
+    const p = pools[k]; if (!p || !p.label) continue;
+    const slug = ujgSlug(p.label, true), exact = ujgSlug(p.label, false), code = ujgCode(p.label);
+    out.push({ k, label: p.label, cat: p.cat || "Other", slug,
+      shape: UJG_SHAPE[code] || UJG_SHAPE[slug] || (/lepto|arachnoid|dural|pia|pial|reticular/.test(slug) ? "lepto" : ""),
+      photo: ujgPhoto(exact),
+      n: (window.__pickCount && p.picks) ? p.picks.reduce((s,pk)=>s+window.__pickCount(pk),0) : 0 });
+  }
+  return out;
+}
+function ujgRender(){
+  const list = document.getElementById("ujgList"), cats = document.getElementById("ujgCats");
+  if (!list || !cats) return;
+  const cards = ujgCards();
+  if (!cards.length){ list.innerHTML = '<p class="hint">Loading the cell types…</p>'; return; }
+  const COL = window.__CAT_COLOUR || {};
+  const ORDER = ["Excitatory neurons","Inhibitory neurons","Neurons","Glia","Vascular cells","Blood cells","Immune & perivascular cells","Leptomeninges","Other"];
+  const seen = ORDER.filter(c => cards.some(x => x.cat === c)).concat(
+    [...new Set(cards.map(x => x.cat))].filter(c => ORDER.indexOf(c) < 0));
+  UJG_CHIPS = ["all"].concat(seen);
+  cats.innerHTML = UJG_CHIPS.map((c,i) => '<button type="button" data-i="'+i+'" aria-pressed="'+(UJG_CAT===c)+'">'+ujgEsc(c==="all"?"All types":c)+'</button>').join("");
+  UJG_CARDS = cards;
+  let h = "";
+  for (const c of seen){
+    if (UJG_CAT !== "all" && UJG_CAT !== c) continue;
+    const mine = cards.filter(x => x.cat === c);
+    if (!mine.length) continue;
+    h += '<div class="ujg-head">'+ujgEsc(c)+'</div><div class="ujg-grid">';
+    for (const x of mine){
+      const ix = cards.indexOf(x);
+      const col = COL[x.cat] || "var(--cat-other)";
+      const pic = x.photo
+        ? '<img class="ujg-pic" src="'+x.photo.src+'" alt="" loading="lazy">'
+        : ujgDrawn(x.shape, col, ujgSeed(x.slug)) + '<span class="ujg-tag">drawing</span>';
+      h += '<button type="button" class="ujg-card" data-i="'+ix+'">'+pic
+         + '<span class="ujg-nm"><span class="ujg-dot" style="background:'+col+'"></span>'+ujgEsc(x.label)
+         + (x.n ? '<span class="ujg-n">'+x.n.toLocaleString()+' to look at</span>' : '')+'</span></button>';
+    }
+    h += '</div>';
+  }
+  list.innerHTML = h;
+}
+/* A card does what Show does, through the picker, so the weighted draw and every pool stay in the
+   one tested path rather than being reimplemented here. */
+function ujgPick(k){
+  const sel = document.getElementById("randomTypeSelect"), btn = document.getElementById("randomOfType");
+  if (!sel || !btn) return;
+  sel.value = k;
+  try { sel.dispatchEvent(new Event("change")); } catch (e){}
+  btn.click();
+}
+function ujgDraw(){
+  const sel = document.getElementById("randomTypeSelect");
+  const sig = sel ? sel.options.length + "|" + UJG_CAT : UJG_CAT;
+  if (sig === UJG_SIG) return;
+  UJG_SIG = sig; ujgRender();
+}
+(function ujgInit(){
+  const list = document.getElementById("ujgList"), cats = document.getElementById("ujgCats"), sel = document.getElementById("randomTypeSelect");
+  if (!list || !cats) return;
+  cats.addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+    UJG_CAT = UJG_CHIPS[+b.dataset.i] || "all"; UJG_SIG = ""; ujgDraw(); });
+  list.addEventListener("click", e => { const b = e.target.closest(".ujg-card"); if (!b) return;
+    const c = UJG_CARDS[+b.dataset.i]; if (c) ujgPick(c.k); });
+  /* the pools are rebuilt exactly when the picker's options are, so watch those */
+  if (sel && window.MutationObserver) new MutationObserver(() => ujgDraw()).observe(sel, { childList: true });
+  ujgDraw();
+})();
 document.getElementById("x").addEventListener("input",e=>{const p=e.target.value.split(/[\s,]+/).filter(s=>s!=="");if(p.length>=3){e.target.value=p[0];document.getElementById("y").value=p[1];document.getElementById("z").value=p[2];}});
 function toVoxels(x,y,z){if(unit==="voxel")return[x,y,z];if(unit==="nm")return[x/UJ_RX,y/UJ_RY,z/UJ_RZ];return[x*(1000/UJ_RX),y*(1000/UJ_RY),z*(1000/UJ_RZ)];}
 function round(n){return Math.abs(n-Math.round(n))<1e-6?Math.round(n):+n.toFixed(1);}
