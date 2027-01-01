@@ -6151,6 +6151,9 @@ function ujgSpinPaint(){
 
 function ujgSpinOn(card, k){
   var S = UJG_SPIN;
+  /* A canvas already drawn into holds the previous cell's program and buffers; drawing the next
+     cell into it would add another set. Start clean whenever the type changes. */
+  if (S.cv && S.k !== null && S.k !== k){ ujgDropCanvas(S.cv); S.cv = null; S.paint = null; S.k = null; }
   if (!S.cv){
     S.cv = document.createElement("canvas");
     S.cv.id = "ujgCv"; S.cv.width = 320; S.cv.height = 240;
@@ -6267,6 +6270,20 @@ function ujgSnapApply(k){
   var tag = el.querySelector(".ujg-tag"); if (tag && tag.parentNode) tag.parentNode.removeChild(tag);
 }
 
+/* draw() allocates a program and three buffers per call and frees none of them, so a canvas that
+   is drawn into repeatedly accumulates one dead cell's worth of GPU memory each time. Releasing
+   the context is the only thing that reliably gives it all back. */
+function ujgDropCanvas(cv){
+  if (!cv) return;
+  try {
+    var gl = cv.getContext("webgl") || cv.getContext("experimental-webgl");
+    var ext = gl && gl.getExtension("WEBGL_lose_context");
+    if (ext) ext.loseContext();
+  } catch(e){}
+  try { cv.width = cv.height = 1; } catch(e){}
+  if (cv.parentNode) cv.parentNode.removeChild(cv);
+}
+
 function ujgPrepare(raw){
   /* prepare() takes the two ARRAYS, not the mesh object -- handed the object it quietly returns
      an empty geometry that draw accepts without complaint. */
@@ -6299,22 +6316,23 @@ function ujgFillStep(){
   if (UJG_SNAP[k]){ setTimeout(ujgFillStep, 0); return; }
   var root = ujgRoot(k); if (!root){ setTimeout(ujgFillStep, 0); return; }
   F.busy = true;
-  var done = function(){ F.busy = false; setTimeout(ujgFillStep, 400); };  /* a gap between cells */
+  var done = function(){ F.busy = false; setTimeout(ujgFillStep, 900); };  /* a gap, so the browser can reclaim */
   UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(raw){
     var geo = raw && ujgPrepare(raw);
     if (!geo){ UJG_NOGEO.add(k); return done(); }
-    if (!F.cv){                                 /* its own canvas, so a hover is never disturbed */
-      F.cv = document.createElement("canvas");
-      F.cv.width = UJG_SNAP_W * 2; F.cv.height = UJG_SNAP_H * 2;
-      F.cv.style.cssText = "position:absolute;left:-10000px;top:0";
-      document.body.appendChild(F.cv);
-    }
+    /* A FRESH canvas per cell, released as soon as the frame is taken. Reusing one canvas is
+       what brought the page down after five neurons. */
+    var cv = document.createElement("canvas");
+    cv.width = UJG_SNAP_W * 2; cv.height = UJG_SNAP_H * 2;
+    cv.style.cssText = "position:absolute;left:-10000px;top:0";
+    document.body.appendChild(cv);
     try {
-      var paint = UJ.mesh3d.draw(F.cv, geo, { view:{ yaw:0.6, pitch:0.25 } });
-      paint(); ujgSnapTake(k, F.cv);
+      var paint = UJ.mesh3d.draw(cv, geo, { view:{ yaw:0.6, pitch:0.25 } });
+      paint(); ujgSnapTake(k, cv);
       UJG_GEO.set(k, geo);                      /* a later hover then spins it with no fetch */
       while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
     } catch(e){ UJG_NOGEO.add(k); }
+    ujgDropCanvas(cv);
     done();
   }).catch(function(){ UJG_NOGEO.add(k); done(); });
 }
