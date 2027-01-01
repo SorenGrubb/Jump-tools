@@ -6360,7 +6360,23 @@ function ujgGalleryShowing(){
   return !!(w && w.offsetParent !== null);
 }
 
+/* OFF UNLESS ASKED FOR. Every automatic guard here is advisory: "Desktop site" mode makes a
+   phone claim a fine pointer, and Safari exposes no deviceMemory. A switch the user sets on the
+   device cannot be lied to in the same way. */
+var UJG_FILL_KEY = "ujg.fill";
+function ujgFillEnabled(){
+  try { return localStorage.getItem(UJG_FILL_KEY) === "1"; } catch(e){ return false; }
+}
+function ujgFillEnable(on){
+  var want = (on !== false);
+  try { if (want) localStorage.setItem(UJG_FILL_KEY, "1");
+        else { localStorage.removeItem(UJG_FILL_KEY); UJG_FILL.stop = true; } } catch(e){}
+  if (want){ UJG_FILL.stop = false; ujgFillStart(); }
+  return want ? "filling the gallery on this device" : "stopped; this device will keep the drawings";
+}
+
 function ujgFillStart(){
+  if (!ujgFillEnabled()) return;                /* the only thing that starts it is being asked */
   var conn = navigator.connection || {};
   if (conn.saveData) return;                    /* metered: leave the drawings alone */
   /* PHONES: NO. Rendering cell after cell is something a desktop absorbs and a phone does not --
@@ -6406,8 +6422,8 @@ function ujgFillStep(){
 
 ujgSnapLoad();
 try { ujgSpinInit(); } catch(e){}
-/* After the gallery has settled, not during it. */
-setTimeout(function(){ try { ujgFillStart(); } catch(e){} }, 2500);
+/* Only where it has been switched on for this device, and then not during the first render. */
+setTimeout(function(){ try { if (ujgFillEnabled()) ujgFillStart(); } catch(e){} }, 2500);
 
 (function ujgInit(){
   const list = document.getElementById("ujgList"), cats = document.getElementById("ujgCats"), sel = document.getElementById("randomTypeSelect");
