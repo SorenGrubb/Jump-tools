@@ -6162,10 +6162,25 @@ function ujgSpinOn(card, k){
 
   var go = function(geo){
     if (S.card !== card) return;               /* the pointer moved on while we were fetching */
+    /* Size the buffer from the card's own picture, so the cell is drawn at the size it is shown
+       rather than scaled up from a default. */
+    var r = pic.getBoundingClientRect();
+    if (r.width > 1){ S.cv.width = Math.round(r.width); S.cv.height = Math.round(r.height); }
     S.view = { yaw:0.6, pitch:0.25 };
     try { S.paint = UJ.mesh3d.draw(S.cv, geo, { view:S.view }); }
-    catch(e){ S.paint = null; ujgSpinStop(); return; }
+    catch(e){ S.paint = null; ujgSpinStop(); UJG_NOGEO.add(k); return; }
     S.k = k; ujgSpinPaint();
+  };
+
+  /* fetchCombinedMesh hands back a RAW mesh (positions, indices); draw wants prepared geometry
+     (pos, idx, nrm). prepare() takes the two ARRAYS -- given the mesh object it quietly returns
+     an empty geometry that draw accepts, so this signature is worth keeping intact. */
+  var ready = function(raw){
+    var geo;
+    try { geo = UJ.mesh3d.prepare(raw.positions, raw.indices,
+                                  { unitNm: (window.UJ && UJ.mesh && UJ.mesh.unitNm) || 1 }); }
+    catch(e){ return null; }
+    return (geo && !geo.empty && geo.vertices) ? geo : null;
   };
 
   if (UJG_GEO.has(k)){ go(UJG_GEO.get(k)); return; }
@@ -6180,9 +6195,11 @@ function ujgSpinOn(card, k){
     if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
     S.busy = null;
     if (!geo) { UJG_NOGEO.add(k); return; }
-    UJG_GEO.set(k, geo);
+    var prepped = ready(geo);                  /* cache the PREPARED geometry, not the raw mesh */
+    if (!prepped) { UJG_NOGEO.add(k); return; }
+    UJG_GEO.set(k, prepped);
     while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
-    go(geo);
+    go(prepped);
   }).catch(function(){
     if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
     S.busy = null; UJG_NOGEO.add(k);            /* the card keeps its still image */
