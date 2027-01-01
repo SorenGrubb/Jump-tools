@@ -17801,7 +17801,11 @@ function tpmRigBuild(){
   /* TEACHING THE LIGHT (2026-12-03, Søren: "Are there more features we could show for teaching how they affect the
      light?" -> "do all of those"): the chief ray and the beam's footprint on the back aperture, the polarisation, the
      pulses, the scattered fluorescence. tpmRigAnim moves them every drawn frame. */
-  if (M.nph > 1 && TPM.laserOn && TPM.rigAnim){
+  /* 2027-01-01: was `M.nph > 1 && TPM.laserOn`, which left 1P with a beam that never moved while
+     its mirrors swung. The chief ray, the footprint and the aperture labels below belong to any
+     SCANNING mode -- widefield goes to epiRigBuild instead -- so they now follow the same test as
+     the static envelope above. The pulses and the scattering demo further down stay 2P/3P only. */
+  if (((M.nph > 1 && TPM.laserOn) || tpmShutter()) && TPM.rigAnim){
     const A = TPM.rigAnim, rBA = TPM.objRBA || 7000, yBA = T - (TPM.objDBA || 3500) + 450;
     A.yM = yM; A.zL = zL;
     const seg = (c, r) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 10), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.95, depthWrite: false })); m.userData.r = r; m.visible = false; grp.add(m); return m; };
@@ -17809,10 +17813,11 @@ function tpmRigBuild(){
     A.ray = { segs: [], yM, yS, yT, yBA, rBA };          // the chief ray: no line drawn any more, the red beam follows it (2026-12-03)
     /* 2. the beam's footprint on the back lens, inside the aperture's rim */
     const fp = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 300, 48), new THREE.MeshBasicMaterial({ color: ex, transparent: true, opacity: 0.55, depthWrite: false }));
-    fp.position.set(0, yBA, 0); fp.renderOrder = 6; grp.add(fp); A.foot = fp; A.footR = rBA * (TPM.fill ? 1.1 : 0.8);
+    fp.position.set(0, yBA, 0); fp.renderOrder = 6; grp.add(fp); A.foot = fp; A.footR = rBA * Math.min(1.15, tpmRelayOptics().fill);   // the relay's computed fill, as the image path uses (2027-01-01)
     { const rim = new THREE.Mesh(new THREE.TorusGeometry(rBA, 300, 8, 64), new THREE.MeshBasicMaterial({ color: "#ffe9a0" })); rim.rotation.x = Math.PI / 2; rim.position.set(0, yBA + 200, 0); grp.add(rim); }
     lab(TPM.misalign ? "Mirrors misaligned: the beam walks across the back aperture → dark image corners" : TPM.fill ? "Back aperture filled: the full NA, the smallest focus" : "Back aperture underfilled: NA ×0.8, a longer focus (but it forgives misalignment)", 0, T + 30000, 60000);
     lab(TPM.misalign ? "The scan and tube lenses no longer image the mirrors onto the back aperture" : "The beam pivots here: the scan and tube lenses image the mirrors onto the back aperture", 0, T + 17000, 60000);
+    if (M.nph > 1){   // the rest is about pulsed two- and three-photon excitation only
     /* 5. the pulses: their labels only (2026-12-03, Søren: "drop the pulses and arrows") */
     const tau = tpmPulse(), npp = (M.nph === 3 ? 1e6 : 80e6) * tpmDwell();
     lab((M.nph === 3 ? "1 MHz" : "80 MHz") + " pulses of ~" + tau.t0 + " fs · ~" + (npp < 1.5 ? npp.toFixed(1) : Math.round(npp)) + " pulses per pixel" + (npp < 1 ? " (some pixels get none)" : ""), -420000, yM + 72000, zL);
@@ -17833,6 +17838,7 @@ function tpmRigBuild(){
           "and count them all; a confocal pinhole would keep only the unscattered ones -- 2P needs none: only the focus glows."], { fit: true, border: "#3dff6a" });
         const h = 70; sp.scale.set(h * sp.userData.aspect, h, 1); sp.position.set(h * sp.userData.aspect * 0.5 + 250, S.ySf + 140, 0); grp.add(sp); } catch (e){}
     }
+    }   // end of the two-photon-only part
   }
   return grp;
 }
