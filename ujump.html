@@ -6182,24 +6182,13 @@ function ujgSpinOn(card, k){
 
   if (UJG_GEO.has(k)){ go(UJG_GEO.get(k)); return; }
   if (UJG_NOGEO.has(k)) return;
-  var root = ujgRoot(k); if (!root){ UJG_NOGEO.add(k); return; }
-  if (!(window.UJ && UJ.mesh && UJ.mesh.fetchCombinedMesh)) return;
+  if (!ujgRoot(k)){ UJG_NOGEO.add(k); return; }
 
   S.busy = document.createElement("div"); S.busy.className = "ujg-busy"; card.appendChild(S.busy);
-  /* forceCoarsestLod: a 4:3 thumbnail cannot show the detail, and the coarse mesh is a fraction
-     of the bytes -- the difference between a hover that answers and one that never arrives. */
-  UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(geo){
+  ujgBestGeo(k, function(geo){
     if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
     S.busy = null;
-    if (!geo) { UJG_NOGEO.add(k); return; }
-    var prepped = ready(geo);                  /* cache the PREPARED geometry, not the raw mesh */
-    if (!prepped) { UJG_NOGEO.add(k); return; }
-    UJG_GEO.set(k, prepped);
-    while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
-    go(prepped);
-  }).catch(function(){
-    if (S.busy && S.busy.parentNode) S.busy.parentNode.removeChild(S.busy);
-    S.busy = null; UJG_NOGEO.add(k);            /* the card keeps its still image */
+    if (geo) go(geo);                           /* otherwise the card keeps its still image */
   });
 }
 
@@ -6284,6 +6273,72 @@ function ujgDropCanvas(cv){
   if (cv.parentNode) cv.parentNode.removeChild(cv);
 }
 
+/* ── CHOOSING AN EXAMPLE WORTH SHOWING ───────────────────────────  2027-01-01
+   Spread the candidates across the pool. Taking picks[0], picks[1], picks[2] tends to return the
+   same merged segment three times, since one over-merged mesh is attached to many nuclei. */
+function ujgCandidates(k, max){
+  var out = [], seen = {}, first = ujgRoot(k);   /* ujgRoot honours UJG_EXAMPLE, so it leads */
+  if (first){ out.push(first); seen[first] = 1; }
+  var pool = (window.RAND_POOLS||{})[k];
+  if (!pool || !pool.picks) return out;
+  var all = [];
+  for (var j = 0; j < pool.picks.length; j++){
+    var pk = pool.picks[j];
+    if (pk.src === "c" && pk.cells) all = all.concat(pk.cells);
+    else if (pk.src === "m"){
+      var L = (typeof IDX_BY_TYPE !== "undefined" && IDX_BY_TYPE[pk.key]) || [];
+      all = all.concat(L);
+    }
+  }
+  var want = Math.max(0, (max || 3) - out.length);
+  for (var t = 0; t < want && all.length; t++){
+    var idx = all[Math.floor(all.length * t / want)];
+    try { var r = rootId(idx); if (r && !seen[r]){ seen[r] = 1; out.push(r); } } catch(e){}
+  }
+  return out;
+}
+
+function ujgCatOf(k){
+  var cards = (typeof UJG_CARDS !== "undefined" && UJG_CARDS) || [];
+  for (var i = 0; i < cards.length; i++) if (cards[i].k === k) return cards[i].cat;
+  return "";
+}
+
+/* A cell, or something that is not one? span is the bounding-box extent in nm. */
+function ujgSane(geo, cat){
+  if (!geo || !geo.vertices || !geo.span) return false;
+  if (geo.vertices < 1200 || geo.span < 12000) return false;   /* a truncated fragment */
+  var neuron = /neuron/i.test(cat || "");
+  /* A pyramidal cell's apical dendrite genuinely reaches several hundred microns; nothing else
+     here should. The vascular tree spans the whole volume, which is how it is caught. */
+  var ceiling = neuron ? 900000 : 350000;
+  return geo.span <= ceiling;
+}
+
+/* Fetch candidates in turn, hand back the first that looks like the cell it claims to be. */
+function ujgBestGeo(k, done){
+  if (!(window.UJ && UJ.mesh && UJ.mesh.fetchCombinedMesh)) return done(null);
+  var cands = ujgCandidates(k, 3);
+  if (!cands.length){ UJG_NOGEO.add(k); return done(null); }
+  var cat = ujgCatOf(k), i = 0;
+  var step = function(){
+    if (i >= cands.length){ UJG_NOGEO.add(k); return done(null); }
+    var root = cands[i++];
+    /* forceCoarsestLod: a thumbnail cannot show the detail, and the coarse mesh is a fraction of
+       the bytes -- the difference between a hover that answers and one that never arrives. */
+    UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(raw){
+      var geo = raw && ujgPrepare(raw);
+      if (geo && ujgSane(geo, cat)){
+        UJG_GEO.set(k, geo);
+        while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
+        return done(geo);
+      }
+      step();                                    /* merged, truncated or unreadable: try the next */
+    }).catch(step);
+  };
+  step();
+}
+
 function ujgPrepare(raw){
   /* prepare() takes the two ARRAYS, not the mesh object -- handed the object it quietly returns
      an empty geometry that draw accepts without complaint. */
@@ -6300,6 +6355,11 @@ var UJG_FILL = { cv:null, queue:null, busy:false, stop:false };
 function ujgFillStart(){
   var conn = navigator.connection || {};
   if (conn.saveData) return;                    /* metered: leave the drawings alone */
+  /* PHONES: NO. Rendering cell after cell is something a desktop absorbs and a phone does not --
+     it kills the tab under memory pressure, which takes any open 3D view down with it. The
+     filler runs only where the hover does, and not on a machine reporting little memory. */
+  if (!(window.matchMedia && matchMedia("(hover:hover) and (pointer:fine)").matches)) return;
+  if ((navigator.deviceMemory || 8) < 4) return;
   if (!(window.UJ && UJ.mesh && UJ.mesh.fetchCombinedMesh && UJ.mesh3d && UJ.mesh3d.draw)) return;
   var cards;
   try { cards = ujgCards(); } catch(e){ return; }
@@ -6314,12 +6374,11 @@ function ujgFillStep(){
   if (document.hidden){ setTimeout(ujgFillStep, 2000); return; }   /* wait for the tab to return */
   var k = F.queue.shift(); if (!k) return;
   if (UJG_SNAP[k]){ setTimeout(ujgFillStep, 0); return; }
-  var root = ujgRoot(k); if (!root){ setTimeout(ujgFillStep, 0); return; }
+  if (!ujgRoot(k)){ setTimeout(ujgFillStep, 0); return; }
   F.busy = true;
   var done = function(){ F.busy = false; setTimeout(ujgFillStep, 900); };  /* a gap, so the browser can reclaim */
-  UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(raw){
-    var geo = raw && ujgPrepare(raw);
-    if (!geo){ UJG_NOGEO.add(k); return done(); }
+  ujgBestGeo(k, function(geo){
+    if (!geo) return done();                    /* nothing worth showing: keep the drawing */
     /* A FRESH canvas per cell, released as soon as the frame is taken. Reusing one canvas is
        what brought the page down after five neurons. */
     var cv = document.createElement("canvas");
@@ -6329,12 +6388,10 @@ function ujgFillStep(){
     try {
       var paint = UJ.mesh3d.draw(cv, geo, { view:{ yaw:0.6, pitch:0.25 } });
       paint(); ujgSnapTake(k, cv);
-      UJG_GEO.set(k, geo);                      /* a later hover then spins it with no fetch */
-      while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
     } catch(e){ UJG_NOGEO.add(k); }
     ujgDropCanvas(cv);
     done();
-  }).catch(function(){ UJG_NOGEO.add(k); done(); });
+  });
 }
 
 ujgSnapLoad();
