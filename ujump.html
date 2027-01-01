@@ -6059,7 +6059,10 @@ function ujgRender(){
     for (const x of mine){
       const ix = cards.indexOf(x);
       const col = COL[x.cat] || "var(--cat-other)";
-      const pic = x.photo
+      const shot = UJG_SNAP[x.k];              /* a frame of the cell's own mesh, if we have one */
+      const pic = shot
+        ? '<img class="ujg-pic" src="'+shot+'" alt="" loading="lazy">'
+        : x.photo
         ? '<img class="ujg-pic" src="'+x.photo.src+'" alt="" loading="lazy">'
         : ujgDrawn(x.shape, col, ujgSeed(x.slug)) + '<span class="ujg-tag">drawing</span>';
       h += '<button type="button" class="ujg-card" data-i="'+ix+'">'+pic
@@ -6169,19 +6172,10 @@ function ujgSpinOn(card, k){
     S.view = { yaw:0.6, pitch:0.25 };
     try { S.paint = UJ.mesh3d.draw(S.cv, geo, { view:S.view }); }
     catch(e){ S.paint = null; ujgSpinStop(); UJG_NOGEO.add(k); return; }
-    S.k = k; ujgSpinPaint();
+    S.k = k; ujgSpinPaint(); ujgSnapTake(k, S.cv);
   };
 
-  /* fetchCombinedMesh hands back a RAW mesh (positions, indices); draw wants prepared geometry
-     (pos, idx, nrm). prepare() takes the two ARRAYS -- given the mesh object it quietly returns
-     an empty geometry that draw accepts, so this signature is worth keeping intact. */
-  var ready = function(raw){
-    var geo;
-    try { geo = UJ.mesh3d.prepare(raw.positions, raw.indices,
-                                  { unitNm: (window.UJ && UJ.mesh && UJ.mesh.unitNm) || 1 }); }
-    catch(e){ return null; }
-    return (geo && !geo.empty && geo.vertices) ? geo : null;
-  };
+  var ready = ujgPrepare;                      /* hoisted: the filler below uses it too */
 
   if (UJG_GEO.has(k)){ go(UJG_GEO.get(k)); return; }
   if (UJG_NOGEO.has(k)) return;
@@ -6235,7 +6229,100 @@ function ujgKeyOf(card){
   var cards = ujgCards(); var c = cards[Number(i)];
   return c ? c.k : null;
 }
+/* ── KEEPING A FRAME OF THE CELL ──────────────────────────────────  2027-01-01
+   A drawing is a placeholder for a cell we could not show. Once the mesh has been rendered once
+   there is no reason to keep the placeholder, so a frame is kept and becomes the card's picture.
+   Stored as a small JPEG in localStorage: a second visit shows meshes with no network at all. */
+var UJG_SNAP = {}, UJG_SNAP_KEY = "ujg.snap.v1";
+var UJG_SNAP_W = 240, UJG_SNAP_H = 180;
+
+function ujgSnapLoad(){
+  try { UJG_SNAP = JSON.parse(localStorage.getItem(UJG_SNAP_KEY) || "{}") || {}; }
+  catch(e){ UJG_SNAP = {}; }
+}
+function ujgSnapSave(){
+  /* Quota is small and shared; a frame is a nicety, so a failed save is never an error. */
+  try { localStorage.setItem(UJG_SNAP_KEY, JSON.stringify(UJG_SNAP)); } catch(e){}
+}
+function ujgSnapTake(k, cv){
+  if (!k || !cv || UJG_SNAP[k]) return;
+  try {
+    var c = document.createElement("canvas");
+    c.width = UJG_SNAP_W; c.height = UJG_SNAP_H;
+    c.getContext("2d").drawImage(cv, 0, 0, UJG_SNAP_W, UJG_SNAP_H);
+    var url = c.toDataURL("image/jpeg", 0.72);
+    if (url && url.length > 2000){ UJG_SNAP[k] = url; ujgSnapSave(); ujgSnapApply(k); }
+  } catch(e){}                                  /* a tainted or lost context: keep the drawing */
+}
+/* Swap the picture in place rather than re-rendering the grid, so nothing flickers or scrolls. */
+function ujgSnapApply(k){
+  /* UJG_CARDS is a top-level `let`, so it lives in the global lexical scope, not on window. */
+  var cards = (typeof UJG_CARDS !== "undefined" && UJG_CARDS) || [], i = -1;
+  for (var j = 0; j < cards.length; j++) if (cards[j].k === k){ i = j; break; }
+  if (i < 0) return;
+  var el = document.querySelector('.ujg-card[data-i="' + i + '"]'); if (!el) return;
+  var old = el.querySelector(".ujg-pic"); if (!old || old.tagName === "IMG") return;
+  var img = new Image(); img.className = "ujg-pic"; img.alt = ""; img.src = UJG_SNAP[k];
+  old.parentNode.replaceChild(img, old);
+  var tag = el.querySelector(".ujg-tag"); if (tag && tag.parentNode) tag.parentNode.removeChild(tag);
+}
+
+function ujgPrepare(raw){
+  /* prepare() takes the two ARRAYS, not the mesh object -- handed the object it quietly returns
+     an empty geometry that draw accepts without complaint. */
+  var geo;
+  try { geo = UJ.mesh3d.prepare(raw.positions, raw.indices,
+                                { unitNm: (window.UJ && UJ.mesh && UJ.mesh.unitNm) || 1 }); }
+  catch(e){ return null; }
+  return (geo && !geo.empty && geo.vertices) ? geo : null;
+}
+
+/* ── FILLING THE GRID WITHOUT A HOVER ───────────────────────────── */
+var UJG_FILL = { cv:null, queue:null, busy:false, stop:false };
+
+function ujgFillStart(){
+  var conn = navigator.connection || {};
+  if (conn.saveData) return;                    /* metered: leave the drawings alone */
+  if (!(window.UJ && UJ.mesh && UJ.mesh.fetchCombinedMesh && UJ.mesh3d && UJ.mesh3d.draw)) return;
+  var cards;
+  try { cards = ujgCards(); } catch(e){ return; }
+  UJG_FILL.queue = cards.map(function(c){ return c.k; })
+                        .filter(function(k){ return k && !UJG_SNAP[k] && !UJG_NOGEO.has(k) && ujgRoot(k); });
+  ujgFillStep();
+}
+
+function ujgFillStep(){
+  var F = UJG_FILL;
+  if (F.busy || F.stop || !F.queue || !F.queue.length) return;
+  if (document.hidden){ setTimeout(ujgFillStep, 2000); return; }   /* wait for the tab to return */
+  var k = F.queue.shift(); if (!k) return;
+  if (UJG_SNAP[k]){ setTimeout(ujgFillStep, 0); return; }
+  var root = ujgRoot(k); if (!root){ setTimeout(ujgFillStep, 0); return; }
+  F.busy = true;
+  var done = function(){ F.busy = false; setTimeout(ujgFillStep, 400); };  /* a gap between cells */
+  UJ.mesh.fetchCombinedMesh(root, null, false, null, true).then(function(raw){
+    var geo = raw && ujgPrepare(raw);
+    if (!geo){ UJG_NOGEO.add(k); return done(); }
+    if (!F.cv){                                 /* its own canvas, so a hover is never disturbed */
+      F.cv = document.createElement("canvas");
+      F.cv.width = UJG_SNAP_W * 2; F.cv.height = UJG_SNAP_H * 2;
+      F.cv.style.cssText = "position:absolute;left:-10000px;top:0";
+      document.body.appendChild(F.cv);
+    }
+    try {
+      var paint = UJ.mesh3d.draw(F.cv, geo, { view:{ yaw:0.6, pitch:0.25 } });
+      paint(); ujgSnapTake(k, F.cv);
+      UJG_GEO.set(k, geo);                      /* a later hover then spins it with no fetch */
+      while (UJG_GEO.size > UJG_GEO_MAX) UJG_GEO.delete(UJG_GEO.keys().next().value);
+    } catch(e){ UJG_NOGEO.add(k); }
+    done();
+  }).catch(function(){ UJG_NOGEO.add(k); done(); });
+}
+
+ujgSnapLoad();
 try { ujgSpinInit(); } catch(e){}
+/* After the gallery has settled, not during it. */
+setTimeout(function(){ try { ujgFillStart(); } catch(e){} }, 2500);
 
 (function ujgInit(){
   const list = document.getElementById("ujgList"), cats = document.getElementById("ujgCats"), sel = document.getElementById("randomTypeSelect");
